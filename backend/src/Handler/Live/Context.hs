@@ -47,6 +47,7 @@ import           App                         (Env (..), FeedWindow (..),
                                               PastPending (..),
                                               ScheduledSession (..))
 import           Common.Origin               (Origin (..), Source (..))
+import           Common.RaceControl          (RaceControl)
 import           Common.Session              (SessionKey (..), latestStartedKey,
                                               renderSessionKey)
 import           Common.Types                (DriverStatus (..), LiveTable (..),
@@ -60,7 +61,7 @@ import           Control.Concurrent.STM      (atomically, modifyTVar', readTVar,
                                               readTVarIO, writeTVar)
 import           Control.Exception           (SomeException, displayException,
                                               throwIO, try)
-import           Control.Monad               (forever, void, when)
+import           Control.Monad               (forM_, forever, void, when)
 import           Data.List                   (nub)
 import           Data.Map.Strict             (Map)
 import qualified Data.Map.Strict             as Map
@@ -83,6 +84,7 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
                                               fastf1Lap, fastf1Session,
+                                              feedRaceControl,
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock, inheritFinalised,
@@ -300,6 +302,12 @@ tryAny = try
 getCalendar :: Env -> IO [CalendarEntry]
 getCalendar env = calendarEntries . fwSessions <$> readTVarIO (envFeedWindow env)
 
+-- | Los avisos de control de carrera de la sesión en directo, o de la última que
+-- sirvió el feed, sin salir a la red ('envRaceControl'). Vacío hasta la primera foto
+-- con sesión. Como 'getCalendar', __no cuenta como alguien mirando__.
+getRaceControl :: Env -> IO [RaceControl]
+getRaceControl env = readTVarIO (envRaceControl env)
+
 -- | Deja dicho en el log por qué no salió un fetch.
 --
 -- __Existe porque un @try@ que devuelve el respaldo convierte cuatro causas en una
@@ -426,16 +434,24 @@ fetchSchedule cfg now = do
 -- __Toda foto guarda los sectores de sus vueltas__, también la que pide el reloj sin
 -- nadie mirando, y la tabla que se sirve lleva los de la mejor, y los de la última
 -- si la foto no los trae ('withLapSectors').
+--
+-- __La que sirve o finaliza una sesión guarda también sus avisos de control de
+-- carrera__ ('envRaceControl'); la vacía no, y así quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
   now <- getCurrentTime
   memory <- atomically $ do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
+  let keepRaceControl =
+        forM_ (flSession live) (atomically . writeTVar (envRaceControl env) . feedRaceControl)
   case feedVerdict now live of
-    FeedServes table      -> serveFresh env now Feed (withLapSectors memory table)
+    FeedServes table      -> do
+      keepRaceControl
+      serveFresh env now Feed (withLapSectors memory table)
     FeedEmpty             -> fromOpenF1 env
     FeedFinalised reading -> do
+      keepRaceControl
       atomically $ modifyTVar' (envLiveCache env) (fmap (finaliseBox reading))
       when (closesFeedWindow reading) (noteFinalised env now)
       fromOpenF1 env

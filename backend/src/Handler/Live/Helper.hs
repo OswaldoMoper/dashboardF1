@@ -53,6 +53,8 @@ module Handler.Live.Helper
   , announcedAt
   , trackCondition
   , chequeredGrace
+  , feedRaceControl
+  , sessionFinalised
   , openf1Session
   , sessionClock
   , freezeClock
@@ -100,6 +102,7 @@ import           App                         (PastPending (..),
                                               ScheduledSession (..),
                                               SectorMemory (..))
 import           Common.Origin               (Origin (..), Source (..))
+import           Common.RaceControl          (RaceControl (..), sessionMessages)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               feedName)
 import           Common.Types                (Countdown (..), DriverEntry (..),
@@ -135,12 +138,15 @@ import qualified Data.Text                   as T
 import           Data.Text.Read              (decimal)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, diffUTCTime)
+import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import           Data.Time.Format            (defaultTimeLocale, parseTimeM)
 import           GHC.Generics                (Generic)
 import           Handler.Drivers.Helper      (RawDriver (..))
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..), FeedRow (..),
-                                              FeedSession (..), FeedTrack (..))
+                                              FeedNotice (..),
+                                              FeedRaceControl (..), FeedRow (..),
+                                              FeedSession (..), FeedStatus (..),
+                                              FeedTrack (..))
 import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
                                               assembleStints)
 import           Handler.Season.Helper       (JolpicaRace (..))
@@ -701,6 +707,40 @@ data TrackFlag = Chequered | Red | Green
 -- si control de carrera anuncia una parte tras la bandera ('feedState').
 chequeredGrace :: NominalDiffTime
 chequeredGrace = 12 * 60
+
+-- | Los avisos de control de carrera de la sesión del feed, por
+-- 'Common.RaceControl.sessionMessages': desde 30 min antes de su inicio y, si ya se
+-- dio por finalizada ('sessionFinalised'), hasta ese instante. Un aviso cuya hora no
+-- se lee no sale.
+feedRaceControl :: FeedSession -> [RaceControl]
+feedRaceControl fs =
+  sessionMessages (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
+    (mapMaybe raceControlOf (fsRaceControl fs))
+  where
+    raceControlOf m = do
+      at <- parseNaiveInstant (frcUtc m)
+      pure RaceControl
+        { rcAt = posixSecond at, rcCategory = frcCategory m, rcMessage = frcMessage m
+        , rcFlag = frcFlag m, rcScope = frcScope m, rcSector = frcSector m, rcCar = frcCar m
+        , rcLap = frcLap m, rcStatus = frcStatus m, rcMode = frcMode m }
+
+-- | Cuándo se dio por finalizada la sesión del feed: el primer @Finalised@ de su serie
+-- de estados desde su hora de inicio (los de antes son de la anterior). 'Nothing' sin
+-- hora de inicio o sin @Finalised@.
+sessionFinalised :: FeedSession -> Maybe UTCTime
+sessionFinalised fs = do
+  start <- sessionStart fs
+  fmap minimum . nonEmpty $
+    [ at
+    | entry <- fsStatusSeries fs
+    , T.strip (fstStatus entry) == "Finalised"
+    , at <- maybe [] pure (parseFeedInstant (fstUtc entry))
+    , at >= start
+    ]
+
+-- | El segundo entero, desde 1970, de un instante; la fracción se descarta.
+posixSecond :: UTCTime -> Int
+posixSecond = floor . utcTimeToPOSIXSeconds
 
 -- | El inicio previsto de la sesión del feed, en UTC: su hora local menos el
 -- desfase del circuito. 'Nothing' si falta cualquiera de las dos o no se lee.

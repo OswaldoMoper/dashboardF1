@@ -9,6 +9,7 @@
 module Server where
 
 import           App                            (Env (..))
+import           Common.RaceControl             (RaceControl)
 import           Common.Session                 (CircuitRound, SeasonRace)
 import           Common.Types                   (F1TVAccount, HistoricalStat)
 import           Config                         (cfgStaticDir)
@@ -66,6 +67,7 @@ type Api =
          :> QueryParam "session" Text
          :> Get '[JSON] Live.LiveResponse
   :<|> "api" :> "calendar" :> Get '[JSON] [CalendarEntry]
+  :<|> "api" :> "race-control" :> Get '[JSON] [RaceControl]
   :<|> "api" :> "historical"
          :> QueryParam "session" Text
          :> Get '[JSON] [HistoricalStat]
@@ -97,6 +99,7 @@ server env =
   homeH
     :<|> Live.liveHandler env
     :<|> Live.calendarHandler env
+    :<|> Live.raceControlHandler env
     :<|> Historical.historicalHandler env
     :<|> Comparison.comparisonHandler env
     :<|> Drivers.driversHandler env

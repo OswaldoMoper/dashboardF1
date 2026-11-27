@@ -1,6 +1,6 @@
 -- | Área Live timing — capa de interfaz (BUSINESS).
 --
--- Expone @GET \/api\/live@ y @GET \/api\/calendar@, y delega en
+-- Expone @GET \/api\/live@, @GET \/api\/calendar@ y @GET \/api\/race-control@, y delega en
 -- 'Handler.Live.Context', que orquesta las dos fuentes (vía 'Handler.Feed.Manager' y
 -- 'Handler.Live.Manager'), el mapeo puro ('Handler.Live.Helper') y la cache STM del
 -- 'Env'.
@@ -15,6 +15,7 @@
 module Handler.Live where
 
 import           App                    (Env)
+import           Common.RaceControl     (RaceControl)
 import           Common.Types           (LiveTable)
 import           Control.Monad.IO.Class (liftIO)
 import           Data.Text              (Text)
@@ -32,3 +33,6 @@ liveHandler env session = withProvenance <$> (liftIO (Context.getLive env sessio
 
 calendarHandler :: Env -> Handler [CalendarEntry]
 calendarHandler env = liftIO (Context.getCalendar env)
+
+raceControlHandler :: Env -> Handler [RaceControl]
+raceControlHandler env = liftIO (Context.getRaceControl env)

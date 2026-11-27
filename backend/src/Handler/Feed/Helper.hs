@@ -19,6 +19,8 @@ module Handler.Feed.Helper
   , FeedFlag (..)
   , FeedNotice (..)
   , FeedTrack (..)
+  , FeedRaceControl (..)
+  , FeedStatus (..)
   ) where
 
 import           Common.Types (TyreStint)
@@ -155,6 +157,12 @@ data FeedSession = FeedSession
     -- ^ El topic @SessionStatus@ tal como llega (@\"Aborted\"@, @\"Inactive\"@…), que no
     -- es 'fsState': cicla por parte. Su valor de ese momento, __sin hora__; 'Nothing'
     -- sin el tema.
+  , fsRaceControl    :: [FeedRaceControl]
+    -- ^ Todos los avisos de control de carrera, en el orden en que llegan. Trae los de
+    -- 'fsFlags' y los de 'fsNotices', y como ellos, también los de la sesión anterior.
+  , fsStatusSeries   :: [FeedStatus]
+    -- ^ Cada cambio de estado con su hora, en el orden en que llegan; trae los de la
+    -- sesión anterior hasta que el feed vacía la serie al empezar la nueva.
   }
   deriving (Eq, Show)
 
@@ -180,6 +188,8 @@ instance FromJSON FeedSession where
       <*> o .:? "siCutOffTime"
       <*> o .:? "siTrack"
       <*> o .:? "siTopicStatus"
+      <*> o .:? "siRaceControl"    .!= []
+      <*> o .:? "siStatusSeries"   .!= []
 
 -- | Un aviso de bandera de control de carrera, tal como llega.
 --
@@ -231,3 +241,46 @@ instance FromJSON FeedTrack where
     FeedTrack
       <$> o .:? "status"  .!= ""
       <*> o .:? "message" .!= ""
+
+-- | Un aviso de control de carrera con todos sus campos, tal como llega. Lo que no
+-- trae, vacío o 'Nothing'.
+data FeedRaceControl = FeedRaceControl
+  { frcUtc      :: Text  -- ^ En UTC y sin zona, como 'ffUtc'.
+  , frcCategory :: Text
+  , frcMessage  :: Text
+  , frcFlag     :: Text
+  , frcScope    :: Text
+  , frcSector   :: Maybe Int
+  , frcCar      :: Text
+  , frcLap      :: Maybe Int
+  , frcStatus   :: Text
+  , frcMode     :: Text
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FeedRaceControl where
+  parseJSON = withObject "FeedRaceControl" $ \o ->
+    FeedRaceControl
+      <$> o .:? "utc"      .!= ""
+      <*> o .:? "category" .!= ""
+      <*> o .:? "message"  .!= ""
+      <*> o .:? "flag"     .!= ""
+      <*> o .:? "scope"    .!= ""
+      <*> o .:? "sector"
+      <*> o .:? "car"      .!= ""
+      <*> o .:? "lap"
+      <*> o .:? "status"   .!= ""
+      <*> o .:? "mode"     .!= ""
+
+-- | Un cambio de estado de la sesión con su hora, tal como llega.
+data FeedStatus = FeedStatus
+  { fstUtc    :: Text  -- ^ En UTC, __con__ zona: @\"2026-11-27T18:21:51.878Z\"@.
+  , fstStatus :: Text  -- ^ @\"Started\"@, @\"Finished\"@, @\"Finalised\"@, @\"Ends\"@…
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FeedStatus where
+  parseJSON = withObject "FeedStatus" $ \o ->
+    FeedStatus
+      <$> o .:? "utc"    .!= ""
+      <*> o .:? "status" .!= ""

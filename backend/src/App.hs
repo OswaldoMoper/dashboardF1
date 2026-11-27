@@ -10,6 +10,7 @@
 module App where
 
 import           Common.Origin           (Source)
+import           Common.RaceControl      (RaceControl)
 import           Common.Session          (SeasonRace, SessionKey)
 import           Common.Types            (DriverEntry, HistoricalStat,
                                           LapComparison, LiveTable)
@@ -226,6 +227,11 @@ data Env = Env
   , envLapSectors      :: TVar SectorMemory
     -- ^ Los sectores de las vueltas de la sesión en curso, para dar los de la mejor:
     -- la foto del feed solo trae los de la última.
+  , envRaceControl     :: TVar [RaceControl]
+    -- ^ Los avisos de control de carrera de la última foto del feed que sirvió o
+    -- finalizó una sesión ('Handler.Live.Helper.feedRaceControl'). Vacía hasta la
+    -- primera. __Sale de la misma foto que 'envLiveCache'__: servirlos no abre otra
+    -- conexión al feed.
   }
 
 -- El récord se construye __por nombre__ y no por posición: un campo nuevo en medio
@@ -248,6 +254,7 @@ mkEnv cfg = do
   liveTried <- newTVarIO Nothing
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
+  raceControl <- newTVarIO []
   pure
     Env
       { envConfig          = cfg
@@ -266,4 +273,5 @@ mkEnv cfg = do
       , envLiveGate        = liveGate
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors
+      , envRaceControl     = raceControl
       }

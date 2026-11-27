@@ -320,8 +320,10 @@ import           Handler.Drivers.Helper      (RawDriver, assembleDrivers)
 import qualified Handler.Drivers.Helper      as Drivers
 import qualified Handler.FastF1.Helper       as FastF1
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..), FeedRow (..),
-                                              FeedSession (..), FeedTrack (..))
+                                              FeedNotice (..),
+                                              FeedRaceControl (..), FeedRow (..),
+                                              FeedSession (..), FeedStatus (..),
+                                              FeedTrack (..))
 import           Handler.Feed.Manager        (feedTimeoutSeconds)
 import           Handler.Historical.Helper   (Root, StandingsAt (..),
                                               assembleConstructorStats,
@@ -348,7 +350,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               closesFeedWindow, derivedState,
                                               driverEntryOf, endMargin,
                                               entryDriverOf1, fastf1Lap,
-                                              fastf1Session, feedRows,
+                                              fastf1Session, feedRaceControl,
+                                              feedRows,
                                               feedSession, feedStatus,
                                               feedVerdict, feedWindowLead,
                                               feedWindowOpen, fetchFailure,
@@ -366,6 +369,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               rememberSectors, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
+                                              sessionFinalised,
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, withLapSectors)
@@ -1469,6 +1473,42 @@ main = hspec $ do
       -- «no consta que abandonara», igual que en `statusOf`.
       map feedStatus ["", "  ", "Retired", "InPit"]
         `shouldBe` [Running, Running, Running, Running]
+
+  -- La P2 de Qatar (2026-11-27, inicio 17:00 UTC): las horas de la serie, la bandera y el
+  -- aviso de la P1 son los de su grabación; el de la F2 y el que no tiene hora, añadidos.
+  -- La foto aún trae un aviso y el Finalised de la P1.
+  describe "feedRaceControl y sessionFinalised" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        p2Open = p2 { fsStatusSeries = filter ((< "2026-11-27T17") . fstUtc) (fsStatusSeries p2) }
+        messages = map rcMessage . feedRaceControl
+
+    it "lee los diez campos de cada aviso y la serie de estados" $ do
+      map (\m -> (frcFlag m, frcScope m, frcSector m, frcCar m, frcLap m)) (fsRaceControl p2)
+        `shouldBe` [ ("DOUBLE YELLOW", "Sector", Just 7, "", Nothing), ("", "", Nothing, "", Nothing)
+                   , ("CHEQUERED", "Track", Nothing, "", Just 26), ("", "", Nothing, "", Nothing)
+                   , ("", "", Nothing, "", Nothing) ]
+      map fstStatus (fsStatusSeries p2) `shouldBe` ["Finalised", "Started", "Finished", "Finalised"]
+
+    it "sin las dos claves, las dos listas vacías" $
+      fmap (\fs -> (fsRaceControl fs, fsStatusSeries fs)) (trySession "{}") `shouldBe` Right ([], [])
+
+    it "el Finalised es el primero desde el inicio, no el de la sesión anterior" $
+      sessionFinalised p2 `shouldBe` parseFeedInstant "2026-11-27T18:21:51.878Z"
+
+    it "sin Finalised propio, o sin hora de inicio, no hay final" $ do
+      sessionFinalised p2Open `shouldBe` Nothing
+      sessionFinalised p2 { fsStartDate = Nothing } `shouldBe` Nothing
+
+    it "deja los de la sesión: desde 30 min antes del inicio hasta el Finalised" $ do
+      messages p2 `shouldBe` ["RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%", "CHEQUERED FLAG"]
+      map rcAt (feedRaceControl p2) `shouldBe` [1795797900, 1795803180]
+
+    it "sin Finalised, también los de después; el aviso sin hora legible, nunca" $
+      messages p2Open
+        `shouldBe` ["RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%", "CHEQUERED FLAG", "RISK OF RAIN FOR F2 QUALIFYING IS 0%"]
+
+    it "sin hora de inicio, ninguno" $
+      feedRaceControl p2 { fsGmtOffset = Nothing } `shouldBe` []
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -10489,6 +10529,25 @@ malaysiaQuali upTo field =
   decoded { fsState = field, fsFlags = filter ((<= upTo) . ffUtc) (fsFlags decoded) }
   where
     decoded = either error id (trySession feedSessionMalaysiaQuali)
+
+feedSessionQatarP2 :: ByteString
+feedSessionQatarP2 =
+  "{\"siType\":\"Practice\",\"siName\":\"Practice 2\",\"siMeeting\":\"Qatar Grand Prix\",\
+  \\"siState\":\"Finalised\",\"siStartDate\":\"2026-11-27T20:00:00\",\"siGmtOffset\":\"03:00:00\",\
+  \\"siRaceControl\":[\
+  \{\"utc\":\"2026-11-27T14:38:05\",\"category\":\"Flag\",\"message\":\"DOUBLE YELLOW IN TRACK SECTOR 7\",\
+  \\"flag\":\"DOUBLE YELLOW\",\"scope\":\"Sector\",\"sector\":7,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T16:45:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:13:00\",\"category\":\"Flag\",\"message\":\"CHEQUERED FLAG\",\
+  \\"flag\":\"CHEQUERED\",\"scope\":\"Track\",\"sector\":null,\"car\":\"\",\"lap\":26,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:29:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F2 QUALIFYING IS 0%\"},\
+  \{\"utc\":\"\",\"category\":\"Other\",\"message\":\"SIN HORA\"}],\
+  \\"siStatusSeries\":[\
+  \{\"utc\":\"2026-11-27T14:36:30.946Z\",\"status\":\"Finalised\"},\
+  \{\"utc\":\"2026-11-27T17:00:00.088Z\",\"status\":\"Started\"},\
+  \{\"utc\":\"2026-11-27T18:13:00.311Z\",\"status\":\"Finished\"},\
+  \{\"utc\":\"2026-11-27T18:21:51.878Z\",\"status\":\"Finalised\"}]}"
 
 feedSessionMalaysiaQuali :: ByteString
 feedSessionMalaysiaQuali =
