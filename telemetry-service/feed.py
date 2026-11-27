@@ -334,6 +334,47 @@ def _feed_notices(snapshot: Dict[str, Any]) -> List[Dict[str, str]]:
     ]
 
 
+def _whole(value: Any) -> Optional[int]:
+    """Un entero del feed (``Lap``, ``Sector``), o ``None`` si falta o no lo es."""
+    number = _num(value)
+    if number is None or not number.is_integer():
+        return None
+    return int(number)
+
+
+def _feed_race_control(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Todos los avisos de control de carrera, de todas las categorías y con todos
+    sus campos, en el orden en que llegan.
+
+    Como ``_feed_flags`` y ``_feed_notices``, **la lista trae también los de la
+    sesión anterior**, y entre sesiones los de otras categorías: qué ventana
+    cuenta lo decide el backend. Lo que el aviso no trae sale ``""``, o ``None``
+    en ``sector`` y ``lap``.
+    """
+    race_control = snapshot.get("RaceControlMessages")
+    messages = race_control.get("Messages") if isinstance(race_control, dict) else None
+    if isinstance(messages, dict):
+        messages = list(messages.values())
+    if not isinstance(messages, list):
+        return []
+    return [
+        {
+            "utc": _text(message.get("Utc")),
+            "category": _text(message.get("Category")),
+            "message": _text(message.get("Message")),
+            "flag": _text(message.get("Flag")),
+            "scope": _text(message.get("Scope")),
+            "sector": _whole(message.get("Sector")),
+            "car": _text(message.get("RacingNumber")),
+            "lap": _whole(message.get("Lap")),
+            "status": _text(message.get("Status")),
+            "mode": _text(message.get("Mode")),
+        }
+        for message in messages
+        if isinstance(message, dict)
+    ]
+
+
 def _feed_track(snapshot: Dict[str, Any]) -> Optional[Dict[str, str]]:
     """El estado de la pista tal como llega: el código (``"1"`` a ``"7"``) y su
     nombre (``"AllClear"``, ``"Yellow"``, ``"Red"``…). ``None`` sin el tema."""
@@ -350,8 +391,9 @@ def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     **crudo** —el instante, el restante como texto y la marca— porque quien lo
     resuelve necesita saber cuándo está sirviendo, y eso no se sabe aquí. Lo
     mismo la hora de inicio (local, con su desfase aparte), los avisos de
-    control de carrera (``_feed_flags``, ``_feed_notices``) y el estado de la
-    pista (``_feed_track``): qué sale de ellos lo decide el backend.
+    control de carrera (``_feed_flags``, ``_feed_notices`` y todos juntos en
+    ``_feed_race_control``) y el estado de la pista (``_feed_track``): qué sale
+    de ellos lo decide el backend.
 
     ``None`` si la foto no trae ``SessionInfo``, y eso significa «el feed no
     anunció sesión», que no es lo mismo que anunciarla con los campos vacíos.
@@ -393,6 +435,7 @@ def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "siGmtOffset": _text(info.get("GmtOffset")) or None,
         "siFlags": _feed_flags(snapshot),
         "siNotices": _feed_notices(snapshot),
+        "siRaceControl": _feed_race_control(snapshot),
     }
 
     circuit = meeting.get("Circuit")

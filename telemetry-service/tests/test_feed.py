@@ -9,7 +9,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from feed import _LIVE_TOPICS, _feed_rows, _feed_session
+from feed import (
+    _LIVE_TOPICS,
+    _feed_flags,
+    _feed_notices,
+    _feed_race_control,
+    _feed_rows,
+    _feed_session,
+)
 
 # Las claves de `Common.Types.LiveTimingRow`.
 CLAVES = {
@@ -204,3 +211,62 @@ def test_sin_estado_en_el_topic_no_va_la_clave(topic):
     if topic is not None:
         snapshot["SessionStatus"] = topic
     assert "siTopicStatus" not in _feed_session(snapshot)
+
+
+# ── Todos los avisos de control de carrera ────────────────────────────────────
+
+CLAVES_AVISO = {"utc", "category", "message", "flag", "scope", "sector", "car", "lap", "status", "mode"}
+
+avisos = st.lists(st.fixed_dictionaries(
+    {"Utc": st.sampled_from(["2030-01-01T12:10:00", "2030-01-01T12:11:05"]),
+     "Category": st.sampled_from(["Flag", "Other", "Drs", "CarEvent", "SafetyCar"]),
+     "Message": st.text(max_size=20)},
+    optional={"Flag": st.sampled_from(["GREEN", "YELLOW", "DOUBLE YELLOW", "CLEAR", "BLUE", "RED", "CHEQUERED"]),
+              "Scope": st.sampled_from(["Track", "Sector", "Driver"]),
+              "Sector": st.one_of(st.integers(1, 26), st.floats(allow_nan=True), st.none(), st.text(max_size=3)),
+              "RacingNumber": st.sampled_from(["1", "16", "44"]),
+              "Lap": st.one_of(st.integers(1, 78), st.floats(allow_nan=True), st.none()),
+              "Status": st.sampled_from(["DEPLOYED", "ENDING"]),
+              "Mode": st.sampled_from(["SAFETY CAR", "VIRTUAL SAFETY CAR"])}), max_size=8)
+
+
+@given(avisos, st.booleans())
+def test_salen_todos_los_avisos_en_su_orden_con_sus_diez_claves(mensajes, como_dict):
+    crudo = {str(i): m for i, m in enumerate(mensajes)} if como_dict else mensajes
+    salida = _feed_race_control({"RaceControlMessages": {"Messages": crudo}})
+    assert [a["message"] for a in salida] == [m["Message"] for m in mensajes]
+    assert [a["category"] for a in salida] == [m["Category"] for m in mensajes]
+    for aviso in salida:
+        assert set(aviso) == CLAVES_AVISO
+        assert aviso["sector"] is None or isinstance(aviso["sector"], int)
+        assert aviso["lap"] is None or isinstance(aviso["lap"], int)
+    json.dumps(salida, allow_nan=False)
+
+
+@given(avisos)
+def test_son_las_banderas_mas_los_demas(mensajes):
+    foto = {"RaceControlMessages": {"Messages": mensajes}}
+    assert len(_feed_race_control(foto)) == len(_feed_flags(foto)) + len(_feed_notices(foto))
+
+
+def test_el_coche_de_seguridad_lleva_su_modo_y_su_estado_y_la_bandera_azul_su_coche():
+    foto = {"RaceControlMessages": {"Messages": [
+        {"Utc": "2026-11-21T22:10:00", "Category": "SafetyCar", "Status": "DEPLOYED", "Mode": "SAFETY CAR",
+         "Message": "SAFETY CAR DEPLOYED", "Lap": 12},
+        {"Utc": "2026-11-21T22:20:00", "Category": "Flag", "Flag": "BLUE", "Scope": "Driver", "RacingNumber": "11",
+         "Message": "WAVED BLUE FLAG FOR CAR 11 (PER) TIMED AT 14:26:52", "Lap": 15},
+        {"Utc": "2026-11-21T22:30:00", "Category": "Flag", "Flag": "YELLOW", "Scope": "Sector", "Sector": 7,
+         "Message": "YELLOW IN TRACK SECTOR 7"},
+    ]}}
+    sc, azul, amarilla = _feed_race_control(foto)
+    assert (sc["mode"], sc["status"], sc["lap"], sc["flag"]) == ("SAFETY CAR", "DEPLOYED", 12, "")
+    assert (azul["car"], azul["scope"], azul["sector"]) == ("11", "Driver", None)
+    assert (amarilla["sector"], amarilla["lap"], amarilla["car"]) == (7, None, "")
+
+
+@pytest.mark.parametrize("tema", [None, {}, {"Messages": None}, {"Messages": "x"}, "x"])
+def test_sin_avisos_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    if tema is not None:
+        snapshot["RaceControlMessages"] = tema
+    assert _feed_session(snapshot)["siRaceControl"] == []
