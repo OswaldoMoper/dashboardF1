@@ -70,11 +70,13 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Set, Tuple
 import fastf1
 import platformdirs
 from fastapi import FastAPI, HTTPException
+from fastf1._api import fetch_page
 from fastf1.ergast import Ergast
 from fastf1.exceptions import DataNotLoadedError
 
 from convert import _num, _text
 from feed import _LIVE_TOPICS, _feed_live
+from race_control import past_race_control
 from results import session_results, session_summary
 from stints import complete, cut, session_stints
 
@@ -517,10 +519,9 @@ def _race_key(session_key: str) -> str:
     return f"{year}-{rnd}-R"
 
 
-def _load_session(session_key: str, renew: bool = False) -> Any:
-    """Carga la sesión sin mirar el memo. Solo se llama con ``_load_lock``, y nunca
-    con ``latest``: ``_race_key`` la traduce antes. Con ``renew``, sin la caché HTTP:
-    lo que falte de la caché procesada se descarga de nuevo y se escribe en ella."""
+def _session_parts(session_key: str) -> Tuple[int, int, str]:
+    """``AÑO-RONDA-SESIÓN`` partido en año, ronda y sesión; lo que no tiene esa forma
+    es un ``400``. No acepta ``latest``: ``_race_key`` la traduce antes."""
     parts = session_key.split("-")
     if len(parts) != 3:
         raise HTTPException(
@@ -536,7 +537,14 @@ def _load_session(session_key: str, renew: bool = False) -> Any:
         raise HTTPException(
             status_code=400, detail="año y ronda deben ser numéricos"
         )
-    identifier = parts[2]
+    return year, rnd, parts[2]
+
+
+def _load_session(session_key: str, renew: bool = False) -> Any:
+    """Carga la sesión sin mirar el memo. Solo se llama con ``_load_lock``, y nunca
+    con ``latest``: ``_race_key`` la traduce antes. Con ``renew``, sin la caché HTTP:
+    lo que falte de la caché procesada se descarga de nuevo y se escribe en ella."""
+    year, rnd, identifier = _session_parts(session_key)
 
     try:
         session = fastf1.get_session(year, rnd, identifier)
@@ -1203,6 +1211,42 @@ def stints(session_key: str) -> Dict[str, Any]:
         "complete": complete(_statuses(session), _last_lap(found), _result_laps(session)),
         "stints": found,
     }
+
+
+# ── Control de carrera ────────────────────────────────────────────────────────
+
+
+@app.get("/fastf1/race-control/{session_key}")
+def race_control(session_key: str) -> Dict[str, Any]:
+    """Los avisos de control de carrera de una sesión pasada, su inicio y su serie de
+    estados, con la forma de ``race_control.past_race_control``.
+
+    No pasa por el memo: carga aparte solo los avisos (~1 s), y la serie de estados con
+    su hora sale de la página ``session_data``, que FastF1 solo publica en su módulo
+    interno. Coge ``_load_lock`` como cualquier carga, así que espera a la que esté en
+    curso. Una sesión sin avisos o sin esa página da listas vacías, **no un error**;
+    una clave mal formada es ``400`` y una sesión que FastF1 no resuelve, ``404``.
+    """
+    with _load_lock:
+        _fresh_connections()
+        year, rnd, identifier = _session_parts(_race_key(session_key))
+        try:
+            session = fastf1.get_session(year, rnd, identifier)
+            session.load(laps=False, telemetry=False, weather=False, messages=True)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"sesión no resoluble ({year}, {rnd}, {identifier}): {exc}",
+            )
+        try:
+            rows = session.race_control_messages.to_dict("records")
+        except DataNotLoadedError:
+            rows = []
+        try:
+            session_data = fetch_page(session.api_path, "session_data")
+        except Exception:
+            session_data = None
+    return past_race_control(session.date, rows, session_data)
 
 
 # --- Feed de timing en vivo ---------------------------------------------------
