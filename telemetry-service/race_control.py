@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
-from convert import _text
-from feed import _feed_status_series, _whole
+from convert import _text, _whole
+from feed import _feed_status_series
 
 
 def _utc(value: Any) -> str:

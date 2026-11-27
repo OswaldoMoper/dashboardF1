@@ -12,8 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional
 
-from convert import _num
-from feed import _whole
+from convert import _num, _whole
 
 
 def _session_time(text: Any) -> Optional[timedelta]:

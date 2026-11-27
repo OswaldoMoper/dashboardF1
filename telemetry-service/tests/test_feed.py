@@ -17,6 +17,7 @@ from feed import (
     _feed_rows,
     _feed_session,
     _feed_status_series,
+    _feed_weather,
 )
 
 # Las claves de `Common.Types.LiveTimingRow`.
@@ -317,3 +318,30 @@ def test_sin_serie_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
     if tema is not None:
         snapshot["SessionData"] = tema
     assert _feed_session(snapshot)["siStatusSeries"] == []
+
+
+# ── El tiempo (WeatherData) ───────────────────────────────────────────────────
+
+
+def test_el_topic_weatherdata_se_pide():
+    assert "WeatherData" in _LIVE_TOPICS
+
+
+def test_el_tiempo_de_la_foto_sale_con_numeros_y_la_lluvia_como_booleano():
+    # Un WeatherData de la grabación de la P2 de México (2026-10-30, 21:47:29 UTC).
+    foto = {"SessionInfo": {"Type": "Practice"}, "WeatherData": {
+        "AirTemp": "24.5", "Humidity": "38.4", "Pressure": "781.6", "Rainfall": "0",
+        "TrackTemp": "37.2", "WindDirection": "286", "WindSpeed": "2.6", "_kf": True}}
+    esperado = {"air_temp": 24.5, "track_temp": 37.2, "humidity": 38.4, "pressure": 781.6,
+                "wind_speed": 2.6, "wind_direction": 286, "rainfall": False}
+    assert _feed_weather(foto) == esperado
+    assert _feed_session(foto)["siWeather"] == esperado
+
+
+@pytest.mark.parametrize("tema", [None, "x", ["AirTemp"]])
+def test_sin_tiempo_en_la_foto_la_sesion_lo_lleva_nulo(tema):
+    snapshot = {"SessionInfo": {"Type": "Race"}}
+    if tema is not None:
+        snapshot["WeatherData"] = tema
+    assert _feed_weather(snapshot) is None
+    assert _feed_session(snapshot)["siWeather"] is None
