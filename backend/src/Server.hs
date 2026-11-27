@@ -12,6 +12,7 @@ import           App                            (Env (..))
 import           Common.RaceControl             (RaceControl)
 import           Common.Session                 (CircuitRound, SeasonRace)
 import           Common.Types                   (F1TVAccount, HistoricalStat)
+import           Common.Weather                 (Weather)
 import           Config                         (cfgStaticDir)
 import           Data.Aeson                     (ToJSON)
 import           Data.Text                      (Text)
@@ -45,7 +46,8 @@ instance ToJSON Home
 -- delegando en 'spaApp' (bundle del frontend). Va al final: Servant prueba en
 -- orden, así que @/home@ y @/api/*@ ganan y el resto cae en el SPA.
 --
--- Los 'QueryParam' de @/api/live@, @/api/race-control@, @/api/comparison@, @/api/drivers@ y @/api/historical@ son
+-- Los 'QueryParam' de @/api/live@, @/api/race-control@, @/api/weather@, @/api/comparison@,
+-- @/api/drivers@ y @/api/historical@ son
 -- __opcionales__ (sin @Required@, así que el handler recibe 'Maybe'): sin parámetros
 -- cada endpoint sirve su default, y es el @Helper@ de cada área quien lo aplica. Los
 -- espejos del lado frontend son 'Common.Route.comparisonPathFor',
@@ -70,6 +72,9 @@ type Api =
   :<|> "api" :> "race-control"
          :> QueryParam "session" Text
          :> Get '[JSON] [RaceControl]
+  :<|> "api" :> "weather"
+         :> QueryParam "session" Text
+         :> Get '[JSON] [Weather]
   :<|> "api" :> "historical"
          :> QueryParam "session" Text
          :> Get '[JSON] [HistoricalStat]
@@ -102,6 +107,7 @@ server env =
     :<|> Live.liveHandler env
     :<|> Live.calendarHandler env
     :<|> Live.raceControlHandler env
+    :<|> Live.weatherHandler env
     :<|> Historical.historicalHandler env
     :<|> Comparison.comparisonHandler env
     :<|> Drivers.driversHandler env

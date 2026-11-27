@@ -21,11 +21,14 @@ module Handler.Feed.Helper
   , FeedTrack (..)
   , FeedRaceControl (..)
   , FeedStatus (..)
+  , FeedWeather (..)
   ) where
 
-import           Common.Types (TyreStint)
-import           Data.Aeson   (FromJSON (..), withObject, (.!=), (.:), (.:?))
-import           Data.Text    (Text)
+import           Common.Types   (TyreStint)
+import           Common.Weather (WeatherReading (..))
+import           Data.Aeson     (FromJSON (..), withObject, (.!=), (.:),
+                                 (.:?))
+import           Data.Text      (Text)
 
 -- | Lo que @GET \/fastf1\/live@ entrega: la tabla y de qué sesión es.
 --
@@ -163,6 +166,8 @@ data FeedSession = FeedSession
   , fsStatusSeries   :: [FeedStatus]
     -- ^ Cada cambio de estado con su hora, en el orden en que llegan; trae los de la
     -- sesión anterior hasta que el feed vacía la serie al empezar la nueva.
+  , fsWeather        :: Maybe FeedWeather
+    -- ^ El último tiempo que publicó el feed, __sin hora__; 'Nothing' sin el tema.
   }
   deriving (Eq, Show)
 
@@ -190,6 +195,7 @@ instance FromJSON FeedSession where
       <*> o .:? "siTopicStatus"
       <*> o .:? "siRaceControl"    .!= []
       <*> o .:? "siStatusSeries"   .!= []
+      <*> o .:? "siWeather"
 
 -- | Un aviso de bandera de control de carrera, tal como llega.
 --
@@ -284,3 +290,21 @@ instance FromJSON FeedStatus where
     FeedStatus
       <$> o .:? "utc"    .!= ""
       <*> o .:? "status" .!= ""
+
+-- | Una lectura del tiempo con las claves del microservicio (@air_temp@, @track_temp@,
+-- @humidity@, @pressure@, @wind_speed@, @wind_direction@, @rainfall@), las mismas en el
+-- directo y en una sesión pasada. Lo que falta o es @null@, 'Nothing'.
+newtype FeedWeather = FeedWeather {feedReading :: WeatherReading}
+  deriving (Eq, Show)
+
+instance FromJSON FeedWeather where
+  parseJSON = withObject "FeedWeather" $ \o ->
+    fmap FeedWeather $
+      WeatherReading
+        <$> o .:? "air_temp"
+        <*> o .:? "track_temp"
+        <*> o .:? "humidity"
+        <*> o .:? "pressure"
+        <*> o .:? "wind_speed"
+        <*> o .:? "wind_direction"
+        <*> o .:? "rainfall"

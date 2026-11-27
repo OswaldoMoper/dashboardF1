@@ -45,7 +45,8 @@ module Handler.Live.Context where
 
 import           App                         (Env (..), FeedWindow (..),
                                               PastPending (..),
-                                              ScheduledSession (..))
+                                              ScheduledSession (..),
+                                              WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl)
 import           Common.Session              (SessionKey (..), latestStartedKey,
@@ -54,6 +55,7 @@ import           Common.Types                (DriverStatus (..), LiveTable (..),
                                               LiveTimingRow (..), SessionInfo,
                                               TyreStint, UpNext (..),
                                               emptyLiveRow)
+import           Common.Weather              (Weather)
 import           Config                      (Config)
 import           Control.Concurrent          (threadDelay)
 import           Control.Concurrent.MVar     (withMVar)
@@ -93,8 +95,9 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               openf1ClockPeriod, openf1Session,
                                               orderedPositions, pastKeep,
                                               pastRaceControl, pastStints,
-                                              rawDriverOf1,
-                                              rememberSectors, schedule,
+                                              pastWeather, rawDriverOf1,
+                                              rememberSectors, rememberWeather,
+                                              schedule,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
                                               withLapSectors)
@@ -321,12 +324,40 @@ getRaceControl env param = case sessionKeyParam param of
 -- resuelve la sesión, @400@) se rechaza igual ('Outcome.classify'); si no contesta o
 -- contesta otra forma, la lista vacía, que no se distingue de una sesión sin avisos.
 getPastRaceControl :: Env -> SessionKey -> IO (Outcome [RaceControl])
-getPastRaceControl env key = do
-  found <- tryAny (Manager.fetchFastF1RaceControl (envConfig env) (renderSessionKey key))
+getPastRaceControl env key =
+  pastList ("los avisos de " <> renderSessionKey key)
+    (pastRaceControl <$> Manager.fetchFastF1RaceControl (envConfig env) (renderSessionKey key))
+
+-- | El tiempo. Sin @?session=@, el de la sesión del feed tal como ha ido llegando, sin
+-- salir a la red ('envWeather'): vacío hasta la primera foto con tiempo, y tras un
+-- reinicio, sin lo de antes. Con una clave, el de esa sesión pasada
+-- ('getPastWeather'); vacío, @latest@ o lo que no es una clave, el rechazo de
+-- 'Handler.Query.Helper.sessionKeyParam'.
+--
+-- Como 'getCalendar', __no cuenta como alguien mirando__.
+getWeather :: Env -> Maybe Text -> IO (Outcome [Weather])
+getWeather env param = case sessionKeyParam param of
+  Left rejection   -> pure (Refused rejection)
+  Right Nothing    -> Served . whSamples <$> readTVarIO (envWeather env)
+  Right (Just key) -> getPastWeather env key
+
+-- | El tiempo de una sesión pasada, por el microservicio, sin guardarlo; los rechazos y
+-- los fallos, como en 'getPastRaceControl'.
+getPastWeather :: Env -> SessionKey -> IO (Outcome [Weather])
+getPastWeather env key =
+  pastList ("el tiempo de " <> renderSessionKey key)
+    (pastWeather <$> Manager.fetchFastF1Weather (envConfig env) (renderSessionKey key))
+
+-- | Una lista de una sesión pasada que pide el microservicio: lo que el microservicio
+-- rechaza se rechaza igual ('Outcome.classify'); cualquier otro fallo es la lista vacía
+-- y la línea de 'noteFailure'.
+pastList :: Text -> IO [a] -> IO (Outcome [a])
+pastList what action = do
+  found <- tryAny action
   case found of
-    Right past -> pure (Served (pastRaceControl past))
+    Right items -> pure (Served items)
     Left e | Just rejection <- classify e -> pure (Refused rejection)
-           | otherwise -> Served [] <$ noteFailure ("los avisos de " <> renderSessionKey key) e
+           | otherwise -> Served [] <$ noteFailure what e
 
 -- | Deja dicho en el log por qué no salió un fetch.
 --
@@ -456,22 +487,24 @@ fetchSchedule cfg now = do
 -- si la foto no los trae ('withLapSectors').
 --
 -- __La que sirve o finaliza una sesión guarda también sus avisos de control de
--- carrera__ ('envRaceControl'); la vacía no, y así quedan los de la última sesión.
+-- carrera__ ('envRaceControl') __y su tiempo__ ('envWeather', 'rememberWeather'); la
+-- vacía no, y así quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
   now <- getCurrentTime
   memory <- atomically $ do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
-  let keepRaceControl =
-        forM_ (flSession live) (atomically . writeTVar (envRaceControl env) . feedRaceControl)
+  let keepSession = forM_ (flSession live) $ \fs -> atomically $ do
+        writeTVar (envRaceControl env) (feedRaceControl fs)
+        modifyTVar' (envWeather env) (rememberWeather now fs)
   case feedVerdict now live of
     FeedServes table      -> do
-      keepRaceControl
+      keepSession
       serveFresh env now Feed (withLapSectors memory table)
     FeedEmpty             -> fromOpenF1 env
     FeedFinalised reading -> do
-      keepRaceControl
+      keepSession
       atomically $ modifyTVar' (envLiveCache env) (fmap (finaliseBox reading))
       when (closesFeedWindow reading) (noteFinalised env now)
       fromOpenF1 env

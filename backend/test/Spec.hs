@@ -47,7 +47,9 @@ module Main (main) where
 
 import           App                         (PastPending (..),
                                               ScheduledSession (..),
-                                              emptySectorMemory)
+                                              WeatherHistory (..),
+                                              emptySectorMemory,
+                                              emptyWeatherHistory)
 import           Auto.Context                (pieceProcess)
 import qualified Auto.Helper                 as Auto
 import           Common.Account              (Foot (..), Notice (..),
@@ -274,6 +276,7 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               notOutYet, rowLabel, scaleLabel,
                                               setRows, setStyle, stintScale,
                                               stintTitle, tyreSets)
+import           Common.Weather              (Weather (..), WeatherReading (..))
 import           Config                      (Config (..), openF1Log,
                                               telemetrySocket)
 import           Control.Concurrent          (ThreadId, forkIO, threadDelay)
@@ -323,7 +326,7 @@ import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedNotice (..),
                                               FeedRaceControl (..), FeedRow (..),
                                               FeedSession (..), FeedStatus (..),
-                                              FeedTrack (..))
+                                              FeedTrack (..), FeedWeather (..))
 import           Handler.Feed.Manager        (feedTimeoutSeconds)
 import           Handler.Historical.Helper   (Root, StandingsAt (..),
                                               assembleConstructorStats,
@@ -338,6 +341,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               FastF1RaceControl (..),
                                               FastF1Session (..),
                                               FastF1Stints (..),
+                                              FastF1Weather (..),
                                               FeedVerdict (..), Notice (..),
                                               Of1Interval, Of1Lap (..),
                                               Of1Listed (..), Of1Meeting (..),
@@ -367,8 +371,9 @@ import           Handler.Live.Helper         (Announced (..),
                                               parseFeedInstant, parseNotice,
                                               parseRemaining, pastKeep,
                                               pastRaceControl, pastStints,
-                                              rawDriverOf1,
-                                              rememberSectors, schedule,
+                                              pastWeather, rawDriverOf1,
+                                              rememberSectors, rememberWeather,
+                                              schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
                                               sessionFinalised,
@@ -1544,6 +1549,74 @@ main = hspec $ do
       let p2 = either error id (trySession feedSessionQatarP2)
        in pastRaceControl (FastF1RaceControl "2026-11-27T17:00:00" (fsStatusSeries p2) (fsRaceControl p2))
             `shouldBe` feedRaceControl p2
+
+  -- Las dos primeras muestras de /fastf1/weather de la P2 de Qatar 2026, y una sin hora.
+  describe "pastWeather y el tiempo del feed" $ do
+    it "da cada muestra con su hora y sus siete datos; la de hora ilegible, no" $
+      fmap pastWeather (eitherDecodeStrict fastF1WeatherJson)
+        `shouldBe` Right [Weather 1795797928 qatarReading1, Weather 1795797988 qatarReading2]
+
+    it "una muestra sin datos los da Nothing, no la descarta" $
+      fmap pastWeather (eitherDecodeStrict "{\"samples\":[{\"utc\":\"2026-11-27T16:45:28\"}]}")
+        `shouldBe` Right [Weather 1795797928 (WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing)]
+
+    it "sin la clave samples, la respuesta no se entiende" $
+      isLeft (eitherDecodeStrict "{}" :: Either String FastF1Weather) `shouldBe` True
+
+    it "la foto trae la última lectura; sin ella o nula, Nothing" $ do
+      fmap (fmap feedReading . fsWeather) (trySession "{\"siWeather\":{\"air_temp\":24.8,\"track_temp\":28.2,\
+        \\"humidity\":69.1,\"pressure\":1017.7,\"wind_speed\":0.3,\"wind_direction\":274,\"rainfall\":false}}")
+        `shouldBe` Right (Just qatarReading1)
+      fmap fsWeather (trySession "{}") `shouldBe` Right Nothing
+      fmap fsWeather (trySession "{\"siWeather\":null}") `shouldBe` Right Nothing
+
+  -- La P2 de Qatar 2026 (inicio 17:00 UTC, Finalised 18:21:51) con sus dos primeras lecturas.
+  describe "rememberWeather" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        with r = p2 {fsWeather = Just (FeedWeather r)}
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        second h m = 1795737600 + h * 3600 + m * 60
+        photos = foldl (\hist (t, fs) -> rememberWeather t fs hist) emptyWeatherHistory
+
+    it "la primera lectura de la sesión entra con la hora de la foto" $
+      photos [(at 17 10, with qatarReading1)]
+        `shouldBe` WeatherHistory (Just (at 17 0)) [Weather (second 17 10) qatarReading1]
+
+    it "la misma lectura en otra foto no entra; una distinta, sí" $
+      whSamples (photos [ (at 17 10, with qatarReading1), (at 17 10, with qatarReading1)
+                        , (at 17 11, with qatarReading2), (at 17 12, with qatarReading1) ])
+        `shouldBe` [ Weather (second 17 10) qatarReading1, Weather (second 17 11) qatarReading2
+                   , Weather (second 17 12) qatarReading1 ]
+
+    it "desde 30 min antes del inicio y hasta el Finalised, no fuera" $
+      whSamples (photos [ (at 16 29, with qatarReading1), (at 16 30, with qatarReading2)
+                        , (at 18 21, with qatarReading1), (at 18 22, with qatarReading2) ])
+        `shouldBe` [Weather (second 16 30) qatarReading2, Weather (second 18 21) qatarReading1]
+
+    it "una foto de otra sesión empieza la historia de cero" $ do
+      let next = (with qatarReading2) {fsStartDate = Just "2026-11-28T20:30:00"}
+      photos [(at 17 10, with qatarReading1), (addUTCTime 86400 (at 17 10), next)]
+        `shouldBe` WeatherHistory (Just (addUTCTime 86400 (at 17 30)))
+                                  [Weather (second 17 10 + 86400) qatarReading2]
+
+    it "sin lectura, con una lectura vacía o sin hora de inicio no entra nada" $ do
+      photos [(at 17 10, p2)] `shouldBe` WeatherHistory (Just (at 17 0)) []
+      photos [(at 17 10, with (WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing))]
+        `shouldBe` WeatherHistory (Just (at 17 0)) []
+      photos [(at 17 10, (with qatarReading1) {fsGmtOffset = Nothing})]
+        `shouldBe` emptyWeatherHistory
+
+    it "una foto sin hora de inicio no borra lo guardado" $
+      photos [(at 17 10, with qatarReading1), (at 17 11, (with qatarReading2) {fsGmtOffset = Nothing})]
+        `shouldBe` WeatherHistory (Just (at 17 0)) [Weather (second 17 10) qatarReading1]
+
+    prop "las horas no bajan y no hay dos lecturas iguales seguidas" $
+      \steps ->
+        let times = scanl1 (+) (map (getNonNegative . fst) (steps :: [(NonNegative Int, Bool)]))
+            snaps = [ (addUTCTime (fromIntegral dt) (at 16 30), with (if b then qatarReading1 else qatarReading2))
+                    | (dt, (_, b)) <- zip times steps ]
+            samples = whSamples (photos snaps)
+         in and (zipWith (\a b -> weAt a <= weAt b && weReading a /= weReading b) samples (drop 1 samples))
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -10603,6 +10676,20 @@ fastF1RaceControlJson =
   \\"flag\":\"CLEAR\",\"scope\":\"Sector\",\"sector\":3,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
   \{\"utc\":\"2026-11-27T18:29:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F2 QUALIFYING IS 0%\",\
   \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"}]}"
+
+fastF1WeatherJson :: ByteString
+fastF1WeatherJson =
+  "{\"samples\":[\
+  \{\"utc\":\"2026-11-27T16:45:28\",\"air_temp\":24.8,\"track_temp\":28.2,\"humidity\":69.1,\
+  \\"pressure\":1017.7,\"wind_speed\":0.3,\"wind_direction\":274,\"rainfall\":false},\
+  \{\"utc\":\"2026-11-27T16:46:28\",\"air_temp\":24.8,\"track_temp\":28.2,\"humidity\":69.3,\
+  \\"pressure\":1017.7,\"wind_speed\":0.5,\"wind_direction\":290,\"rainfall\":false},\
+  \{\"utc\":\"\",\"air_temp\":24.7}]}"
+
+-- | Las dos primeras lecturas de la P2 de Qatar 2026.
+qatarReading1, qatarReading2 :: WeatherReading
+qatarReading1 = WeatherReading (Just 24.8) (Just 28.2) (Just 69.1) (Just 1017.7) (Just 0.3) (Just 274) (Just False)
+qatarReading2 = qatarReading1 {wrHumidity = Just 69.3, wrWindSpeed = Just 0.5, wrWindDirection = Just 290}
 
 feedSessionMalaysiaQuali :: ByteString
 feedSessionMalaysiaQuali =
