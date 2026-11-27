@@ -172,6 +172,8 @@ import           Common.Pilots               (Inks (..), highlightEdge,
                                               highlightFill, inksOr, pilotInks,
                                               pilotTable, pilotTeams)
 import           Common.Push                 (Drag (..), applyDrag)
+import           Common.RaceControl          (RaceControl (..), inSessionWindow,
+                                              raceControlLead, sessionMessages)
 import           Common.Route                (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
@@ -6284,6 +6286,67 @@ main = hspec $ do
            `shouldBe` [ (1, "VER", "LEADER", "-", "-")
                       , (2, "NOR", "+10.000", "+10.000", "1:23.456")
                       , (3, "LEC", "+25.500", "+15.500", "0:59.500") ]
+
+  describe "Common.RaceControl" $ do
+    let start = 1795795200
+        end   = start + 3600
+        aviso at = RaceControl
+          { rcAt = at, rcCategory = "Other", rcMessage = "RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%"
+          , rcFlag = "", rcScope = "", rcSector = Nothing, rcCar = "", rcLap = Nothing
+          , rcStatus = "", rcMode = "" }
+        ats = map rcAt
+        anyAvisos :: Gen [RaceControl]
+        anyAvisos = listOf (aviso <$> choose (start - 4 * 3600, start + 4 * 3600))
+        anyEnd :: Gen (Maybe Int)
+        anyEnd = do
+          closed <- arbitrary
+          at <- choose (start - 3600, start + 4 * 3600)
+          pure (if closed then Just at else Nothing)
+
+    it "la ventana abre 30 min antes del inicio" $
+      raceControlLead `shouldBe` 30 * 60
+
+    it "entra desde 30 min antes del inicio, ese segundo incluido" $
+      ats (sessionMessages (Just start) Nothing (map aviso [start - 1801, start - 1800, start]))
+        `shouldBe` [start - 1800, start]
+
+    it "con la sesión finalizada, entra hasta ese segundo incluido" $
+      ats (sessionMessages (Just start) (Just end) (map aviso [end - 1, end, end + 1]))
+        `shouldBe` [end - 1, end]
+
+    it "sin final, la ventana no se cierra" $
+      ats (sessionMessages (Just start) Nothing (map aviso [end + 1, start + 30 * 86400]))
+        `shouldBe` [end + 1, start + 30 * 86400]
+
+    it "sin hora de inicio, ninguno, haya o no final" $ do
+      sessionMessages Nothing Nothing (map aviso [start, end]) `shouldBe` []
+      sessionMessages Nothing (Just end) (map aviso [start, end]) `shouldBe` []
+
+    it "los de la sesión anterior y los de después del final, fuera; el orden de llegada, intacto" $
+      ats (sessionMessages (Just start) (Just end)
+             (map aviso [start - 134 * 60, start + 600, start - 900, end + 480, start + 60]))
+        `shouldBe` [start + 600, start - 900, start + 60]
+
+    prop "queda justo lo de la ventana, en el orden en que llegó" $
+      forAll ((,) <$> anyAvisos <*> anyEnd) $ \(xs, e) ->
+        let kept = sessionMessages (Just start) e xs
+        in counterexample (show (ats kept)) $
+             kept `isSubsequenceOf` xs
+               && all (inSessionWindow start e . rcAt) kept
+               && length kept == length (filter (inSessionWindow start e . rcAt) xs)
+
+    prop "cerrar la ventana nunca añade avisos" $
+      forAll ((,) <$> anyAvisos <*> choose (start - 3600, start + 4 * 3600)) $ \(xs, e) ->
+        sessionMessages (Just start) (Just e) xs `isSubsequenceOf` sessionMessages (Just start) Nothing xs
+
+    it "viaja con sus diez campos y vuelve igual" $ do
+      let full = (aviso start)
+            { rcCategory = "Flag", rcMessage = "YELLOW IN TRACK SECTOR 7", rcFlag = "YELLOW"
+            , rcScope = "Sector", rcSector = Just 7, rcCar = "44", rcLap = Just 12
+            , rcStatus = "DEPLOYED", rcMode = "SAFETY CAR" }
+      eitherDecode (encode full) `shouldBe` Right full
+      fmap (length . KM.keys) (eitherDecode (encode full) :: Either String (KM.KeyMap Value))
+        `shouldBe` Right 10
 
   -- Lo que puede salir mal en un reloj que pide solo —dos peticiones a la vez, una
   -- tabla que se borra por un fallo puntual— vive aquí y no en 'Widgets.LiveTiming',

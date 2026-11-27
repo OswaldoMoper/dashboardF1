@@ -35,6 +35,7 @@ library
         Common.Origin
         Common.Pilots
         Common.Push
+        Common.RaceControl
         Common.Route
         Common.Saved
         Common.Session
