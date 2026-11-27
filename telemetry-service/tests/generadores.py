@@ -198,6 +198,11 @@ def foto_del_feed(draw, tipo: str | None = None) -> Dict[str, Any]:
              "Message": st.text(max_size=20)},
             optional={"Flag": st.sampled_from(["GREEN", "YELLOW", "RED", "CHEQUERED"]),
                       "Scope": st.sampled_from(["Track", "Sector", "Driver"])}), max_size=5))},
+        "SessionData": {"Series": [], "StatusSeries": draw(st.lists(st.one_of(
+            st.fixed_dictionaries({"Utc": st.just("2030-01-01T11:50:00.000Z"),
+                                   "TrackStatus": st.sampled_from(["AllClear", "Yellow"])}),
+            st.fixed_dictionaries({"Utc": st.just("2030-01-01T12:00:00.100Z"),
+                                   "SessionStatus": st.sampled_from(ESTADOS)})), max_size=5))},
     }
     if tipo == "Race":
         total = draw(st.integers(1, 78))

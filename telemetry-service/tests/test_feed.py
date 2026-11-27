@@ -16,6 +16,7 @@ from feed import (
     _feed_race_control,
     _feed_rows,
     _feed_session,
+    _feed_status_series,
 )
 
 # Las claves de `Common.Types.LiveTimingRow`.
@@ -270,3 +271,49 @@ def test_sin_avisos_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
     if tema is not None:
         snapshot["RaceControlMessages"] = tema
     assert _feed_session(snapshot)["siRaceControl"] == []
+
+
+# ── Los cambios de estado con su hora (SessionData) ───────────────────────────
+
+
+def test_el_topic_sessiondata_se_pide():
+    assert "SessionData" in _LIVE_TOPICS
+
+
+def test_la_serie_de_la_foto_inicial_da_cada_estado_con_su_hora_y_deja_la_pista_fuera():
+    # La foto inicial de la grabación de la P2 de Qatar (2026-11-27), que aún trae la serie de la P1.
+    foto = {"SessionData": {"Series": [], "StatusSeries": [
+        {"Utc": "2026-11-27T12:50:10.283Z", "TrackStatus": "AllClear"},
+        {"Utc": "2026-11-27T13:30:00.101Z", "SessionStatus": "Started"},
+        {"Utc": "2026-11-27T14:30:00.094Z", "SessionStatus": "Finished"},
+        {"Utc": "2026-11-27T14:36:30.946Z", "SessionStatus": "Finalised"},
+        {"Utc": "2026-11-27T14:45:40.331Z", "SessionStatus": "Ends"},
+    ]}}
+    assert _feed_status_series(foto) == [
+        {"utc": "2026-11-27T13:30:00.101Z", "status": "Started"},
+        {"utc": "2026-11-27T14:30:00.094Z", "status": "Finished"},
+        {"utc": "2026-11-27T14:36:30.946Z", "status": "Finalised"},
+        {"utc": "2026-11-27T14:45:40.331Z", "status": "Ends"},
+    ]
+
+
+estados_con_hora = st.lists(st.one_of(
+    st.fixed_dictionaries({"Utc": st.text(max_size=5), "SessionStatus": st.sampled_from(["Started", "Finalised"])}),
+    st.fixed_dictionaries({"Utc": st.text(max_size=5), "TrackStatus": st.sampled_from(["AllClear", "Red"])}),
+    st.none(), st.text(max_size=3)), max_size=8)
+
+
+@given(estados_con_hora, st.booleans())
+def test_la_serie_como_lista_o_como_dict_da_lo_mismo_en_su_orden(serie, como_dict):
+    cruda = {str(i): e for i, e in enumerate(serie)} if como_dict else serie
+    salida = _feed_status_series({"SessionData": {"StatusSeries": cruda}})
+    esperado = [e for e in serie if isinstance(e, dict) and "SessionStatus" in e]
+    assert salida == [{"utc": e["Utc"], "status": e["SessionStatus"]} for e in esperado]
+
+
+@pytest.mark.parametrize("tema", [None, {}, {"StatusSeries": None}, {"StatusSeries": "x"}, "x"])
+def test_sin_serie_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    if tema is not None:
+        snapshot["SessionData"] = tema
+    assert _feed_session(snapshot)["siStatusSeries"] == []

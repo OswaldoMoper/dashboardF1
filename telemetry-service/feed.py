@@ -40,6 +40,7 @@ _LIVE_TOPICS = [
     "RaceControlMessages",
     "ExtrapolatedClock",
     "SessionStatus",
+    "SessionData",
 ]
 
 
@@ -384,16 +385,39 @@ def _feed_track(snapshot: Dict[str, Any]) -> Optional[Dict[str, str]]:
     return {"status": _text(track.get("Status")), "message": _text(track.get("Message"))}
 
 
+def _feed_status_series(snapshot: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Cada cambio de estado de la sesión con su hora (``SessionData.StatusSeries``),
+    en el orden en que llegan: ``utc`` (``"2026-11-27T18:21:51.878Z"``) y ``status``
+    (``"Started"``, ``"Finalised"``…). Solo los que traen ``SessionStatus``: los de
+    la pista ya viajan en ``siTrack``.
+
+    Como los avisos, **trae los de la sesión anterior** hasta que el feed vacía la
+    serie al empezar la nueva: cuál cuenta lo decide el backend.
+    """
+    data = snapshot.get("SessionData")
+    series = data.get("StatusSeries") if isinstance(data, dict) else None
+    if isinstance(series, dict):
+        series = list(series.values())
+    if not isinstance(series, list):
+        return []
+    return [
+        {"utc": _text(entry.get("Utc")), "status": _text(entry.get("SessionStatus"))}
+        for entry in series
+        if isinstance(entry, dict) and _text(entry.get("SessionStatus"))
+    ]
+
+
 def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Qué sesión anuncia el feed, con las claves de ``Handler.Feed.Helper``.
 
-    Sale de siete topics y ninguno se reordena ni se calcula: el reloj viaja
+    Sale de ocho topics y ninguno se reordena ni se calcula: el reloj viaja
     **crudo** —el instante, el restante como texto y la marca— porque quien lo
     resuelve necesita saber cuándo está sirviendo, y eso no se sabe aquí. Lo
     mismo la hora de inicio (local, con su desfase aparte), los avisos de
     control de carrera (``_feed_flags``, ``_feed_notices`` y todos juntos en
-    ``_feed_race_control``) y el estado de la pista (``_feed_track``): qué sale
-    de ellos lo decide el backend.
+    ``_feed_race_control``), el estado de la pista (``_feed_track``) y los
+    cambios de estado con su hora (``_feed_status_series``): qué sale de ellos
+    lo decide el backend.
 
     ``None`` si la foto no trae ``SessionInfo``, y eso significa «el feed no
     anunció sesión», que no es lo mismo que anunciarla con los campos vacíos.
@@ -436,6 +460,7 @@ def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "siFlags": _feed_flags(snapshot),
         "siNotices": _feed_notices(snapshot),
         "siRaceControl": _feed_race_control(snapshot),
+        "siStatusSeries": _feed_status_series(snapshot),
     }
 
     circuit = meeting.get("Circuit")
