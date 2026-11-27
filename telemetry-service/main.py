@@ -77,6 +77,7 @@ from fastf1.exceptions import DataNotLoadedError
 from convert import _num, _text
 from feed import _LIVE_TOPICS, _feed_live
 from race_control import past_race_control
+from weather import past_weather, session_t0
 from results import session_results, session_summary
 from stints import complete, cut, session_stints
 
@@ -1247,6 +1248,41 @@ def race_control(session_key: str) -> Dict[str, Any]:
         except Exception:
             session_data = None
     return past_race_control(session.date, rows, session_data)
+
+
+# ── El tiempo ─────────────────────────────────────────────────────────────────
+
+
+@app.get("/fastf1/weather/{session_key}")
+def weather(session_key: str) -> Dict[str, Any]:
+    """El tiempo de una sesión pasada, ``{"samples": […]}``, con la forma de
+    ``weather.past_weather``: una muestra por minuto, con su hora en UTC.
+
+    Como ``race_control``: no pasa por el memo, carga aparte solo el tiempo (~1 s) y coge
+    ``_load_lock``. La hora en UTC sale de la página ``heartbeat`` (``weather.session_t0``),
+    del módulo interno de FastF1. Sin tiempo cargado o sin esa página, ``[]``, **no un
+    error**; una clave mal formada es ``400`` y una sesión que FastF1 no resuelve, ``404``.
+    """
+    with _load_lock:
+        _fresh_connections()
+        year, rnd, identifier = _session_parts(_race_key(session_key))
+        try:
+            session = fastf1.get_session(year, rnd, identifier)
+            session.load(laps=False, telemetry=False, weather=True, messages=False)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"sesión no resoluble ({year}, {rnd}, {identifier}): {exc}",
+            )
+        try:
+            rows = session.weather_data.to_dict("records")
+        except DataNotLoadedError:
+            rows = []
+        try:
+            heartbeat = fetch_page(session.api_path, "heartbeat")
+        except Exception:
+            heartbeat = None
+    return {"samples": past_weather(rows, session_t0(heartbeat))}
 
 
 # --- Feed de timing en vivo ---------------------------------------------------

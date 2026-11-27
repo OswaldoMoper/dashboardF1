@@ -177,6 +177,7 @@
           install -m644 ${./telemetry-service/results.py} $out/results.py
           install -m644 ${./telemetry-service/stints.py} $out/stints.py
           install -m644 ${./telemetry-service/race_control.py} $out/race_control.py
+          install -m644 ${./telemetry-service/weather.py} $out/weather.py
         '';
 
         # Guard shared by the working-tree commands: they run code from $PWD, so
