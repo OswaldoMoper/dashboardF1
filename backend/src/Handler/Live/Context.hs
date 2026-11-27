@@ -92,7 +92,8 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               needsOpenF1Stints,
                                               openf1ClockPeriod, openf1Session,
                                               orderedPositions, pastKeep,
-                                              pastStints, rawDriverOf1,
+                                              pastRaceControl, pastStints,
+                                              rawDriverOf1,
                                               rememberSectors, schedule,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
@@ -302,11 +303,30 @@ tryAny = try
 getCalendar :: Env -> IO [CalendarEntry]
 getCalendar env = calendarEntries . fwSessions <$> readTVarIO (envFeedWindow env)
 
--- | Los avisos de control de carrera de la sesión en directo, o de la última que
--- sirvió el feed, sin salir a la red ('envRaceControl'). Vacío hasta la primera foto
--- con sesión. Como 'getCalendar', __no cuenta como alguien mirando__.
-getRaceControl :: Env -> IO [RaceControl]
-getRaceControl env = readTVarIO (envRaceControl env)
+-- | Los avisos de control de carrera. Sin @?session=@, los de la sesión en directo, o
+-- de la última que sirvió el feed, sin salir a la red ('envRaceControl'): vacío hasta
+-- la primera foto con sesión. Con una clave, los de esa sesión pasada
+-- ('getPastRaceControl'); vacío, @latest@ o lo que no es una clave, el rechazo de
+-- 'Handler.Query.Helper.sessionKeyParam'.
+--
+-- Como 'getCalendar', __no cuenta como alguien mirando__.
+getRaceControl :: Env -> Maybe Text -> IO (Outcome [RaceControl])
+getRaceControl env param = case sessionKeyParam param of
+  Left rejection   -> pure (Refused rejection)
+  Right Nothing    -> Served <$> readTVarIO (envRaceControl env)
+  Right (Just key) -> getPastRaceControl env key
+
+-- | Los avisos de una sesión pasada, por el microservicio y con la ventana del directo
+-- ('pastRaceControl'), sin guardarlos. Lo que el microservicio rechaza (@404@ si no
+-- resuelve la sesión, @400@) se rechaza igual ('Outcome.classify'); si no contesta o
+-- contesta otra forma, la lista vacía, que no se distingue de una sesión sin avisos.
+getPastRaceControl :: Env -> SessionKey -> IO (Outcome [RaceControl])
+getPastRaceControl env key = do
+  found <- tryAny (Manager.fetchFastF1RaceControl (envConfig env) (renderSessionKey key))
+  case found of
+    Right past -> pure (Served (pastRaceControl past))
+    Left e | Just rejection <- classify e -> pure (Refused rejection)
+           | otherwise -> Served [] <$ noteFailure ("los avisos de " <> renderSessionKey key) e
 
 -- | Deja dicho en el log por qué no salió un fetch.
 --

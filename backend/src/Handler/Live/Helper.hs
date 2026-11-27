@@ -81,6 +81,8 @@ module Handler.Live.Helper
   , Of1Listed (..)
   , matchSession
   , FastF1Stints (..)
+  , FastF1RaceControl (..)
+  , pastRaceControl
   , needsOpenF1Stints
   , pastStints
   , PastKeep (..)
@@ -708,14 +710,24 @@ data TrackFlag = Chequered | Red | Green
 chequeredGrace :: NominalDiffTime
 chequeredGrace = 12 * 60
 
--- | Los avisos de control de carrera de la sesión del feed, por
--- 'Common.RaceControl.sessionMessages': desde 30 min antes de su inicio y, si ya se
--- dio por finalizada ('sessionFinalised'), hasta ese instante. Un aviso cuya hora no
--- se lee no sale.
+-- | Los avisos de control de carrera de la sesión del feed, con la ventana de
+-- 'raceControlWithin' desde su inicio ('sessionStart').
 feedRaceControl :: FeedSession -> [RaceControl]
-feedRaceControl fs =
-  sessionMessages (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
-    (mapMaybe raceControlOf (fsRaceControl fs))
+feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fsRaceControl fs)
+
+-- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
+-- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.
+sessionFinalised :: FeedSession -> Maybe UTCTime
+sessionFinalised fs = finalisedSince (fsStatusSeries fs) =<< sessionStart fs
+
+-- | Los avisos de una sesión que empezó en @start@, por
+-- 'Common.RaceControl.sessionMessages': desde 30 min antes y, si su serie de estados ya
+-- la dio por finalizada ('finalisedSince'), hasta ese instante. Sin inicio no sale
+-- ninguno, y tampoco un aviso cuya hora no se lee.
+raceControlWithin :: Maybe UTCTime -> [FeedStatus] -> [FeedRaceControl] -> [RaceControl]
+raceControlWithin start statuses messages =
+  sessionMessages (posixSecond <$> start) (posixSecond <$> (finalisedSince statuses =<< start))
+    (mapMaybe raceControlOf messages)
   where
     raceControlOf m = do
       at <- parseNaiveInstant (frcUtc m)
@@ -724,15 +736,13 @@ feedRaceControl fs =
         , rcFlag = frcFlag m, rcScope = frcScope m, rcSector = frcSector m, rcCar = frcCar m
         , rcLap = frcLap m, rcStatus = frcStatus m, rcMode = frcMode m }
 
--- | Cuándo se dio por finalizada la sesión del feed: el primer @Finalised@ de su serie
--- de estados desde su hora de inicio (los de antes son de la anterior). 'Nothing' sin
--- hora de inicio o sin @Finalised@.
-sessionFinalised :: FeedSession -> Maybe UTCTime
-sessionFinalised fs = do
-  start <- sessionStart fs
+-- | El primer @Finalised@ de una serie de estados desde @start@ (los de antes son de
+-- la sesión anterior); 'Nothing' si no hay ninguno.
+finalisedSince :: [FeedStatus] -> UTCTime -> Maybe UTCTime
+finalisedSince statuses start =
   fmap minimum . nonEmpty $
     [ at
-    | entry <- fsStatusSeries fs
+    | entry <- statuses
     , T.strip (fstStatus entry) == "Finalised"
     , at <- maybe [] pure (parseFeedInstant (fstUtc entry))
     , at >= start
@@ -1581,6 +1591,25 @@ data FastF1Stints = FastF1Stints
 instance FromJSON FastF1Stints where
   parseJSON = withObject "FastF1Stints" $ \o ->
     FastF1Stints <$> o .: "complete" <*> o .: "stints"
+
+-- | Lo que da @\/fastf1\/race-control@: el inicio de la sesión en UTC sin zona, su
+-- serie de estados y todos sus avisos, sin filtrar.
+data FastF1RaceControl = FastF1RaceControl
+  { prcStart    :: Text
+  , prcStatuses :: [FeedStatus]
+  , prcMessages :: [FeedRaceControl]
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FastF1RaceControl where
+  parseJSON = withObject "FastF1RaceControl" $ \o ->
+    FastF1RaceControl <$> o .: "start" <*> o .: "statuses" <*> o .: "messages"
+
+-- | Los avisos de una sesión pasada, con la misma ventana que los del directo
+-- ('raceControlWithin'). Un inicio que no se lee no deja pasar ninguno.
+pastRaceControl :: FastF1RaceControl -> [RaceControl]
+pastRaceControl p =
+  raceControlWithin (parseNaiveInstant (prcStart p)) (prcStatuses p) (prcMessages p)
 
 -- | Si hace falta preguntar los stints a OpenF1: cuando FastF1 no contestó o no llegó
 -- entera.

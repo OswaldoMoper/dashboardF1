@@ -335,6 +335,7 @@ import           Handler.Historical.Manager  (jolpicaRoute, standingsUrl)
 import           Handler.Live.Helper         (Announced (..),
                                               CalendarEntry (..),
                                               ClockVerdict (..), FastF1Lap (..),
+                                              FastF1RaceControl (..),
                                               FastF1Session (..),
                                               FastF1Stints (..),
                                               FeedVerdict (..), Notice (..),
@@ -365,7 +366,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               openf1Session, orderedPositions,
                                               parseFeedInstant, parseNotice,
                                               parseRemaining, pastKeep,
-                                              pastStints, rawDriverOf1,
+                                              pastRaceControl, pastStints,
+                                              rawDriverOf1,
                                               rememberSectors, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
@@ -1509,6 +1511,39 @@ main = hspec $ do
 
     it "sin hora de inicio, ninguno" $
       feedRaceControl p2 { fsGmtOffset = Nothing } `shouldBe` []
+
+  -- La respuesta de /fastf1/race-control para la P2 de Qatar 2026: el inicio, cinco
+  -- estados y tres avisos son los de FastF1; el de antes de la ventana y el de después
+  -- del Finalised, añadidos.
+  describe "pastRaceControl" $ do
+    let past = either error id (eitherDecodeStrict fastF1RaceControlJson) :: FastF1RaceControl
+        messages = map rcMessage . pastRaceControl
+
+    it "lee el inicio, la serie de estados y los diez campos de cada aviso" $ do
+      prcStart past `shouldBe` "2026-11-27T17:00:00"
+      map fstStatus (prcStatuses past) `shouldBe` ["Started", "Aborted", "Finished", "Finalised", "Ends"]
+      map (\m -> (frcFlag m, frcScope m, frcSector m, frcLap m, frcMode m)) (prcMessages past)
+        `shouldBe` [ ("", "", Nothing, Nothing, ""), ("", "", Nothing, Nothing, "")
+                   , ("DOUBLE YELLOW", "Sector", Just 10, Nothing, "")
+                   , ("CLEAR", "Sector", Just 3, Nothing, ""), ("", "", Nothing, Nothing, "") ]
+
+    it "deja los de la sesión: desde 30 min antes del inicio hasta el Finalised" $ do
+      messages past
+        `shouldBe` [ "PINK HEAD PADDING MATERIAL MUST BE USED", "DOUBLE YELLOW IN TRACK SECTOR 10"
+                   , "CLEAR IN TRACK SECTOR 3" ]
+      map rcAt (pastRaceControl past) `shouldBe` [1795797901, 1795800644, 1795803674]
+
+    it "sin Finalised en la serie, también los de después" $
+      length (pastRaceControl past { prcStatuses = take 3 (prcStatuses past) }) `shouldBe` 4
+
+    it "sin inicio legible, ninguno" $ do
+      pastRaceControl past { prcStart = "" } `shouldBe` []
+      pastRaceControl past { prcStart = "27/11/2026" } `shouldBe` []
+
+    it "la misma ventana que el directo con el mismo inicio, serie y avisos" $
+      let p2 = either error id (trySession feedSessionQatarP2)
+       in pastRaceControl (FastF1RaceControl "2026-11-27T17:00:00" (fsStatusSeries p2) (fsRaceControl p2))
+            `shouldBe` feedRaceControl p2
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -10548,6 +10583,26 @@ feedSessionQatarP2 =
   \{\"utc\":\"2026-11-27T17:00:00.088Z\",\"status\":\"Started\"},\
   \{\"utc\":\"2026-11-27T18:13:00.311Z\",\"status\":\"Finished\"},\
   \{\"utc\":\"2026-11-27T18:21:51.878Z\",\"status\":\"Finalised\"}]}"
+
+fastF1RaceControlJson :: ByteString
+fastF1RaceControlJson =
+  "{\"start\":\"2026-11-27T17:00:00\",\"statuses\":[\
+  \{\"utc\":\"2026-11-27T17:00:00.088Z\",\"status\":\"Started\"},\
+  \{\"utc\":\"2026-11-27T17:28:12.561Z\",\"status\":\"Aborted\"},\
+  \{\"utc\":\"2026-11-27T18:13:00.086Z\",\"status\":\"Finished\"},\
+  \{\"utc\":\"2026-11-27T18:21:51.878Z\",\"status\":\"Finalised\"},\
+  \{\"utc\":\"2026-11-27T18:21:53.805Z\",\"status\":\"Ends\"}],\
+  \\"messages\":[\
+  \{\"utc\":\"2026-11-27T16:25:00\",\"category\":\"Other\",\"message\":\"F2 PIT EXIT OPEN\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T16:45:01\",\"category\":\"Other\",\"message\":\"PINK HEAD PADDING MATERIAL MUST BE USED\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T17:30:44\",\"category\":\"Flag\",\"message\":\"DOUBLE YELLOW IN TRACK SECTOR 10\",\
+  \\"flag\":\"DOUBLE YELLOW\",\"scope\":\"Sector\",\"sector\":10,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:21:14\",\"category\":\"Flag\",\"message\":\"CLEAR IN TRACK SECTOR 3\",\
+  \\"flag\":\"CLEAR\",\"scope\":\"Sector\",\"sector\":3,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:29:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F2 QUALIFYING IS 0%\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"}]}"
 
 feedSessionMalaysiaQuali :: ByteString
 feedSessionMalaysiaQuali =
