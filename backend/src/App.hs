@@ -248,7 +248,8 @@ data Env = Env
     -- conexión al feed.
   , envWeather         :: TVar WeatherHistory
     -- ^ El tiempo de la sesión del feed, de las mismas fotos que 'envRaceControl'.
-    -- Solo en memoria: un reinicio pierde lo de antes.
+    -- Va también al disco ('Handler.Live.Context.keepWeather'), y un reinicio lo recupera
+    -- con la primera foto de esa sesión.
   }
 
 -- El récord se construye __por nombre__ y no por posición: un campo nuevo en medio

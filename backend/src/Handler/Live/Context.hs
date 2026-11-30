@@ -56,7 +56,7 @@ import           Common.Types                (DriverStatus (..), LiveTable (..),
                                               TyreStint, UpNext (..),
                                               emptyLiveRow)
 import           Common.Weather              (Weather)
-import           Config                      (Config)
+import           Config                      (Config (..))
 import           Control.Concurrent          (threadDelay)
 import           Control.Concurrent.MVar     (withMVar)
 import           Control.Concurrent.STM      (atomically, modifyTVar', readTVar,
@@ -64,6 +64,7 @@ import           Control.Concurrent.STM      (atomically, modifyTVar', readTVar,
 import           Control.Exception           (SomeException, displayException,
                                               throwIO, try)
 import           Control.Monad               (forM_, forever, void, when)
+import qualified Data.ByteString             as BS
 import           Data.List                   (nub)
 import           Data.Map.Strict             (Map)
 import qualified Data.Map.Strict             as Map
@@ -75,7 +76,7 @@ import           Data.Time.Calendar          (toGregorian)
 import           Data.Time.Clock             (UTCTime, getCurrentTime, utctDay)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import qualified Handler.Drivers.Manager     as Drivers
-import           Handler.Feed.Helper         (FeedLive (..))
+import           Handler.Feed.Helper         (FeedLive (..), FeedSession)
 import qualified Handler.Feed.Manager        as Feed
 import qualified Handler.Historical.Manager  as Historical
 import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
@@ -96,8 +97,10 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               orderedPositions, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              rememberSectors, rememberWeather,
-                                              schedule,
+                                              readWeatherLines, rememberSectors,
+                                              rememberWeather, schedule,
+                                              sessionStart, weatherFile, weatherLine,
+                                              addedSamples,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
                                               withLapSectors)
@@ -112,7 +115,11 @@ import           Network.HTTP.Req            (Option, Scheme (..))
 import           Outcome                     (Outcome (..), classify,
                                               httpStatusOf)
 import           Provenance                  (Provenanced (..))
-import           System.IO                   (stderr)
+import           System.Directory            (createDirectoryIfMissing,
+                                              doesFileExist)
+import           System.FilePath             ((</>))
+import           System.IO                   (IOMode (..), SeekMode (..), hFileSize,
+                                              hSeek, stderr, withBinaryFile)
 
 -- | La tabla de live timing con su procedencia.
 type LiveResult = Provenanced LiveTable
@@ -330,9 +337,9 @@ getPastRaceControl env key =
 
 -- | El tiempo. Sin @?session=@, el de la sesión del feed tal como ha ido llegando, sin
 -- salir a la red ('envWeather'): vacío hasta la primera foto con tiempo, y tras un
--- reinicio, sin lo de antes. Con una clave, el de esa sesión pasada
--- ('getPastWeather'); vacío, @latest@ o lo que no es una clave, el rechazo de
--- 'Handler.Query.Helper.sessionKeyParam'.
+-- reinicio, también hasta la primera foto, que trae lo guardado ('keepWeather'). Con
+-- una clave, el de esa sesión pasada ('getPastWeather'); vacío, @latest@ o lo que no
+-- es una clave, el rechazo de 'Handler.Query.Helper.sessionKeyParam'.
 --
 -- Como 'getCalendar', __no cuenta como alguien mirando__.
 getWeather :: Env -> Maybe Text -> IO (Outcome [Weather])
@@ -487,17 +494,17 @@ fetchSchedule cfg now = do
 -- si la foto no los trae ('withLapSectors').
 --
 -- __La que sirve o finaliza una sesión guarda también sus avisos de control de
--- carrera__ ('envRaceControl') __y su tiempo__ ('envWeather', 'rememberWeather'); la
--- vacía no, y así quedan los de la última sesión.
+-- carrera__ ('envRaceControl') __y su tiempo__ (en memoria y en disco, 'keepWeather');
+-- la vacía no, y así quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
   now <- getCurrentTime
   memory <- atomically $ do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
-  let keepSession = forM_ (flSession live) $ \fs -> atomically $ do
-        writeTVar (envRaceControl env) (feedRaceControl fs)
-        modifyTVar' (envWeather env) (rememberWeather now fs)
+  let keepSession = forM_ (flSession live) $ \fs -> do
+        atomically $ writeTVar (envRaceControl env) (feedRaceControl fs)
+        keepWeather env now fs
   case feedVerdict now live of
     FeedServes table      -> do
       keepSession
@@ -508,6 +515,67 @@ fromFeed env live = do
       atomically $ modifyTVar' (envLiveCache env) (fmap (finaliseBox reading))
       when (closesFeedWindow reading) (noteFinalised env now)
       fromOpenF1 env
+
+-- | Guarda el tiempo de una foto ('rememberWeather') en memoria y en el fichero de su
+-- sesión, dentro de @WEATHER_DIR@ ('Config.cfgWeatherDir'; vacío, sin disco).
+--
+-- La primera foto de una sesión que la memoria no tiene __lee antes su fichero__, y
+-- así un reinicio sigue donde se quedó y no repite la última lectura. Al fichero se
+-- añaden solo las lecturas nuevas ('addedSamples'). Un fallo del disco va al log
+-- ('noteFailure') y deja la memoria como si no hubiera disco; nunca corta el servicio.
+-- Dos fotos a la vez pueden escribir sus líneas en otro orden que el de la memoria.
+keepWeather :: Env -> UTCTime -> FeedSession -> IO ()
+keepWeather env now fs = do
+  stored <- readTVarIO (envWeather env)
+  loaded <- case sessionStart fs of
+    Just s | not (null dir), whStart stored /= Just s ->
+      Just . WeatherHistory (Just s) <$> readWeatherDisk dir s
+    _ -> pure Nothing
+  (start, added) <- atomically $ do
+    current <- readTVar (envWeather env)
+    let base = case loaded of
+          Just h | whStart current /= whStart h -> h
+          _                                    -> current
+        next = rememberWeather now fs base
+    writeTVar (envWeather env) next
+    pure (whStart next, addedSamples base next)
+  forM_ start $ \s -> when (not (null dir) && not (null added)) $
+    appendWeatherDisk dir s added
+  where
+    dir = cfgWeatherDir (envConfig env)
+
+-- | Las lecturas guardadas de la sesión que empieza en ese instante: ninguna si no hay
+-- fichero o no se puede leer; una línea que no se entiende se salta.
+readWeatherDisk :: FilePath -> UTCTime -> IO [Weather]
+readWeatherDisk dir start = do
+  let file = dir </> weatherFile start
+  found <- tryAny $ do
+    exists <- doesFileExist file
+    if exists then readWeatherLines <$> BS.readFile file else pure []
+  case found of
+    Right ws -> pure ws
+    Left e   -> [] <$ noteFailure ("el tiempo guardado en " <> T.pack file) e
+
+-- | Añade esas lecturas al fichero de su sesión, creando el directorio si falta. Si el
+-- fichero acaba en una línea a medias, la cierra antes, para no pegarle la siguiente.
+appendWeatherDisk :: FilePath -> UTCTime -> [Weather] -> IO ()
+appendWeatherDisk dir start added = do
+  let file = dir </> weatherFile start
+  done <- tryAny $ do
+    createDirectoryIfMissing True dir
+    cut <- endsMidLine file
+    BS.appendFile file ((if cut then "\n" else "") <> foldMap weatherLine added)
+  either (noteFailure ("guardar el tiempo en " <> T.pack file)) pure done
+
+-- | Si el fichero existe, no está vacío y su último byte no es un salto de línea.
+endsMidLine :: FilePath -> IO Bool
+endsMidLine file = do
+  exists <- doesFileExist file
+  if not exists then pure False else withBinaryFile file ReadMode $ \h -> do
+    size <- hFileSize h
+    if size == 0 then pure False else do
+      hSeek h AbsoluteSeek (size - 1)
+      (/= "\n") <$> BS.hGet h 1
 
 -- | El peldaño de OpenF1: __lee la caja y no baja__, salvo que esté vacía.
 --

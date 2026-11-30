@@ -22,6 +22,9 @@ telemetry-service/tests/esperado/
 # Cache de FastF1.
 .fastf1-cache/
 
+# Tiempo del directo que guarda el backend, un fichero por sesión (WEATHER_DIR).
+.weather-history/
+
 # Editor / OS
 .DS_Store
 *.swp

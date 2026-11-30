@@ -45,11 +45,11 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (PastPending (..),
+import           App                         (Env (..), PastPending (..),
                                               ScheduledSession (..),
                                               WeatherHistory (..),
                                               emptySectorMemory,
-                                              emptyWeatherHistory)
+                                              emptyWeatherHistory, mkEnv)
 import           Auto.Context                (pieceProcess)
 import qualified Auto.Helper                 as Auto
 import           Common.Account              (Foot (..), Notice (..),
@@ -292,6 +292,7 @@ import           Data.Aeson                  (FromJSON (..), Value (..),
 import qualified Data.Aeson.KeyMap           as KM
 import           Data.Aeson.Types            (parseEither)
 import           Data.ByteString             (ByteString)
+import qualified Data.ByteString             as BS
 import qualified Data.ByteString.Char8       as BC
 import qualified Data.ByteString.Lazy        as LBS
 import           Data.Either                 (isLeft)
@@ -309,9 +310,10 @@ import qualified Data.Text                   as T
 import qualified Data.Text.Encoding          as TE
 import           Data.Time.Calendar          (Day, fromGregorian)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
-                                              addUTCTime)
+                                              addUTCTime, getCurrentTime)
 import           E2eDatos                    (feedP3, harJson)
-import           GHC.Conc                    (ThreadStatus (..), threadStatus)
+import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
+                                              threadStatus)
 import           GHC.TypeLits                (symbolVal)
 import qualified Handler.Comparison.Context  as Comparison
 import           Handler.Comparison.Helper   (RawComparison, assembleComparison,
@@ -348,7 +350,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               Of1Position (..), Of1Result (..),
                                               Of1Session (..), PastKeep (..),
                                               PendingStep (..), advanceClock,
-                                              announcedAt, assembleRows,
+                                              addedSamples, announcedAt,
+                                              assembleRows,
                                               calendarEntries, chequeredGrace,
                                               classificationGaps,
                                               classificationTime, clockVerdict,
@@ -372,14 +375,16 @@ import           Handler.Live.Helper         (Announced (..),
                                               parseRemaining, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              rememberSectors, rememberWeather,
-                                              schedule,
+                                              readWeatherLines, rememberSectors,
+                                              rememberWeather, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
                                               sessionFinalised,
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
-                                              upNext, withLapSectors)
+                                              upNext, weatherFile, weatherLine,
+                                              withLapSectors)
+import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
 import           Handler.OpenF1.Helper       (Answer (..), Of1Driver (..),
                                               Of1Stint (..), alwaysWritten,
@@ -411,6 +416,10 @@ import           Provenance                  (FetchedAtHeaderName,
 import           Servant.API                 (ResponseHeader (..), getResponse,
                                               lookupResponseHeader)
 import           Sync                        (joinFlight, newFlights)
+import           System.Directory            (createDirectory, doesFileExist,
+                                              getTemporaryDirectory,
+                                              removePathForcibly)
+import           System.FilePath             ((</>))
 import           System.IO                   (hGetContents)
 import           System.Process              (CreateProcess (..),
                                               StdStream (..), createProcess,
@@ -1617,6 +1626,60 @@ main = hspec $ do
                     | (dt, (_, b)) <- zip times steps ]
             samples = whSamples (photos snaps)
          in and (zipWith (\a b -> weAt a <= weAt b && weReading a /= weReading b) samples (drop 1 samples))
+
+  describe "el tiempo en disco" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        with r = p2 {fsWeather = Just (FeedWeather r)}
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        second h m = 1795737600 + h * 3600 + m * 60
+        first = Weather (second 17 10) qatarReading1
+        other = Weather (second 17 11) qatarReading2
+
+    it "un fichero por sesión, con su instante de inicio en el nombre" $
+      weatherFile (at 17 0) `shouldBe` "2026-11-27T17-00-00.jsonl"
+
+    it "cada lectura es una línea que se lee de vuelta" $
+      readWeatherLines (foldMap weatherLine [first, other]) `shouldBe` [first, other]
+
+    it "la última línea a medias, la de un corte al escribir, se salta" $
+      readWeatherLines (weatherLine first <> BC.take 20 (weatherLine other)) `shouldBe` [first]
+
+    it "se añade lo que creció en la misma sesión, y todo si la sesión cambió" $ do
+      let once = WeatherHistory (Just (at 17 0)) [first]
+          twice = WeatherHistory (Just (at 17 0)) [first, other]
+          tomorrow = WeatherHistory (Just (at 41 0)) [other]
+      addedSamples once twice `shouldBe` [other]
+      addedSamples twice twice `shouldBe` []
+      addedSamples once tomorrow `shouldBe` [other]
+
+    it "tras un reinicio sigue donde se quedó, sin repetir la última lectura" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let cfg = cfg0 {cfgWeatherDir = dir}
+            expected = [first, other, Weather (second 17 13) qatarReading1]
+        running <- mkEnv cfg
+        LiveContext.keepWeather running (at 17 10) (with qatarReading1)
+        LiveContext.keepWeather running (at 17 11) (with qatarReading2)
+        restarted <- mkEnv cfg
+        LiveContext.keepWeather restarted (at 17 12) (with qatarReading2)
+        LiveContext.keepWeather restarted (at 17 13) (with qatarReading1)
+        whSamples <$> readTVarIO (envWeather restarted) `shouldReturn` expected
+        readWeatherLines <$> BS.readFile (dir </> weatherFile (at 17 0)) `shouldReturn` expected
+
+    it "tras una línea a medias, la siguiente lectura se guarda entera" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let file = dir </> weatherFile (at 17 0)
+        createDirectory dir
+        BS.writeFile file (weatherLine first <> BC.take 20 (weatherLine other))
+        restarted <- mkEnv cfg0 {cfgWeatherDir = dir}
+        LiveContext.keepWeather restarted (at 17 11) (with qatarReading2)
+        readWeatherLines <$> BS.readFile file `shouldReturn` [first, other]
+
+    it "sin directorio guarda en memoria y no escribe donde corre" $
+      silentService $ \cfg -> do
+        memoryOnly <- mkEnv cfg
+        LiveContext.keepWeather memoryOnly (at 17 10) (with qatarReading1)
+        whSamples <$> readTVarIO (envWeather memoryOnly) `shouldReturn` [first]
+        doesFileExist (weatherFile (at 17 0)) `shouldReturn` False
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -9913,6 +9976,15 @@ mixedServer every act =
     _ <- forkIO (() <$ (try answer :: IO (Either SomeException ())))
     act (fromIntegral p) hits
 
+-- | Un directorio del tiempo que todavía no existe, dentro de uno temporal que se borra
+-- al acabar.
+withWeatherDir :: (FilePath -> IO a) -> IO a
+withWeatherDir act = do
+  tmp <- getTemporaryDirectory
+  stamp <- getCurrentTime
+  let base = tmp </> ("dashboardF1-tiempo-" <> show (utctDayTime stamp))
+  bracket (base <$ createDirectory base) removePathForcibly (act . (</> "tiempo"))
+
 -- | Un socket Unix abstracto (sin fichero) que escucha y nunca contesta, y la 'Config' que
 -- habla con él con el techo de la configuración en 1 s.
 silentService :: (Config -> IO a) -> IO a
@@ -9925,7 +9997,7 @@ silentService act =
     act Config
       { cfgPort = 0, cfgStaticDir = "", cfgTelemetryHost = "127.0.0.1", cfgTelemetryPort = 0
       , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 1, cfgPublicApiTimeout = 1
-      , cfgOpenF1Log = False, cfgOpenF1Brake = brake
+      , cfgOpenF1Log = False, cfgOpenF1Brake = brake, cfgWeatherDir = ""
       }
 
 -- | La hora de arranque prevista de la carrera 11369, tal como OpenF1 la publica.

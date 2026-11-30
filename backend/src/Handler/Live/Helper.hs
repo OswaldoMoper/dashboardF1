@@ -55,7 +55,12 @@ module Handler.Live.Helper
   , chequeredGrace
   , feedRaceControl
   , sessionFinalised
+  , sessionStart
   , rememberWeather
+  , weatherFile
+  , weatherLine
+  , readWeatherLines
+  , addedSamples
   , openf1Session
   , sessionClock
   , freezeClock
@@ -130,8 +135,12 @@ import           Common.Weather              (Weather (..), WeatherReading (..))
 import           Control.Applicative         ((<|>))
 import           Control.Monad               (mfilter)
 import           Data.Aeson                  (FromJSON (..), ToJSON, Value (..),
-                                              withObject, (.!=), (.:), (.:?))
+                                              decodeStrict, encode, withObject,
+                                              (.!=), (.:), (.:?))
 import           Data.Aeson.Types            (Parser)
+import           Data.ByteString             (ByteString)
+import qualified Data.ByteString.Char8       as BS8
+import qualified Data.ByteString.Lazy        as BL
 import           Data.Foldable               (toList)
 import           Data.Function               (on)
 import           Data.List                   (find, maximumBy, minimumBy,
@@ -148,7 +157,8 @@ import           Data.Text.Read              (decimal)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, diffUTCTime)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
-import           Data.Time.Format            (defaultTimeLocale, parseTimeM)
+import           Data.Time.Format            (defaultTimeLocale, formatTime,
+                                              parseTimeM)
 import           GHC.Generics                (Generic)
 import           Handler.Drivers.Helper      (RawDriver (..))
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
@@ -783,6 +793,27 @@ rememberWeather now fs history =
       _                                  -> history
     lastSample = listToMaybe (reverse (whSamples current))
     noReading = WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+
+-- | El fichero de la historia del tiempo de la sesión que empieza en @start@ (UTC):
+-- @2026-11-27T17-00-00.jsonl@.
+weatherFile :: UTCTime -> FilePath
+weatherFile = formatTime defaultTimeLocale "%Y-%m-%dT%H-%M-%S.jsonl"
+
+-- | Una muestra como línea de su fichero: su JSON y el salto de línea.
+weatherLine :: Weather -> ByteString
+weatherLine w = BL.toStrict (encode w) <> "\n"
+
+-- | Las muestras de un fichero de historia, en su orden. Una línea que no se lee se
+-- salta: la última puede quedar a medias si el backend murió escribiéndola.
+readWeatherLines :: ByteString -> [Weather]
+readWeatherLines = mapMaybe decodeStrict . BS8.lines
+
+-- | Las muestras que @next@ tiene y @base@ no, en orden: lo que hay que añadir al
+-- fichero. Si @next@ es de otra sesión, todas las suyas.
+addedSamples :: WeatherHistory -> WeatherHistory -> [Weather]
+addedSamples base next
+  | whStart base == whStart next = drop (length (whSamples base)) (whSamples next)
+  | otherwise = whSamples next
 
 -- | El segundo entero, desde 1970, de un instante; la fracción se descarta.
 posixSecond :: UTCTime -> Int
