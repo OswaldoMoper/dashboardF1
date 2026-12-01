@@ -680,6 +680,7 @@ baseSession =
     , siName       = "Race"
     , siMeeting    = "Spanish Grand Prix"
     , siCircuit    = Nothing
+    , siGmtOffset  = Nothing
     , siState      = Nothing
     , siLaps       = Nothing
     , siClock      = Nothing

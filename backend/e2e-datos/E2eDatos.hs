@@ -162,6 +162,7 @@ session kind name state basis = SessionInfo
   , siName       = name
   , siMeeting    = "Las Vegas Grand Prix"
   , siCircuit    = Just "Las Vegas"
+  , siGmtOffset  = Nothing
   , siState      = Just (StateReading state basis)
   , siLaps       = Nothing
   , siClock      = Nothing

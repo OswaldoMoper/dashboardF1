@@ -371,7 +371,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               openf1ClockIdle,
                                               openf1ClockPeriod, openf1MinGap,
                                               openf1Session, orderedPositions,
-                                              parseFeedInstant, parseNotice,
+                                              parseFeedInstant, parseGmtOffset,
+                                              parseNotice,
                                               parseRemaining, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
@@ -1712,6 +1713,7 @@ main = hspec $ do
             , siName    = "Race"
             , siMeeting = "Spanish Grand Prix"
             , siCircuit = Just "Madring"
+            , siGmtOffset = Nothing
             , siState   = Just (StateReading SessionStarted Heard)
             , siLaps    = Just (LapProgress 12 57)
               -- Publicado a las 13:04:05.01 con 01:59:59 por delante y servido a
@@ -1726,6 +1728,12 @@ main = hspec $ do
             , siEntries = []
             , siCutOffTime = Nothing
             }
+
+    it "el desfase del feed pasa a segundos, y sin él no hay desfase" $
+      map
+        (\off -> siGmtOffset (feedSession raceServedAt ((malaysiaQuali "" "Started") {fsGmtOffset = off})))
+        [Just "08:00:00", Just "-04:00:00", Nothing]
+        `shouldBe` [Just 28800, Just (-14400), Nothing]
 
     it "una clasificación no cuenta vueltas, y eso no es un fallo" $
       -- Medido: el tema que las publica manda 57 mensajes en la carrera 11369 y
@@ -1753,6 +1761,7 @@ main = hspec $ do
             , siName    = ""
             , siMeeting = ""
             , siCircuit = Nothing
+            , siGmtOffset = Nothing
             , siState   = Just (StateReading (SessionUnknown "") Heard)
             , siLaps    = Nothing
             , siClock   = Nothing
@@ -2650,15 +2659,27 @@ main = hspec $ do
   -- el decode ignore los campos que no modela, y eso solo lo ancla la respuesta
   -- entera.
   describe "Of1Session y Of1Meeting" $ do
-    it "decodifica /sessions e ignora las nueve claves que no modela" $
+    it "decodifica /sessions e ignora las ocho claves que no modela" $
       tryOf1Sessions openF1SessionArray
         `shouldBe` Right
-          [Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring")]
+          [Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring") (Just 7200)]
 
     it "una sesión sin circuito entra igual, sin circuito" $
       -- Medido el 2026-09-23: las 131 sesiones de 2026 lo traen. Si un día falta,
       -- perder la sesión entera por él sería peor que enseñarla sin circuito.
       fmap (map osCircuit) (tryOf1Sessions openF1SessionNoCircuit)
+        `shouldBe` Right [Nothing]
+
+    it "el desfase se lee en segundos, y uno al oeste sale negativo" $
+      fmap (map osGmtOffset) (tryOf1Sessions (withGmtOffset "\"-04:00:00\""))
+        `shouldBe` Right [Just (-14400)]
+
+    it "un desfase que no se lee, que no es texto o que es null no impide leer la sesión" $
+      map (fmap (map osGmtOffset) . tryOf1Sessions . withGmtOffset) ["\"x\"", "7200", "null"]
+        `shouldBe` replicate 3 (Right [Nothing])
+
+    it "una sesión sin desfase entra igual, sin desfase" $
+      fmap (map osGmtOffset) (tryOf1Sessions openF1SessionNoCircuit)
         `shouldBe` Right [Nothing]
 
     it "decodifica /meetings, que es de donde sale el nombre del gran premio" $
@@ -2697,20 +2718,40 @@ main = hspec $ do
       fmap (map osStart) (tryOf1Sessions openF1SessionArray)
         `shouldBe` Right [raceStartsAt]
 
+  describe "parseGmtOffset" $ do
+    it "lee horas, minutos y segundos, con signo o sin él" $
+      map parseGmtOffset ["02:00:00", "-04:00:00", "+05:30:00"]
+        `shouldBe` [Just 7200, Just (-14400), Just 19800]
+
+    it "lo que no es hh:mm:ss no se lee" $
+      map parseGmtOffset ["", "2h"] `shouldBe` [Nothing, Nothing]
+
   describe "openf1Session" $ do
+    it "lleva el desfase de la sesión a siGmtOffset tal cual" $
+      map
+        (\off ->
+           siGmtOffset
+             (openf1Session
+                raceStartsAt
+                (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing off)
+                ""))
+        [Just 7200, Just (-14400), Nothing]
+        `shouldBe` [Just 7200, Just (-14400), Nothing]
+
     it "sirve tipo, nombre, gran premio y circuito, y deja vacío lo que OpenF1 no publica" $
       -- Las vueltas y el reloj no son un degradado: OpenF1 no los emite. El estado
       -- queda vacío aquí porque se pregunta con la sesión rodando, que es justo el
       -- borde en el que no se deduce nada.
       openf1Session
         (addUTCTime (60 * 60) raceStartsAt)
-        (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring"))
+        (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring") Nothing)
         "Spanish Grand Prix"
         `shouldBe` SessionInfo
           { siType    = "Race"
           , siName    = "Race"
           , siMeeting = "Spanish Grand Prix"
           , siCircuit = Just "Madring"
+          , siGmtOffset = Nothing
           , siState   = Nothing
           , siLaps    = Nothing
           , siClock   = Nothing
@@ -2729,7 +2770,7 @@ main = hspec $ do
       siState
         (openf1Session
            (addUTCTime (4 * 3600) raceEndsAt)
-           (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing)
+           (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing Nothing)
            "")
         `shouldBe` Just (StateReading SessionFinalised Derived)
 
@@ -2742,7 +2783,7 @@ main = hspec $ do
            siState
              (openf1Session
                 t
-                (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing)
+                (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing Nothing)
                 ""))
         [raceStartsAt, raceEndsAt, addUTCTime (3 * 3600) raceEndsAt]
         `shouldBe` [Nothing, Nothing, Nothing]
@@ -2753,13 +2794,14 @@ main = hspec $ do
       -- qué se habla, así que perder la sesión entera sería peor.
       openf1Session
         (addUTCTime (30 * 60) raceStartsAt)
-        (Of1Session "Qualifying" "Qualifying" 1294 raceStartsAt raceEndsAt Nothing)
+        (Of1Session "Qualifying" "Qualifying" 1294 raceStartsAt raceEndsAt Nothing Nothing)
         ""
         `shouldBe` SessionInfo
           { siType    = "Qualifying"
           , siName    = "Qualifying"
           , siMeeting = ""
           , siCircuit = Nothing
+          , siGmtOffset = Nothing
           , siState   = Nothing
           , siLaps    = Nothing
           , siClock   = Nothing
@@ -10056,7 +10098,7 @@ scheduled = scheduledIn 1294
 -- con uno solo el caso de 'schedule' que afirma «el suyo y no el del primero» pasaba
 -- por el motivo equivocado. Lo destapó la prueba al ponerse roja.
 scheduledIn :: Int -> T.Text -> T.Text -> UTCTime -> UTCTime -> Of1Session
-scheduledIn key sType name start end = Of1Session sType name key start end Nothing
+scheduledIn key sType name start end = Of1Session sType name key start end Nothing Nothing
 
 -- | Las dos primeras sesiones de Bakú y los instantes que rodean a la primera,
 -- tomados del calendario real el 2026-09-15: P1 el 24 a las 08:30 UTC y P2 el mismo
@@ -10103,7 +10145,7 @@ sessionAt gp st = (stateless gp) {siState = Just (StateReading st Heard)}
 
 -- | Y una sin estado ninguno, que es lo que sirve OpenF1 en el borde.
 stateless :: T.Text -> SessionInfo
-stateless gp = SessionInfo "Race" "Race" gp Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing [] Nothing
+stateless gp = SessionInfo "Race" "Race" gp Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing [] Nothing
 
 -- | 07:00 — hora y cuarto __antes__ de que la ventana de P1 abra.
 bakuLongBefore :: UTCTime
@@ -10166,6 +10208,15 @@ openF1SessionNoCircuit =
   "[{\"session_key\":11369,\"session_type\":\"Race\",\"session_name\":\"Race\",\
   \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
   \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"meeting_key\":1294}]"
+
+-- | Una sesión de OpenF1 con el @gmt_offset@ que se le pida, como valor JSON tal cual
+-- (un texto va con sus comillas).
+withGmtOffset :: ByteString -> ByteString
+withGmtOffset off =
+  "[{\"session_type\":\"Race\",\"session_name\":\"Race\",\
+  \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
+  \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"meeting_key\":1294,\
+  \\"gmt_offset\":" <> off <> "}]"
 
 -- | 'openF1SessionArray' sin @session_type@. No hay default semánticamente correcto
 -- —una sesión de tipo vacío no existe—, así que tumbar la lista es lo correcto: el
@@ -10686,6 +10737,7 @@ raceSessionFixture =
     , siName    = "Race"
     , siMeeting = "Spanish Grand Prix"
     , siCircuit = Just "Madring"
+    , siGmtOffset = Nothing
     , siState   = Just (StateReading SessionStarted Heard)
     , siLaps    = Just (LapProgress 12 57)
     , siClock   = Just (SessionClock 5400 True)
@@ -11251,7 +11303,7 @@ saoPaulo =
 -- | Una sesión de la lista de un año de OpenF1, de una hora.
 listed :: Int -> Bool -> T.Text -> UTCTime -> Of1Listed
 listed key cancelled name start =
-  Of1Listed key cancelled (Of1Session name name 1300 start (addUTCTime 3600 start) Nothing)
+  Of1Listed key cancelled (Of1Session name name 1300 start (addUTCTime 3600 start) Nothing Nothing)
 
 -- | São Paulo 2026 en OpenF1, con sus claves medidas en la 149.
 listedSaoPaulo :: [Of1Listed]

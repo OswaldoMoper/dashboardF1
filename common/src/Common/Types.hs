@@ -527,6 +527,9 @@ data SessionInfo = SessionInfo
   , siMeeting    :: Text  -- ^ Gran premio (@\"Spanish Grand Prix\"@).
   , siCircuit    :: Maybe Text
     -- ^ Circuito (@\"Madring\"@). 'Nothing' cuando quien publica la sesión no lo dice.
+  , siGmtOffset  :: Maybe Int
+    -- ^ Desfase del circuito respecto de UTC, en segundos (@7200@ son dos horas;
+    -- negativo al oeste de Greenwich). 'Nothing' cuando quien publica la sesión no lo dice.
   , siState      :: Maybe StateReading
     -- ^ 'Nothing' cuando no se sabe: ni la fuente lo publicó ni el calendario da
     -- para deducirlo. __Es «no se sabe» y no «el emisor lo mandó vacío»__, por el

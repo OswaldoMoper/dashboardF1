@@ -56,6 +56,7 @@ module Handler.Live.Helper
   , feedRaceControl
   , sessionFinalised
   , sessionStart
+  , parseGmtOffset
   , rememberWeather
   , weatherFile
   , weatherLine
@@ -244,12 +245,13 @@ instance FromJSON Of1Lap where
 
 -- | @/sessions@: de qué sesión habla OpenF1.
 --
--- __Se modelan cinco de los quince campos.__ Circuito, país, año y si está
--- cancelada no los pide nadie todavía. @meeting_key@ entra porque es lo único que
--- permite preguntar por el nombre del gran premio, que esta respuesta __no trae__;
--- y las dos horas, porque de ellas cuelgan la ventana del feed y el estado deducido.
+-- __Se modelan siete de los quince campos.__ País, año y si está cancelada no los
+-- pide nadie todavía. @meeting_key@ entra porque es lo único que permite preguntar
+-- por el nombre del gran premio, que esta respuesta __no trae__; las dos horas,
+-- porque de ellas cuelgan la ventana del feed y el estado deducido; el circuito y su
+-- desfase, para enseñarlos.
 --
--- __Los cinco van con @.:@__, al contrario que las banderas de 'Of1Result': allí el
+-- __Los cinco primeros van con @.:@__, al contrario que las banderas de 'Of1Result': allí el
 -- default es semánticamente correcto —una bandera ausente es «no consta que
 -- abandonara»— y aquí no hay ninguno que lo sea. Una sesión sin tipo no es una
 -- sesión de tipo vacío. El fallo del decode degrada a «no se sabe» sin tocar la
@@ -272,6 +274,9 @@ data Of1Session = Of1Session
     -- terminó, y por eso le suma un margen ('endMargin') en vez de creérsela.
   , osCircuit :: Maybe Text
     -- ^ @circuit_short_name@ (@\"Madring\"@). Sin él la sesión entra igual.
+  , osGmtOffset :: Maybe Int
+    -- ^ @gmt_offset@, en segundos ('parseGmtOffset'). Uno que falte, que no sea
+    -- texto o que no se lea no impide leer la sesión.
   }
   deriving (Eq, Show)
 
@@ -284,6 +289,9 @@ instance FromJSON Of1Session where
       <*> o .: "date_start"
       <*> o .: "date_end"
       <*> o .:? "circuit_short_name"
+      <*> (seconds <$> (o .:? "gmt_offset" <|> pure Nothing))
+    where
+      seconds raw = (round :: NominalDiffTime -> Int) <$> (parseGmtOffset =<< raw)
 
 -- | @/meetings@: el nombre del gran premio, que @\/sessions@ no publica.
 --
@@ -493,6 +501,7 @@ feedSession now fs =
         , siName      = fsName fs
         , siMeeting   = fsMeeting fs
         , siCircuit   = fsCircuit fs
+        , siGmtOffset = (round :: NominalDiffTime -> Int) <$> gmtOffset fs
         , siState     = Just state
         , siLaps      = lapProgress fs
         , siClock     = sessionClock now fs
@@ -839,15 +848,18 @@ sessionStart fs = do
 -- | El desfase del circuito respecto de UTC: @\"08:00:00\"@ son ocho horas.
 -- 'Nothing' si falta o no se lee.
 gmtOffset :: FeedSession -> Maybe NominalDiffTime
-gmtOffset fs = parseOffset =<< fsGmtOffset fs
-  where
-    parseOffset raw =
-      case T.uncons (T.strip raw) of
-        Just ('-', rest) -> negate <$> hms rest
-        Just ('+', rest) -> hms rest
-        Just _           -> hms (T.strip raw)
-        Nothing          -> Nothing
+gmtOffset fs = parseGmtOffset =<< fsGmtOffset fs
 
+-- | Un desfase como lo escriben el feed y OpenF1: @\"08:00:00\"@ son ocho horas,
+-- @\"-04:00:00\"@ cuatro al oeste; acepta también un @+@ delante. 'Nothing' si no se lee.
+parseGmtOffset :: Text -> Maybe NominalDiffTime
+parseGmtOffset raw =
+  case T.uncons (T.strip raw) of
+    Just ('-', rest) -> negate <$> hms rest
+    Just ('+', rest) -> hms rest
+    Just _           -> hms (T.strip raw)
+    Nothing          -> Nothing
+  where
     hms t =
       case mapM readInt (T.splitOn ":" t) of
         Just [h, m, s] -> Just (fromIntegral (h * 3600 + m * 60 + s))
@@ -898,6 +910,7 @@ openf1Session now os grandPrix =
     , siName    = osName os
     , siMeeting = grandPrix
     , siCircuit = osCircuit os
+    , siGmtOffset = osGmtOffset os
     , siState   = flip StateReading Derived <$> derivedState now os
     , siLaps    = Nothing
     , siClock   = Nothing
@@ -1794,6 +1807,7 @@ fastf1Session key info =
     , siName    = fiName info
     , siMeeting = fiMeeting info
     , siCircuit = Nothing
+    , siGmtOffset = Nothing
     , siState   = if fiFinished info then Just (StateReading SessionFinalised Derived) else Nothing
     , siLaps    = Nothing
     , siClock   = Nothing
