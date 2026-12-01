@@ -16,8 +16,9 @@ import           Data.Text                   (Text)
 import           Data.Time.Clock             (UTCTime)
 import           Handler.FastF1.Helper       (sessionTimeout)
 import           Handler.FastF1.Manager      (fastf1OptionsWithin, runFastF1)
-import           Handler.Live.Helper         (FastF1Lap, FastF1Session,
-                                              FastF1Stints, Of1Interval, Of1Lap,
+import           Handler.Live.Helper         (FastF1Lap, FastF1RaceControl,
+                                              FastF1Session, FastF1Stints,
+                                              FastF1Weather, Of1Interval, Of1Lap,
                                               Of1Listed, Of1Meeting,
                                               Of1Position, Of1Result,
                                               Of1Session)
@@ -74,6 +75,14 @@ fetchFastF1Results cfg = fetchFastF1 cfg "results"
 -- | @/fastf1/laps/{sesión}@, todas las vueltas de la sesión.
 fetchFastF1Laps :: Config -> Text -> IO [FastF1Lap]
 fetchFastF1Laps cfg = fetchFastF1 cfg "laps"
+
+-- | @/fastf1/race-control/{sesión}@: el inicio, la serie de estados y los avisos.
+fetchFastF1RaceControl :: Config -> Text -> IO FastF1RaceControl
+fetchFastF1RaceControl cfg = fetchFastF1 cfg "race-control"
+
+-- | @/fastf1/weather/{sesión}@: el tiempo de la sesión, una muestra por minuto.
+fetchFastF1Weather :: Config -> Text -> IO FastF1Weather
+fetchFastF1Weather cfg = fetchFastF1 cfg "weather"
 
 -- | @GET \/fastf1\/{endpoint}\/{sesión}@ del microservicio, decodificado. Lanza si el
 -- servicio no contesta, si la sesión no resuelve (@404@) o si la respuesta trae otra

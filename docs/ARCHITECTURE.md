@@ -62,6 +62,12 @@ Módulos (top-level, sin prefijo `Backend.`; convención del 2026-07-16):
   (`Handler.Historical.Manager`), que el automatismo no cuenta. Las clasificaciones se piden con la barra final,
   sin la que Jolpica redirige, y las que llegan a la vez con la misma clave salen una sola vez
   (`App.envHistoricalFlights`).
+- **Avisos y tiempo de la sesión:** `/api/race-control` y `/api/weather` sirven, sin `?session=`, lo que dejan
+  las fotos del feed de la sesión en curso, desde 30 min antes de su inicio hasta su primer `Finalised`
+  (`Common.RaceControl.inSessionWindow`), sin salir a la red; con `?session=<clave>`, los de esa sesión pasada,
+  por el microservicio. El tiempo del directo va además a disco: un fichero JSON Lines por sesión en `WEATHER_DIR`
+  (por defecto `.weather-history`, **relativo al directorio de ejecución**), del que un reinicio recupera lo
+  guardado con la primera foto de esa sesión (`Handler.Live.Context.keepWeather`). No se borra nada.
 - **NEGOCIO (`Handler/`) por área:** `Handler.<Área>{,.Context,.Helper,.Manager}` (interfaz → orquestación → efectos → pureza). Áreas: `Live`, `Historical`, `Comparison`, `Drivers`, `TyreStrategy`; luego `OpenF1`/`Jolpica`/`FastF1` como `Manager`s. Cache en memoria (STM) como infra cuando llegue (Fase 3).
 - **AUTOMATISMO (`Auto/`):** `Auto.Helper` (puro) y `Auto.Context` (efectos) para el comando `dashboardF1-auto`
   (`backend/auto/`), que programa con temporizadores de `systemd-run --user` las comprobaciones de un día de GP. No es

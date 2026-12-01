@@ -45,9 +45,11 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (PastPending (..),
+import           App                         (Env (..), PastPending (..),
                                               ScheduledSession (..),
-                                              emptySectorMemory)
+                                              WeatherHistory (..),
+                                              emptySectorMemory,
+                                              emptyWeatherHistory, mkEnv)
 import           Auto.Context                (pieceProcess)
 import qualified Auto.Helper                 as Auto
 import           Common.Account              (Foot (..), Notice (..),
@@ -172,6 +174,8 @@ import           Common.Pilots               (Inks (..), highlightEdge,
                                               highlightFill, inksOr, pilotInks,
                                               pilotTable, pilotTeams)
 import           Common.Push                 (Drag (..), applyDrag)
+import           Common.RaceControl          (RaceControl (..), inSessionWindow,
+                                              raceControlLead, sessionMessages)
 import           Common.Route                (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
@@ -272,6 +276,7 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               notOutYet, rowLabel, scaleLabel,
                                               setRows, setStyle, stintScale,
                                               stintTitle, tyreSets)
+import           Common.Weather              (Weather (..), WeatherReading (..))
 import           Config                      (Config (..), openF1Log,
                                               telemetrySocket)
 import           Control.Concurrent          (ThreadId, forkIO, threadDelay)
@@ -287,6 +292,7 @@ import           Data.Aeson                  (FromJSON (..), Value (..),
 import qualified Data.Aeson.KeyMap           as KM
 import           Data.Aeson.Types            (parseEither)
 import           Data.ByteString             (ByteString)
+import qualified Data.ByteString             as BS
 import qualified Data.ByteString.Char8       as BC
 import qualified Data.ByteString.Lazy        as LBS
 import           Data.Either                 (isLeft)
@@ -304,9 +310,10 @@ import qualified Data.Text                   as T
 import qualified Data.Text.Encoding          as TE
 import           Data.Time.Calendar          (Day, fromGregorian)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
-                                              addUTCTime)
+                                              addUTCTime, getCurrentTime)
 import           E2eDatos                    (feedP3, harJson)
-import           GHC.Conc                    (ThreadStatus (..), threadStatus)
+import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
+                                              threadStatus)
 import           GHC.TypeLits                (symbolVal)
 import qualified Handler.Comparison.Context  as Comparison
 import           Handler.Comparison.Helper   (RawComparison, assembleComparison,
@@ -318,8 +325,10 @@ import           Handler.Drivers.Helper      (RawDriver, assembleDrivers)
 import qualified Handler.Drivers.Helper      as Drivers
 import qualified Handler.FastF1.Helper       as FastF1
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..), FeedRow (..),
-                                              FeedSession (..), FeedTrack (..))
+                                              FeedNotice (..),
+                                              FeedRaceControl (..), FeedRow (..),
+                                              FeedSession (..), FeedStatus (..),
+                                              FeedTrack (..), FeedWeather (..))
 import           Handler.Feed.Manager        (feedTimeoutSeconds)
 import           Handler.Historical.Helper   (Root, StandingsAt (..),
                                               assembleConstructorStats,
@@ -331,22 +340,26 @@ import           Handler.Historical.Manager  (jolpicaRoute, standingsUrl)
 import           Handler.Live.Helper         (Announced (..),
                                               CalendarEntry (..),
                                               ClockVerdict (..), FastF1Lap (..),
+                                              FastF1RaceControl (..),
                                               FastF1Session (..),
                                               FastF1Stints (..),
+                                              FastF1Weather (..),
                                               FeedVerdict (..), Notice (..),
                                               Of1Interval, Of1Lap (..),
                                               Of1Listed (..), Of1Meeting (..),
                                               Of1Position (..), Of1Result (..),
                                               Of1Session (..), PastKeep (..),
                                               PendingStep (..), advanceClock,
-                                              announcedAt, assembleRows,
+                                              addedSamples, announcedAt,
+                                              assembleRows,
                                               calendarEntries, chequeredGrace,
                                               classificationGaps,
                                               classificationTime, clockVerdict,
                                               closesFeedWindow, derivedState,
                                               driverEntryOf, endMargin,
                                               entryDriverOf1, fastf1Lap,
-                                              fastf1Session, feedRows,
+                                              fastf1Session, feedRaceControl,
+                                              feedRows,
                                               feedSession, feedStatus,
                                               feedVerdict, feedWindowLead,
                                               feedWindowOpen, fetchFailure,
@@ -360,13 +373,18 @@ import           Handler.Live.Helper         (Announced (..),
                                               openf1Session, orderedPositions,
                                               parseFeedInstant, parseNotice,
                                               parseRemaining, pastKeep,
-                                              pastStints, rawDriverOf1,
-                                              rememberSectors, schedule,
+                                              pastRaceControl, pastStints,
+                                              pastWeather, rawDriverOf1,
+                                              readWeatherLines, rememberSectors,
+                                              rememberWeather, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
+                                              sessionFinalised,
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
-                                              upNext, withLapSectors)
+                                              upNext, weatherFile, weatherLine,
+                                              withLapSectors)
+import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
 import           Handler.OpenF1.Helper       (Answer (..), Of1Driver (..),
                                               Of1Stint (..), alwaysWritten,
@@ -398,6 +416,10 @@ import           Provenance                  (FetchedAtHeaderName,
 import           Servant.API                 (ResponseHeader (..), getResponse,
                                               lookupResponseHeader)
 import           Sync                        (joinFlight, newFlights)
+import           System.Directory            (createDirectory, doesFileExist,
+                                              getTemporaryDirectory,
+                                              removePathForcibly)
+import           System.FilePath             ((</>))
 import           System.IO                   (hGetContents)
 import           System.Process              (CreateProcess (..),
                                               StdStream (..), createProcess,
@@ -1467,6 +1489,216 @@ main = hspec $ do
       -- «no consta que abandonara», igual que en `statusOf`.
       map feedStatus ["", "  ", "Retired", "InPit"]
         `shouldBe` [Running, Running, Running, Running]
+
+  -- La P2 de Qatar (2026-11-27, inicio 17:00 UTC): las horas de la serie, la bandera y el
+  -- aviso de la P1 son los de su grabación; el de la F2 y el que no tiene hora, añadidos.
+  -- La foto aún trae un aviso y el Finalised de la P1.
+  describe "feedRaceControl y sessionFinalised" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        p2Open = p2 { fsStatusSeries = filter ((< "2026-11-27T17") . fstUtc) (fsStatusSeries p2) }
+        messages = map rcMessage . feedRaceControl
+
+    it "lee los diez campos de cada aviso y la serie de estados" $ do
+      map (\m -> (frcFlag m, frcScope m, frcSector m, frcCar m, frcLap m)) (fsRaceControl p2)
+        `shouldBe` [ ("DOUBLE YELLOW", "Sector", Just 7, "", Nothing), ("", "", Nothing, "", Nothing)
+                   , ("CHEQUERED", "Track", Nothing, "", Just 26), ("", "", Nothing, "", Nothing)
+                   , ("", "", Nothing, "", Nothing) ]
+      map fstStatus (fsStatusSeries p2) `shouldBe` ["Finalised", "Started", "Finished", "Finalised"]
+
+    it "sin las dos claves, las dos listas vacías" $
+      fmap (\fs -> (fsRaceControl fs, fsStatusSeries fs)) (trySession "{}") `shouldBe` Right ([], [])
+
+    it "el Finalised es el primero desde el inicio, no el de la sesión anterior" $
+      sessionFinalised p2 `shouldBe` parseFeedInstant "2026-11-27T18:21:51.878Z"
+
+    it "sin Finalised propio, o sin hora de inicio, no hay final" $ do
+      sessionFinalised p2Open `shouldBe` Nothing
+      sessionFinalised p2 { fsStartDate = Nothing } `shouldBe` Nothing
+
+    it "deja los de la sesión: desde 30 min antes del inicio hasta el Finalised" $ do
+      messages p2 `shouldBe` ["RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%", "CHEQUERED FLAG"]
+      map rcAt (feedRaceControl p2) `shouldBe` [1795797900, 1795803180]
+
+    it "sin Finalised, también los de después; el aviso sin hora legible, nunca" $
+      messages p2Open
+        `shouldBe` ["RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%", "CHEQUERED FLAG", "RISK OF RAIN FOR F2 QUALIFYING IS 0%"]
+
+    it "sin hora de inicio, ninguno" $
+      feedRaceControl p2 { fsGmtOffset = Nothing } `shouldBe` []
+
+  -- La respuesta de /fastf1/race-control para la P2 de Qatar 2026: el inicio, cinco
+  -- estados y tres avisos son los de FastF1; el de antes de la ventana y el de después
+  -- del Finalised, añadidos.
+  describe "pastRaceControl" $ do
+    let past = either error id (eitherDecodeStrict fastF1RaceControlJson) :: FastF1RaceControl
+        messages = map rcMessage . pastRaceControl
+
+    it "lee el inicio, la serie de estados y los diez campos de cada aviso" $ do
+      prcStart past `shouldBe` "2026-11-27T17:00:00"
+      map fstStatus (prcStatuses past) `shouldBe` ["Started", "Aborted", "Finished", "Finalised", "Ends"]
+      map (\m -> (frcFlag m, frcScope m, frcSector m, frcLap m, frcMode m)) (prcMessages past)
+        `shouldBe` [ ("", "", Nothing, Nothing, ""), ("", "", Nothing, Nothing, "")
+                   , ("DOUBLE YELLOW", "Sector", Just 10, Nothing, "")
+                   , ("CLEAR", "Sector", Just 3, Nothing, ""), ("", "", Nothing, Nothing, "") ]
+
+    it "deja los de la sesión: desde 30 min antes del inicio hasta el Finalised" $ do
+      messages past
+        `shouldBe` [ "PINK HEAD PADDING MATERIAL MUST BE USED", "DOUBLE YELLOW IN TRACK SECTOR 10"
+                   , "CLEAR IN TRACK SECTOR 3" ]
+      map rcAt (pastRaceControl past) `shouldBe` [1795797901, 1795800644, 1795803674]
+
+    it "sin Finalised en la serie, también los de después" $
+      length (pastRaceControl past { prcStatuses = take 3 (prcStatuses past) }) `shouldBe` 4
+
+    it "sin inicio legible, ninguno" $ do
+      pastRaceControl past { prcStart = "" } `shouldBe` []
+      pastRaceControl past { prcStart = "27/11/2026" } `shouldBe` []
+
+    it "la misma ventana que el directo con el mismo inicio, serie y avisos" $
+      let p2 = either error id (trySession feedSessionQatarP2)
+       in pastRaceControl (FastF1RaceControl "2026-11-27T17:00:00" (fsStatusSeries p2) (fsRaceControl p2))
+            `shouldBe` feedRaceControl p2
+
+  -- Las dos primeras muestras de /fastf1/weather de la P2 de Qatar 2026, y una sin hora.
+  describe "pastWeather y el tiempo del feed" $ do
+    it "da cada muestra con su hora y sus siete datos; la de hora ilegible, no" $
+      fmap pastWeather (eitherDecodeStrict fastF1WeatherJson)
+        `shouldBe` Right [Weather 1795797928 qatarReading1, Weather 1795797988 qatarReading2]
+
+    it "una muestra sin datos los da Nothing, no la descarta" $
+      fmap pastWeather (eitherDecodeStrict "{\"samples\":[{\"utc\":\"2026-11-27T16:45:28\"}]}")
+        `shouldBe` Right [Weather 1795797928 (WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing)]
+
+    it "sin la clave samples, la respuesta no se entiende" $
+      isLeft (eitherDecodeStrict "{}" :: Either String FastF1Weather) `shouldBe` True
+
+    it "la foto trae la última lectura; sin ella o nula, Nothing" $ do
+      fmap (fmap feedReading . fsWeather) (trySession "{\"siWeather\":{\"air_temp\":24.8,\"track_temp\":28.2,\
+        \\"humidity\":69.1,\"pressure\":1017.7,\"wind_speed\":0.3,\"wind_direction\":274,\"rainfall\":false}}")
+        `shouldBe` Right (Just qatarReading1)
+      fmap fsWeather (trySession "{}") `shouldBe` Right Nothing
+      fmap fsWeather (trySession "{\"siWeather\":null}") `shouldBe` Right Nothing
+
+  -- La P2 de Qatar 2026 (inicio 17:00 UTC, Finalised 18:21:51) con sus dos primeras lecturas.
+  describe "rememberWeather" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        with r = p2 {fsWeather = Just (FeedWeather r)}
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        second h m = 1795737600 + h * 3600 + m * 60
+        photos = foldl (\hist (t, fs) -> rememberWeather t fs hist) emptyWeatherHistory
+
+    it "la primera lectura de la sesión entra con la hora de la foto" $
+      photos [(at 17 10, with qatarReading1)]
+        `shouldBe` WeatherHistory (Just (at 17 0)) [Weather (second 17 10) qatarReading1]
+
+    it "la misma lectura en otra foto no entra; una distinta, sí" $
+      whSamples (photos [ (at 17 10, with qatarReading1), (at 17 10, with qatarReading1)
+                        , (at 17 11, with qatarReading2), (at 17 12, with qatarReading1) ])
+        `shouldBe` [ Weather (second 17 10) qatarReading1, Weather (second 17 11) qatarReading2
+                   , Weather (second 17 12) qatarReading1 ]
+
+    it "desde 30 min antes del inicio y hasta el Finalised, no fuera" $
+      whSamples (photos [ (at 16 29, with qatarReading1), (at 16 30, with qatarReading2)
+                        , (at 18 21, with qatarReading1), (at 18 22, with qatarReading2) ])
+        `shouldBe` [Weather (second 16 30) qatarReading2, Weather (second 18 21) qatarReading1]
+
+    it "una foto de otra sesión empieza la historia de cero" $ do
+      let next = (with qatarReading2) {fsStartDate = Just "2026-11-28T20:30:00"}
+      photos [(at 17 10, with qatarReading1), (addUTCTime 86400 (at 17 10), next)]
+        `shouldBe` WeatherHistory (Just (addUTCTime 86400 (at 17 30)))
+                                  [Weather (second 17 10 + 86400) qatarReading2]
+
+    it "sin lectura, con una lectura vacía o sin hora de inicio no entra nada" $ do
+      photos [(at 17 10, p2)] `shouldBe` WeatherHistory (Just (at 17 0)) []
+      photos [(at 17 10, with (WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing))]
+        `shouldBe` WeatherHistory (Just (at 17 0)) []
+      photos [(at 17 10, (with qatarReading1) {fsGmtOffset = Nothing})]
+        `shouldBe` emptyWeatherHistory
+
+    it "una foto sin hora de inicio no borra lo guardado" $
+      photos [(at 17 10, with qatarReading1), (at 17 11, (with qatarReading2) {fsGmtOffset = Nothing})]
+        `shouldBe` WeatherHistory (Just (at 17 0)) [Weather (second 17 10) qatarReading1]
+
+    prop "las horas no bajan y no hay dos lecturas iguales seguidas" $
+      \steps ->
+        let times = scanl1 (+) (map (getNonNegative . fst) (steps :: [(NonNegative Int, Bool)]))
+            snaps = [ (addUTCTime (fromIntegral dt) (at 16 30), with (if b then qatarReading1 else qatarReading2))
+                    | (dt, (_, b)) <- zip times steps ]
+            samples = whSamples (photos snaps)
+         in and (zipWith (\a b -> weAt a <= weAt b && weReading a /= weReading b) samples (drop 1 samples))
+
+  describe "el tiempo en disco" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        with r = p2 {fsWeather = Just (FeedWeather r)}
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        second h m = 1795737600 + h * 3600 + m * 60
+        first = Weather (second 17 10) qatarReading1
+        other = Weather (second 17 11) qatarReading2
+
+    it "un fichero por sesión, con su instante de inicio en el nombre" $
+      weatherFile (at 17 0) `shouldBe` "2026-11-27T17-00-00.jsonl"
+
+    it "cada lectura es una línea que se lee de vuelta" $
+      readWeatherLines (foldMap weatherLine [first, other]) `shouldBe` (0, [first, other])
+
+    it "la última línea a medias, la de un corte al escribir, se salta y se cuenta" $
+      readWeatherLines (weatherLine first <> BC.take 20 (weatherLine other)) `shouldBe` (1, [first])
+
+    it "dos escritores con la misma lectura a segundos de distancia dejan una sola" $
+      readWeatherLines (foldMap weatherLine [first, first {weAt = weAt first + 3}, other, other {weAt = weAt other + 2}])
+        `shouldBe` (0, [first, other])
+
+    it "las líneas fuera de orden salen ordenadas por su hora" $
+      readWeatherLines (foldMap weatherLine [other, first]) `shouldBe` (0, [first, other])
+
+    it "una línea rota en medio y la última a medias cuentan dos, y las buenas salen" $
+      readWeatherLines (weatherLine first <> "{no es json\n" <> weatherLine other <> BC.take 20 (weatherLine first))
+        `shouldBe` (2, [first, other])
+
+    it "una lectura que vuelve tras otra distinta se conserva" $ do
+      let again = first {weAt = weAt first + 120}
+      readWeatherLines (foldMap weatherLine [first, other, again]) `shouldBe` (0, [first, other, again])
+
+    it "una línea vacía, en medio o al final, no cuenta como saltada" $
+      readWeatherLines (weatherLine first <> "\n" <> weatherLine other) `shouldBe` (0, [first, other])
+
+    it "se añade lo que creció en la misma sesión, y todo si la sesión cambió" $ do
+      let once = WeatherHistory (Just (at 17 0)) [first]
+          twice = WeatherHistory (Just (at 17 0)) [first, other]
+          tomorrow = WeatherHistory (Just (at 41 0)) [other]
+      addedSamples once twice `shouldBe` [other]
+      addedSamples twice twice `shouldBe` []
+      addedSamples once tomorrow `shouldBe` [other]
+
+    it "tras un reinicio sigue donde se quedó, sin repetir la última lectura" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let cfg = cfg0 {cfgWeatherDir = dir}
+            expected = [first, other, Weather (second 17 13) qatarReading1]
+        running <- mkEnv cfg
+        LiveContext.keepWeather running (at 17 10) (with qatarReading1)
+        LiveContext.keepWeather running (at 17 11) (with qatarReading2)
+        restarted <- mkEnv cfg
+        LiveContext.keepWeather restarted (at 17 12) (with qatarReading2)
+        LiveContext.keepWeather restarted (at 17 13) (with qatarReading1)
+        whSamples <$> readTVarIO (envWeather restarted) `shouldReturn` expected
+        BS.readFile (dir </> weatherFile (at 17 0)) `shouldReturn` foldMap weatherLine expected
+
+    it "tras una línea a medias, la siguiente lectura se guarda entera" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let file = dir </> weatherFile (at 17 0)
+        createDirectory dir
+        BS.writeFile file (weatherLine first <> BC.take 20 (weatherLine other))
+        restarted <- mkEnv cfg0 {cfgWeatherDir = dir}
+        LiveContext.keepWeather restarted (at 17 11) (with qatarReading2)
+        BS.readFile file
+          `shouldReturn` (weatherLine first <> BC.take 20 (weatherLine other) <> "\n" <> weatherLine other)
+
+    it "sin directorio guarda en memoria y no escribe donde corre" $
+      silentService $ \cfg -> do
+        memoryOnly <- mkEnv cfg
+        LiveContext.keepWeather memoryOnly (at 17 10) (with qatarReading1)
+        whSamples <$> readTVarIO (envWeather memoryOnly) `shouldReturn` [first]
+        doesFileExist (weatherFile (at 17 0)) `shouldReturn` False
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -6285,6 +6517,67 @@ main = hspec $ do
                       , (2, "NOR", "+10.000", "+10.000", "1:23.456")
                       , (3, "LEC", "+25.500", "+15.500", "0:59.500") ]
 
+  describe "Common.RaceControl" $ do
+    let start = 1795795200
+        end   = start + 3600
+        aviso at = RaceControl
+          { rcAt = at, rcCategory = "Other", rcMessage = "RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%"
+          , rcFlag = "", rcScope = "", rcSector = Nothing, rcCar = "", rcLap = Nothing
+          , rcStatus = "", rcMode = "" }
+        ats = map rcAt
+        anyAvisos :: Gen [RaceControl]
+        anyAvisos = listOf (aviso <$> choose (start - 4 * 3600, start + 4 * 3600))
+        anyEnd :: Gen (Maybe Int)
+        anyEnd = do
+          closed <- arbitrary
+          at <- choose (start - 3600, start + 4 * 3600)
+          pure (if closed then Just at else Nothing)
+
+    it "la ventana abre 30 min antes del inicio" $
+      raceControlLead `shouldBe` 30 * 60
+
+    it "entra desde 30 min antes del inicio, ese segundo incluido" $
+      ats (sessionMessages (Just start) Nothing (map aviso [start - 1801, start - 1800, start]))
+        `shouldBe` [start - 1800, start]
+
+    it "con la sesión finalizada, entra hasta ese segundo incluido" $
+      ats (sessionMessages (Just start) (Just end) (map aviso [end - 1, end, end + 1]))
+        `shouldBe` [end - 1, end]
+
+    it "sin final, la ventana no se cierra" $
+      ats (sessionMessages (Just start) Nothing (map aviso [end + 1, start + 30 * 86400]))
+        `shouldBe` [end + 1, start + 30 * 86400]
+
+    it "sin hora de inicio, ninguno, haya o no final" $ do
+      sessionMessages Nothing Nothing (map aviso [start, end]) `shouldBe` []
+      sessionMessages Nothing (Just end) (map aviso [start, end]) `shouldBe` []
+
+    it "los de la sesión anterior y los de después del final, fuera; el orden de llegada, intacto" $
+      ats (sessionMessages (Just start) (Just end)
+             (map aviso [start - 134 * 60, start + 600, start - 900, end + 480, start + 60]))
+        `shouldBe` [start + 600, start - 900, start + 60]
+
+    prop "queda justo lo de la ventana, en el orden en que llegó" $
+      forAll ((,) <$> anyAvisos <*> anyEnd) $ \(xs, e) ->
+        let kept = sessionMessages (Just start) e xs
+        in counterexample (show (ats kept)) $
+             kept `isSubsequenceOf` xs
+               && all (inSessionWindow start e . rcAt) kept
+               && length kept == length (filter (inSessionWindow start e . rcAt) xs)
+
+    prop "cerrar la ventana nunca añade avisos" $
+      forAll ((,) <$> anyAvisos <*> choose (start - 3600, start + 4 * 3600)) $ \(xs, e) ->
+        sessionMessages (Just start) (Just e) xs `isSubsequenceOf` sessionMessages (Just start) Nothing xs
+
+    it "viaja con sus diez campos y vuelve igual" $ do
+      let full = (aviso start)
+            { rcCategory = "Flag", rcMessage = "YELLOW IN TRACK SECTOR 7", rcFlag = "YELLOW"
+            , rcScope = "Sector", rcSector = Just 7, rcCar = "44", rcLap = Just 12
+            , rcStatus = "DEPLOYED", rcMode = "SAFETY CAR" }
+      eitherDecode (encode full) `shouldBe` Right full
+      fmap (length . KM.keys) (eitherDecode (encode full) :: Either String (KM.KeyMap Value))
+        `shouldBe` Right 10
+
   -- Lo que puede salir mal en un reloj que pide solo —dos peticiones a la vez, una
   -- tabla que se borra por un fallo puntual— vive aquí y no en 'Widgets.LiveTiming',
   -- que es ciego.
@@ -9702,6 +9995,15 @@ mixedServer every act =
     _ <- forkIO (() <$ (try answer :: IO (Either SomeException ())))
     act (fromIntegral p) hits
 
+-- | Un directorio del tiempo que todavía no existe, dentro de uno temporal que se borra
+-- al acabar.
+withWeatherDir :: (FilePath -> IO a) -> IO a
+withWeatherDir act = do
+  tmp <- getTemporaryDirectory
+  stamp <- getCurrentTime
+  let base = tmp </> ("dashboardF1-tiempo-" <> show (utctDayTime stamp))
+  bracket (base <$ createDirectory base) removePathForcibly (act . (</> "tiempo"))
+
 -- | Un socket Unix abstracto (sin fichero) que escucha y nunca contesta, y la 'Config' que
 -- habla con él con el techo de la configuración en 1 s.
 silentService :: (Config -> IO a) -> IO a
@@ -9714,7 +10016,7 @@ silentService act =
     act Config
       { cfgPort = 0, cfgStaticDir = "", cfgTelemetryHost = "127.0.0.1", cfgTelemetryPort = 0
       , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 1, cfgPublicApiTimeout = 1
-      , cfgOpenF1Log = False, cfgOpenF1Brake = brake
+      , cfgOpenF1Log = False, cfgOpenF1Brake = brake, cfgWeatherDir = ""
       }
 
 -- | La hora de arranque prevista de la carrera 11369, tal como OpenF1 la publica.
@@ -10426,6 +10728,59 @@ malaysiaQuali upTo field =
   decoded { fsState = field, fsFlags = filter ((<= upTo) . ffUtc) (fsFlags decoded) }
   where
     decoded = either error id (trySession feedSessionMalaysiaQuali)
+
+feedSessionQatarP2 :: ByteString
+feedSessionQatarP2 =
+  "{\"siType\":\"Practice\",\"siName\":\"Practice 2\",\"siMeeting\":\"Qatar Grand Prix\",\
+  \\"siState\":\"Finalised\",\"siStartDate\":\"2026-11-27T20:00:00\",\"siGmtOffset\":\"03:00:00\",\
+  \\"siRaceControl\":[\
+  \{\"utc\":\"2026-11-27T14:38:05\",\"category\":\"Flag\",\"message\":\"DOUBLE YELLOW IN TRACK SECTOR 7\",\
+  \\"flag\":\"DOUBLE YELLOW\",\"scope\":\"Sector\",\"sector\":7,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T16:45:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:13:00\",\"category\":\"Flag\",\"message\":\"CHEQUERED FLAG\",\
+  \\"flag\":\"CHEQUERED\",\"scope\":\"Track\",\"sector\":null,\"car\":\"\",\"lap\":26,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:29:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F2 QUALIFYING IS 0%\"},\
+  \{\"utc\":\"\",\"category\":\"Other\",\"message\":\"SIN HORA\"}],\
+  \\"siStatusSeries\":[\
+  \{\"utc\":\"2026-11-27T14:36:30.946Z\",\"status\":\"Finalised\"},\
+  \{\"utc\":\"2026-11-27T17:00:00.088Z\",\"status\":\"Started\"},\
+  \{\"utc\":\"2026-11-27T18:13:00.311Z\",\"status\":\"Finished\"},\
+  \{\"utc\":\"2026-11-27T18:21:51.878Z\",\"status\":\"Finalised\"}]}"
+
+fastF1RaceControlJson :: ByteString
+fastF1RaceControlJson =
+  "{\"start\":\"2026-11-27T17:00:00\",\"statuses\":[\
+  \{\"utc\":\"2026-11-27T17:00:00.088Z\",\"status\":\"Started\"},\
+  \{\"utc\":\"2026-11-27T17:28:12.561Z\",\"status\":\"Aborted\"},\
+  \{\"utc\":\"2026-11-27T18:13:00.086Z\",\"status\":\"Finished\"},\
+  \{\"utc\":\"2026-11-27T18:21:51.878Z\",\"status\":\"Finalised\"},\
+  \{\"utc\":\"2026-11-27T18:21:53.805Z\",\"status\":\"Ends\"}],\
+  \\"messages\":[\
+  \{\"utc\":\"2026-11-27T16:25:00\",\"category\":\"Other\",\"message\":\"F2 PIT EXIT OPEN\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T16:45:01\",\"category\":\"Other\",\"message\":\"PINK HEAD PADDING MATERIAL MUST BE USED\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T17:30:44\",\"category\":\"Flag\",\"message\":\"DOUBLE YELLOW IN TRACK SECTOR 10\",\
+  \\"flag\":\"DOUBLE YELLOW\",\"scope\":\"Sector\",\"sector\":10,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:21:14\",\"category\":\"Flag\",\"message\":\"CLEAR IN TRACK SECTOR 3\",\
+  \\"flag\":\"CLEAR\",\"scope\":\"Sector\",\"sector\":3,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"},\
+  \{\"utc\":\"2026-11-27T18:29:00\",\"category\":\"Other\",\"message\":\"RISK OF RAIN FOR F2 QUALIFYING IS 0%\",\
+  \\"flag\":\"\",\"scope\":\"\",\"sector\":null,\"car\":\"\",\"lap\":null,\"status\":\"\",\"mode\":\"\"}]}"
+
+fastF1WeatherJson :: ByteString
+fastF1WeatherJson =
+  "{\"samples\":[\
+  \{\"utc\":\"2026-11-27T16:45:28\",\"air_temp\":24.8,\"track_temp\":28.2,\"humidity\":69.1,\
+  \\"pressure\":1017.7,\"wind_speed\":0.3,\"wind_direction\":274,\"rainfall\":false},\
+  \{\"utc\":\"2026-11-27T16:46:28\",\"air_temp\":24.8,\"track_temp\":28.2,\"humidity\":69.3,\
+  \\"pressure\":1017.7,\"wind_speed\":0.5,\"wind_direction\":290,\"rainfall\":false},\
+  \{\"utc\":\"\",\"air_temp\":24.7}]}"
+
+-- | Las dos primeras lecturas de la P2 de Qatar 2026.
+qatarReading1, qatarReading2 :: WeatherReading
+qatarReading1 = WeatherReading (Just 24.8) (Just 28.2) (Just 69.1) (Just 1017.7) (Just 0.3) (Just 274) (Just False)
+qatarReading2 = qatarReading1 {wrHumidity = Just 69.3, wrWindSpeed = Just 0.5, wrWindDirection = Just 290}
 
 feedSessionMalaysiaQuali :: ByteString
 feedSessionMalaysiaQuali =

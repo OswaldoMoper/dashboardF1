@@ -10,9 +10,11 @@
 module App where
 
 import           Common.Origin           (Source)
+import           Common.RaceControl      (RaceControl)
 import           Common.Session          (SeasonRace, SessionKey)
 import           Common.Types            (DriverEntry, HistoricalStat,
                                           LapComparison, LiveTable)
+import           Common.Weather          (Weather)
 import           Config                  (Config)
 import           Control.Concurrent.MVar (MVar, newMVar)
 import           Control.Concurrent.STM  (TVar, newTVarIO)
@@ -89,6 +91,19 @@ data PastPending = PastPending
   , ppDrivers :: [DriverEntry]
   }
   deriving (Eq, Show)
+
+-- | El tiempo de la sesión del feed tal como ha ido llegando
+-- ('Handler.Live.Helper.rememberWeather'): de qué sesión es, por su inicio, y sus
+-- muestras en orden de llegada.
+data WeatherHistory = WeatherHistory
+  { whStart   :: Maybe UTCTime
+  , whSamples :: [Weather]
+  }
+  deriving (Eq, Show)
+
+-- | Sin sesión y sin muestras.
+emptyWeatherHistory :: WeatherHistory
+emptyWeatherHistory = WeatherHistory Nothing []
 
 data Env = Env
   { envConfig          :: Config
@@ -226,6 +241,15 @@ data Env = Env
   , envLapSectors      :: TVar SectorMemory
     -- ^ Los sectores de las vueltas de la sesión en curso, para dar los de la mejor:
     -- la foto del feed solo trae los de la última.
+  , envRaceControl     :: TVar [RaceControl]
+    -- ^ Los avisos de control de carrera de la última foto del feed que sirvió o
+    -- finalizó una sesión ('Handler.Live.Helper.feedRaceControl'). Vacía hasta la
+    -- primera. __Sale de la misma foto que 'envLiveCache'__: servirlos no abre otra
+    -- conexión al feed.
+  , envWeather         :: TVar WeatherHistory
+    -- ^ El tiempo de la sesión del feed, de las mismas fotos que 'envRaceControl'.
+    -- Va también al disco ('Handler.Live.Context.keepWeather'), y un reinicio lo recupera
+    -- con la primera foto de esa sesión.
   }
 
 -- El récord se construye __por nombre__ y no por posición: un campo nuevo en medio
@@ -248,6 +272,8 @@ mkEnv cfg = do
   liveTried <- newTVarIO Nothing
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
+  raceControl <- newTVarIO []
+  weather <- newTVarIO emptyWeatherHistory
   pure
     Env
       { envConfig          = cfg
@@ -266,4 +292,6 @@ mkEnv cfg = do
       , envLiveGate        = liveGate
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors
+      , envRaceControl     = raceControl
+      , envWeather         = weather
       }

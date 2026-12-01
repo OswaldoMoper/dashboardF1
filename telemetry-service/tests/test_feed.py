@@ -9,7 +9,16 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from feed import _LIVE_TOPICS, _feed_rows, _feed_session
+from feed import (
+    _LIVE_TOPICS,
+    _feed_flags,
+    _feed_notices,
+    _feed_race_control,
+    _feed_rows,
+    _feed_session,
+    _feed_status_series,
+    _feed_weather,
+)
 
 # Las claves de `Common.Types.LiveTimingRow`.
 CLAVES = {
@@ -204,3 +213,135 @@ def test_sin_estado_en_el_topic_no_va_la_clave(topic):
     if topic is not None:
         snapshot["SessionStatus"] = topic
     assert "siTopicStatus" not in _feed_session(snapshot)
+
+
+# ── Todos los avisos de control de carrera ────────────────────────────────────
+
+CLAVES_AVISO = {"utc", "category", "message", "flag", "scope", "sector", "car", "lap", "status", "mode"}
+
+avisos = st.lists(st.fixed_dictionaries(
+    {"Utc": st.sampled_from(["2030-01-01T12:10:00", "2030-01-01T12:11:05"]),
+     "Category": st.sampled_from(["Flag", "Other", "Drs", "CarEvent", "SafetyCar"]),
+     "Message": st.text(max_size=20).filter(lambda s: s != "None")},
+    optional={"Flag": st.sampled_from(["GREEN", "YELLOW", "DOUBLE YELLOW", "CLEAR", "BLUE", "RED", "CHEQUERED"]),
+              "Scope": st.sampled_from(["Track", "Sector", "Driver"]),
+              "Sector": st.one_of(st.integers(1, 26), st.floats(allow_nan=True), st.none(), st.text(max_size=3)),
+              "RacingNumber": st.sampled_from(["1", "16", "44"]),
+              "Lap": st.one_of(st.integers(1, 78), st.floats(allow_nan=True), st.none()),
+              "Status": st.sampled_from(["DEPLOYED", "ENDING"]),
+              "Mode": st.sampled_from(["SAFETY CAR", "VIRTUAL SAFETY CAR"])}), max_size=8)
+
+
+@given(avisos, st.booleans())
+def test_salen_todos_los_avisos_en_su_orden_con_sus_diez_claves(mensajes, como_dict):
+    crudo = {str(i): m for i, m in enumerate(mensajes)} if como_dict else mensajes
+    salida = _feed_race_control({"RaceControlMessages": {"Messages": crudo}})
+    assert [a["message"] for a in salida] == [m["Message"] for m in mensajes]
+    assert [a["category"] for a in salida] == [m["Category"] for m in mensajes]
+    for aviso in salida:
+        assert set(aviso) == CLAVES_AVISO
+        assert aviso["sector"] is None or isinstance(aviso["sector"], int)
+        assert aviso["lap"] is None or isinstance(aviso["lap"], int)
+    json.dumps(salida, allow_nan=False)
+
+
+@given(avisos)
+def test_son_las_banderas_mas_los_demas(mensajes):
+    foto = {"RaceControlMessages": {"Messages": mensajes}}
+    assert len(_feed_race_control(foto)) == len(_feed_flags(foto)) + len(_feed_notices(foto))
+
+
+def test_el_coche_de_seguridad_lleva_su_modo_y_su_estado_y_la_bandera_azul_su_coche():
+    foto = {"RaceControlMessages": {"Messages": [
+        {"Utc": "2026-11-21T22:10:00", "Category": "SafetyCar", "Status": "DEPLOYED", "Mode": "SAFETY CAR",
+         "Message": "SAFETY CAR DEPLOYED", "Lap": 12},
+        {"Utc": "2026-11-21T22:20:00", "Category": "Flag", "Flag": "BLUE", "Scope": "Driver", "RacingNumber": "11",
+         "Message": "WAVED BLUE FLAG FOR CAR 11 (PER) TIMED AT 14:26:52", "Lap": 15},
+        {"Utc": "2026-11-21T22:30:00", "Category": "Flag", "Flag": "YELLOW", "Scope": "Sector", "Sector": 7,
+         "Message": "YELLOW IN TRACK SECTOR 7"},
+    ]}}
+    sc, azul, amarilla = _feed_race_control(foto)
+    assert (sc["mode"], sc["status"], sc["lap"], sc["flag"]) == ("SAFETY CAR", "DEPLOYED", 12, "")
+    assert (azul["car"], azul["scope"], azul["sector"]) == ("11", "Driver", None)
+    assert (amarilla["sector"], amarilla["lap"], amarilla["car"]) == (7, None, "")
+
+
+@pytest.mark.parametrize("tema", [None, {}, {"Messages": None}, {"Messages": "x"}, "x"])
+def test_sin_avisos_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    if tema is not None:
+        snapshot["RaceControlMessages"] = tema
+    assert _feed_session(snapshot)["siRaceControl"] == []
+
+
+# ── Los cambios de estado con su hora (SessionData) ───────────────────────────
+
+
+def test_el_topic_sessiondata_se_pide():
+    assert "SessionData" in _LIVE_TOPICS
+
+
+def test_la_serie_de_la_foto_inicial_da_cada_estado_con_su_hora_y_deja_la_pista_fuera():
+    # La foto inicial de la grabación de la P2 de Qatar (2026-11-27), que aún trae la serie de la P1.
+    foto = {"SessionData": {"Series": [], "StatusSeries": [
+        {"Utc": "2026-11-27T12:50:10.283Z", "TrackStatus": "AllClear"},
+        {"Utc": "2026-11-27T13:30:00.101Z", "SessionStatus": "Started"},
+        {"Utc": "2026-11-27T14:30:00.094Z", "SessionStatus": "Finished"},
+        {"Utc": "2026-11-27T14:36:30.946Z", "SessionStatus": "Finalised"},
+        {"Utc": "2026-11-27T14:45:40.331Z", "SessionStatus": "Ends"},
+    ]}}
+    assert _feed_status_series(foto) == [
+        {"utc": "2026-11-27T13:30:00.101Z", "status": "Started"},
+        {"utc": "2026-11-27T14:30:00.094Z", "status": "Finished"},
+        {"utc": "2026-11-27T14:36:30.946Z", "status": "Finalised"},
+        {"utc": "2026-11-27T14:45:40.331Z", "status": "Ends"},
+    ]
+
+
+estados_con_hora = st.lists(st.one_of(
+    st.fixed_dictionaries({"Utc": st.text(max_size=5), "SessionStatus": st.sampled_from(["Started", "Finalised"])}),
+    st.fixed_dictionaries({"Utc": st.text(max_size=5), "TrackStatus": st.sampled_from(["AllClear", "Red"])}),
+    st.none(), st.text(max_size=3)), max_size=8)
+
+
+@given(estados_con_hora, st.booleans())
+def test_la_serie_como_lista_o_como_dict_da_lo_mismo_en_su_orden(serie, como_dict):
+    cruda = {str(i): e for i, e in enumerate(serie)} if como_dict else serie
+    salida = _feed_status_series({"SessionData": {"StatusSeries": cruda}})
+    esperado = [e for e in serie if isinstance(e, dict) and "SessionStatus" in e]
+    assert salida == [{"utc": e["Utc"], "status": e["SessionStatus"]} for e in esperado]
+
+
+@pytest.mark.parametrize("tema", [None, {}, {"StatusSeries": None}, {"StatusSeries": "x"}, "x"])
+def test_sin_serie_la_lista_va_vacia_y_la_sesion_la_lleva(tema):
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    if tema is not None:
+        snapshot["SessionData"] = tema
+    assert _feed_session(snapshot)["siStatusSeries"] == []
+
+
+# ── El tiempo (WeatherData) ───────────────────────────────────────────────────
+
+
+def test_el_topic_weatherdata_se_pide():
+    assert "WeatherData" in _LIVE_TOPICS
+
+
+def test_el_tiempo_de_la_foto_sale_con_numeros_y_la_lluvia_como_booleano():
+    # Un WeatherData de la grabación de la P2 de México (2026-10-30, 21:47:29 UTC).
+    foto = {"SessionInfo": {"Type": "Practice"}, "WeatherData": {
+        "AirTemp": "24.5", "Humidity": "38.4", "Pressure": "781.6", "Rainfall": "0",
+        "TrackTemp": "37.2", "WindDirection": "286", "WindSpeed": "2.6", "_kf": True}}
+    esperado = {"air_temp": 24.5, "track_temp": 37.2, "humidity": 38.4, "pressure": 781.6,
+                "wind_speed": 2.6, "wind_direction": 286, "rainfall": False}
+    assert _feed_weather(foto) == esperado
+    assert _feed_session(foto)["siWeather"] == esperado
+
+
+@pytest.mark.parametrize("tema", [None, "x", ["AirTemp"]])
+def test_sin_tiempo_en_la_foto_la_sesion_lo_lleva_nulo(tema):
+    snapshot = {"SessionInfo": {"Type": "Race"}}
+    if tema is not None:
+        snapshot["WeatherData"] = tema
+    assert _feed_weather(snapshot) is None
+    assert _feed_session(snapshot)["siWeather"] is None

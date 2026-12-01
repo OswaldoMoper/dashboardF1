@@ -147,6 +147,9 @@ test-suite backend-test
       -- El índice de nombres de gran premio es un Map y se afirma como tal: pasarlo
       -- a lista para compararlo probaría la conversión y no el índice.
       , containers
+      -- Para el tiempo en disco: un directorio temporal y el fichero de la sesión.
+      , directory
+      , filepath
       , hspec
       , http-client
       -- Para abrir un socket y lanzar un hijo que diga si lo ve.

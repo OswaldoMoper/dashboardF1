@@ -53,6 +53,14 @@ module Handler.Live.Helper
   , announcedAt
   , trackCondition
   , chequeredGrace
+  , feedRaceControl
+  , sessionFinalised
+  , sessionStart
+  , rememberWeather
+  , weatherFile
+  , weatherLine
+  , readWeatherLines
+  , addedSamples
   , openf1Session
   , sessionClock
   , freezeClock
@@ -79,6 +87,11 @@ module Handler.Live.Helper
   , Of1Listed (..)
   , matchSession
   , FastF1Stints (..)
+  , FastF1RaceControl (..)
+  , pastRaceControl
+  , FastF1Weather (..)
+  , FastF1WeatherSample (..)
+  , pastWeather
   , needsOpenF1Stints
   , pastStints
   , PastKeep (..)
@@ -98,8 +111,11 @@ module Handler.Live.Helper
 
 import           App                         (PastPending (..),
                                               ScheduledSession (..),
-                                              SectorMemory (..))
+                                              SectorMemory (..),
+                                              WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
+import           Common.RaceControl          (RaceControl (..), inSessionWindow,
+                                              sessionMessages)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               feedName)
 import           Common.Types                (Countdown (..), DriverEntry (..),
@@ -115,11 +131,16 @@ import           Common.Types                (Countdown (..), DriverEntry (..),
                                               lapSeconds, partLabel,
                                               sessionIsLive, sessionRolling,
                                               sessionStateFrom)
+import           Common.Weather              (Weather (..), WeatherReading (..))
 import           Control.Applicative         ((<|>))
 import           Control.Monad               (mfilter)
 import           Data.Aeson                  (FromJSON (..), ToJSON, Value (..),
-                                              withObject, (.!=), (.:), (.:?))
+                                              decodeStrict, encode, withObject,
+                                              (.!=), (.:), (.:?))
 import           Data.Aeson.Types            (Parser)
+import           Data.ByteString             (ByteString)
+import qualified Data.ByteString.Char8       as BS8
+import qualified Data.ByteString.Lazy        as BL
 import           Data.Foldable               (toList)
 import           Data.Function               (on)
 import           Data.List                   (find, maximumBy, minimumBy,
@@ -135,12 +156,16 @@ import qualified Data.Text                   as T
 import           Data.Text.Read              (decimal)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, diffUTCTime)
-import           Data.Time.Format            (defaultTimeLocale, parseTimeM)
+import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
+import           Data.Time.Format            (defaultTimeLocale, formatTime,
+                                              parseTimeM)
 import           GHC.Generics                (Generic)
 import           Handler.Drivers.Helper      (RawDriver (..))
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..), FeedRow (..),
-                                              FeedSession (..), FeedTrack (..))
+                                              FeedNotice (..),
+                                              FeedRaceControl (..), FeedRow (..),
+                                              FeedSession (..), FeedStatus (..),
+                                              FeedTrack (..), FeedWeather (..))
 import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
                                               assembleStints)
 import           Handler.Season.Helper       (JolpicaRace (..))
@@ -701,6 +726,107 @@ data TrackFlag = Chequered | Red | Green
 -- si control de carrera anuncia una parte tras la bandera ('feedState').
 chequeredGrace :: NominalDiffTime
 chequeredGrace = 12 * 60
+
+-- | Los avisos de control de carrera de la sesión del feed, con la ventana de
+-- 'raceControlWithin' desde su inicio ('sessionStart').
+feedRaceControl :: FeedSession -> [RaceControl]
+feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fsRaceControl fs)
+
+-- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
+-- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.
+sessionFinalised :: FeedSession -> Maybe UTCTime
+sessionFinalised fs = finalisedSince (fsStatusSeries fs) =<< sessionStart fs
+
+-- | Los avisos de una sesión que empezó en @start@, por
+-- 'Common.RaceControl.sessionMessages': desde 30 min antes y, si su serie de estados ya
+-- la dio por finalizada ('finalisedSince'), hasta ese instante. Sin inicio no sale
+-- ninguno, y tampoco un aviso cuya hora no se lee.
+raceControlWithin :: Maybe UTCTime -> [FeedStatus] -> [FeedRaceControl] -> [RaceControl]
+raceControlWithin start statuses messages =
+  sessionMessages (posixSecond <$> start) (posixSecond <$> (finalisedSince statuses =<< start))
+    (mapMaybe raceControlOf messages)
+  where
+    raceControlOf m = do
+      at <- parseNaiveInstant (frcUtc m)
+      pure RaceControl
+        { rcAt = posixSecond at, rcCategory = frcCategory m, rcMessage = frcMessage m
+        , rcFlag = frcFlag m, rcScope = frcScope m, rcSector = frcSector m, rcCar = frcCar m
+        , rcLap = frcLap m, rcStatus = frcStatus m, rcMode = frcMode m }
+
+-- | El primer @Finalised@ de una serie de estados desde @start@ (los de antes son de
+-- la sesión anterior); 'Nothing' si no hay ninguno.
+finalisedSince :: [FeedStatus] -> UTCTime -> Maybe UTCTime
+finalisedSince statuses start =
+  fmap minimum . nonEmpty $
+    [ at
+    | entry <- statuses
+    , T.strip (fstStatus entry) == "Finalised"
+    , at <- maybe [] pure (parseFeedInstant (fstUtc entry))
+    , at >= start
+    ]
+
+-- | La historia del tiempo con la lectura de una foto del feed traída en @now@.
+--
+-- La historia es de una sesión, por su inicio ('sessionStart'): una foto de otra la
+-- empieza de cero. La lectura entra con la hora @now@ si cae en la ventana de la
+-- sesión ('Common.RaceControl.inSessionWindow': desde 30 min antes del inicio hasta el
+-- @Finalised@, como los avisos) y __si no es igual a la última__: la foto no trae hora,
+-- y la misma lectura en dos fotos seguidas es la misma medición. Una foto sin inicio no
+-- cambia la historia, y una lectura sin ningún dato no entra.
+--
+-- Supone las fotos en orden: una foto vieja guardada después de una nueva entra como
+-- lectura más reciente.
+rememberWeather :: UTCTime -> FeedSession -> WeatherHistory -> WeatherHistory
+rememberWeather now fs history =
+  case (start, feedReading <$> fsWeather fs) of
+    (Just s, Just reading)
+      | reading /= noReading
+      , inSessionWindow (posixSecond s) (posixSecond <$> sessionFinalised fs) at
+      , (weReading <$> lastSample) /= Just reading ->
+          current {whSamples = whSamples current ++ [Weather at reading]}
+    _ -> current
+  where
+    start = sessionStart fs
+    at = posixSecond now
+    current = case start of
+      Just s | whStart history /= Just s -> WeatherHistory start []
+      _                                  -> history
+    lastSample = listToMaybe (reverse (whSamples current))
+    noReading = WeatherReading Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+
+-- | El fichero de la historia del tiempo de la sesión que empieza en @start@ (UTC):
+-- @2026-11-27T17-00-00.jsonl@.
+weatherFile :: UTCTime -> FilePath
+weatherFile = formatTime defaultTimeLocale "%Y-%m-%dT%H-%M-%S.jsonl"
+
+-- | Una muestra como línea de su fichero: su JSON y el salto de línea.
+weatherLine :: Weather -> ByteString
+weatherLine w = BL.toStrict (encode w) <> "\n"
+
+-- | Las muestras de un fichero de historia, en orden de hora y sin una lectura igual a la
+-- anterior que se conserva, y cuántas líneas se saltaron. Una línea vacía no cuenta como
+-- saltada; una que no se lee sí: la última puede quedar a medias si el backend murió
+-- escribiéndola.
+readWeatherLines :: ByteString -> (Int, [Weather])
+readWeatherLines file = (length lined - length parsed, dropRepeated (sortOn weAt parsed))
+  where
+    lined = filter (not . BS8.null) (BS8.lines file)
+    parsed = mapMaybe decodeStrict lined
+    dropRepeated (a : b : rest)
+      | weReading a == weReading b = dropRepeated (a : rest)
+      | otherwise                  = a : dropRepeated (b : rest)
+    dropRepeated ws = ws
+
+-- | Las muestras que @next@ tiene y @base@ no, en orden: lo que hay que añadir al
+-- fichero. Si @next@ es de otra sesión, todas las suyas.
+addedSamples :: WeatherHistory -> WeatherHistory -> [Weather]
+addedSamples base next
+  | whStart base == whStart next = drop (length (whSamples base)) (whSamples next)
+  | otherwise = whSamples next
+
+-- | El segundo entero, desde 1970, de un instante; la fracción se descarta.
+posixSecond :: UTCTime -> Int
+posixSecond = floor . utcTimeToPOSIXSeconds
 
 -- | El inicio previsto de la sesión del feed, en UTC: su hora local menos el
 -- desfase del circuito. 'Nothing' si falta cualquiera de las dos o no se lee.
@@ -1541,6 +1667,50 @@ data FastF1Stints = FastF1Stints
 instance FromJSON FastF1Stints where
   parseJSON = withObject "FastF1Stints" $ \o ->
     FastF1Stints <$> o .: "complete" <*> o .: "stints"
+
+-- | Lo que da @\/fastf1\/race-control@: el inicio de la sesión en UTC sin zona, su
+-- serie de estados y todos sus avisos, sin filtrar.
+data FastF1RaceControl = FastF1RaceControl
+  { prcStart    :: Text
+  , prcStatuses :: [FeedStatus]
+  , prcMessages :: [FeedRaceControl]
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FastF1RaceControl where
+  parseJSON = withObject "FastF1RaceControl" $ \o ->
+    FastF1RaceControl <$> o .: "start" <*> o .: "statuses" <*> o .: "messages"
+
+-- | Los avisos de una sesión pasada, con la misma ventana que los del directo
+-- ('raceControlWithin'). Un inicio que no se lee no deja pasar ninguno.
+pastRaceControl :: FastF1RaceControl -> [RaceControl]
+pastRaceControl p =
+  raceControlWithin (parseNaiveInstant (prcStart p)) (prcStatuses p) (prcMessages p)
+
+-- | Lo que da @\/fastf1\/weather@: una muestra por minuto, cada una con su hora en UTC
+-- sin zona.
+newtype FastF1Weather = FastF1Weather {fwtSamples :: [FastF1WeatherSample]}
+  deriving (Eq, Show)
+
+instance FromJSON FastF1Weather where
+  parseJSON = withObject "FastF1Weather" $ \o -> FastF1Weather <$> o .: "samples"
+
+data FastF1WeatherSample = FastF1WeatherSample
+  { fwsUtc     :: Text  -- ^ @\"2026-11-27T16:45:28\"@.
+  , fwsReading :: WeatherReading
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FastF1WeatherSample where
+  parseJSON v = withObject "FastF1WeatherSample" (\o ->
+    FastF1WeatherSample <$> o .: "utc" <*> (feedReading <$> parseJSON v)) v
+
+-- | El tiempo de una sesión pasada, en el orden en que llega. Una muestra cuya hora no
+-- se lee no sale.
+pastWeather :: FastF1Weather -> [Weather]
+pastWeather = mapMaybe sampleOf . fwtSamples
+  where
+    sampleOf s = (\at -> Weather (posixSecond at) (fwsReading s)) <$> parseNaiveInstant (fwsUtc s)
 
 -- | Si hace falta preguntar los stints a OpenF1: cuando FastF1 no contestó o no llegó
 -- entera.
