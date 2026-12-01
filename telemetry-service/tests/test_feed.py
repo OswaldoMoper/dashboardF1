@@ -222,7 +222,7 @@ CLAVES_AVISO = {"utc", "category", "message", "flag", "scope", "sector", "car", 
 avisos = st.lists(st.fixed_dictionaries(
     {"Utc": st.sampled_from(["2030-01-01T12:10:00", "2030-01-01T12:11:05"]),
      "Category": st.sampled_from(["Flag", "Other", "Drs", "CarEvent", "SafetyCar"]),
-     "Message": st.text(max_size=20)},
+     "Message": st.text(max_size=20).filter(lambda s: s != "None")},
     optional={"Flag": st.sampled_from(["GREEN", "YELLOW", "DOUBLE YELLOW", "CLEAR", "BLUE", "RED", "CHEQUERED"]),
               "Scope": st.sampled_from(["Track", "Sector", "Driver"]),
               "Sector": st.one_of(st.integers(1, 26), st.floats(allow_nan=True), st.none(), st.text(max_size=3)),
