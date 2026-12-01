@@ -114,7 +114,7 @@ import           Handler.Season.Helper       (readJolpica)
 import           Network.HTTP.Req            (Option, Scheme (..))
 import           Outcome                     (Outcome (..), classify,
                                               httpStatusOf)
-import           Provenance                  (Provenanced (..))
+import           Provenance                  (Provenanced (..), isoInstant)
 import           System.Directory            (createDirectoryIfMissing,
                                               doesFileExist)
 import           System.FilePath             ((</>))
@@ -545,15 +545,22 @@ keepWeather env now fs = do
     dir = cfgWeatherDir (envConfig env)
 
 -- | Las lecturas guardadas de la sesión que empieza en ese instante: ninguna si no hay
--- fichero o no se puede leer; una línea que no se entiende se salta.
+-- fichero o no se puede leer; una línea que no se entiende se salta y se cuenta en
+-- @stderr@.
 readWeatherDisk :: FilePath -> UTCTime -> IO [Weather]
 readWeatherDisk dir start = do
   let file = dir </> weatherFile start
   found <- tryAny $ do
     exists <- doesFileExist file
-    if exists then readWeatherLines <$> BS.readFile file else pure []
+    if exists then readWeatherLines <$> BS.readFile file else pure (0, [])
   case found of
-    Right ws -> pure ws
+    Right (skipped, ws) -> do
+      when (skipped > 0) $ do
+        now <- getCurrentTime
+        TIO.hPutStrLn stderr $
+          isoInstant now <> " [live] el tiempo guardado en " <> T.pack file <> ": "
+            <> T.pack (show skipped) <> " líneas que no se entienden, saltadas"
+      pure ws
     Left e   -> [] <$ noteFailure ("el tiempo guardado en " <> T.pack file) e
 
 -- | Añade esas lecturas al fichero de su sesión, creando el directorio si falta. Si el

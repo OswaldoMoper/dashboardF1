@@ -1639,10 +1639,28 @@ main = hspec $ do
       weatherFile (at 17 0) `shouldBe` "2026-11-27T17-00-00.jsonl"
 
     it "cada lectura es una línea que se lee de vuelta" $
-      readWeatherLines (foldMap weatherLine [first, other]) `shouldBe` [first, other]
+      readWeatherLines (foldMap weatherLine [first, other]) `shouldBe` (0, [first, other])
 
-    it "la última línea a medias, la de un corte al escribir, se salta" $
-      readWeatherLines (weatherLine first <> BC.take 20 (weatherLine other)) `shouldBe` [first]
+    it "la última línea a medias, la de un corte al escribir, se salta y se cuenta" $
+      readWeatherLines (weatherLine first <> BC.take 20 (weatherLine other)) `shouldBe` (1, [first])
+
+    it "dos escritores con la misma lectura a segundos de distancia dejan una sola" $
+      readWeatherLines (foldMap weatherLine [first, first {weAt = weAt first + 3}, other, other {weAt = weAt other + 2}])
+        `shouldBe` (0, [first, other])
+
+    it "las líneas fuera de orden salen ordenadas por su hora" $
+      readWeatherLines (foldMap weatherLine [other, first]) `shouldBe` (0, [first, other])
+
+    it "una línea rota en medio y la última a medias cuentan dos, y las buenas salen" $
+      readWeatherLines (weatherLine first <> "{no es json\n" <> weatherLine other <> BC.take 20 (weatherLine first))
+        `shouldBe` (2, [first, other])
+
+    it "una lectura que vuelve tras otra distinta se conserva" $ do
+      let again = first {weAt = weAt first + 120}
+      readWeatherLines (foldMap weatherLine [first, other, again]) `shouldBe` (0, [first, other, again])
+
+    it "una línea vacía, en medio o al final, no cuenta como saltada" $
+      readWeatherLines (weatherLine first <> "\n" <> weatherLine other) `shouldBe` (0, [first, other])
 
     it "se añade lo que creció en la misma sesión, y todo si la sesión cambió" $ do
       let once = WeatherHistory (Just (at 17 0)) [first]
@@ -1663,7 +1681,7 @@ main = hspec $ do
         LiveContext.keepWeather restarted (at 17 12) (with qatarReading2)
         LiveContext.keepWeather restarted (at 17 13) (with qatarReading1)
         whSamples <$> readTVarIO (envWeather restarted) `shouldReturn` expected
-        readWeatherLines <$> BS.readFile (dir </> weatherFile (at 17 0)) `shouldReturn` expected
+        BS.readFile (dir </> weatherFile (at 17 0)) `shouldReturn` foldMap weatherLine expected
 
     it "tras una línea a medias, la siguiente lectura se guarda entera" $
       withWeatherDir $ \dir -> silentService $ \cfg0 -> do
@@ -1672,7 +1690,8 @@ main = hspec $ do
         BS.writeFile file (weatherLine first <> BC.take 20 (weatherLine other))
         restarted <- mkEnv cfg0 {cfgWeatherDir = dir}
         LiveContext.keepWeather restarted (at 17 11) (with qatarReading2)
-        readWeatherLines <$> BS.readFile file `shouldReturn` [first, other]
+        BS.readFile file
+          `shouldReturn` (weatherLine first <> BC.take 20 (weatherLine other) <> "\n" <> weatherLine other)
 
     it "sin directorio guarda en memoria y no escribe donde corre" $
       silentService $ \cfg -> do

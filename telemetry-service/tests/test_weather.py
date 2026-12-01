@@ -208,3 +208,50 @@ def test_sin_tiempo_cargado_o_sin_heartbeat_no_hay_muestras(main, falsa):
     assert main.weather("2026-22-FP2") == {"samples": []}
     falsa.sesion, falsa.pagina = Sesion([FILA_1]), ConnectionError("sin red")
     assert main.weather("2026-22-FP2") == {"samples": []}
+
+
+@pytest.fixture
+def cache_espia(main, monkeypatch, falsa):
+    """Apunta con qué argumentos se abrió ``Cache.disabled`` y si ``load`` corrió dentro."""
+    visto = {"args": None, "load_dentro": None}
+    dentro = []
+
+    class Disabled:
+        def __init__(self, **kwargs):
+            visto["args"] = kwargs
+
+        def __enter__(self):
+            dentro.append(True)
+
+        def __exit__(self, *exc):
+            dentro.pop()
+
+    carga = falsa.sesion.load
+
+    def load(**kwargs):
+        visto["load_dentro"] = bool(dentro)
+        carga(**kwargs)
+
+    falsa.sesion.load = load
+    monkeypatch.setattr(main.fastf1.Cache, "disabled", Disabled)
+    return visto
+
+
+def test_la_carga_va_sin_la_copia_procesada_de_fastf1(main, falsa, cache_espia):
+    main.weather("2026-22-FP2")
+    assert cache_espia["args"] == {"disable_http_cache": False, "disable_func_cache": True}
+    assert cache_espia["load_dentro"] is True
+
+
+@pytest.mark.parametrize("pagina", [{"x": 1}, []])
+def test_una_pagina_que_llega_y_no_se_entiende_avisa_en_el_log(main, falsa, capsys, pagina):
+    falsa.pagina = pagina
+    main.weather("2026-22-FP2")
+    assert "tiempo de 2026-22-FP2: la página heartbeat llegó" in capsys.readouterr().err
+
+
+def test_con_una_pagina_buena_o_sin_pagina_no_avisa(main, falsa, capsys):
+    main.weather("2026-22-FP2")
+    falsa.pagina = ConnectionError("sin red")
+    main.weather("2026-22-FP2")
+    assert capsys.readouterr().err == ""

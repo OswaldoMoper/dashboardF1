@@ -1227,13 +1227,17 @@ def race_control(session_key: str) -> Dict[str, Any]:
     interno. Coge ``_load_lock`` como cualquier carga, así que espera a la que esté en
     curso. Una sesión sin avisos o sin esa página da listas vacías, **no un error**;
     una clave mal formada es ``400`` y una sesión que FastF1 no resuelve, ``404``.
+
+    No usa la copia procesada de FastF1: una sesión pedida con el archivo a medias se
+    completa cuando caduca la copia HTTP (12 h).
     """
     with _load_lock:
         _fresh_connections()
         year, rnd, identifier = _session_parts(_race_key(session_key))
         try:
             session = fastf1.get_session(year, rnd, identifier)
-            session.load(laps=False, telemetry=False, weather=False, messages=True)
+            with fastf1.Cache.disabled(disable_http_cache=False, disable_func_cache=True):
+                session.load(laps=False, telemetry=False, weather=False, messages=True)
         except Exception as exc:
             raise HTTPException(
                 status_code=404,
@@ -1247,7 +1251,10 @@ def race_control(session_key: str) -> Dict[str, Any]:
             session_data = fetch_page(session.api_path, "session_data")
         except Exception:
             session_data = None
-    return past_race_control(session.date, rows, session_data)
+    result = past_race_control(session.date, rows, session_data)
+    if session_data is not None and not result["statuses"]:
+        _say(f"avisos de {session_key}: la página session_data llegó y no salió ningún estado")
+    return result
 
 
 # ── El tiempo ─────────────────────────────────────────────────────────────────
@@ -1262,13 +1269,17 @@ def weather(session_key: str) -> Dict[str, Any]:
     ``_load_lock``. La hora en UTC sale de la página ``heartbeat`` (``weather.session_t0``),
     del módulo interno de FastF1. Sin tiempo cargado o sin esa página, ``[]``, **no un
     error**; una clave mal formada es ``400`` y una sesión que FastF1 no resuelve, ``404``.
+
+    No usa la copia procesada de FastF1: una sesión pedida con el archivo a medias se
+    completa cuando caduca la copia HTTP (12 h).
     """
     with _load_lock:
         _fresh_connections()
         year, rnd, identifier = _session_parts(_race_key(session_key))
         try:
             session = fastf1.get_session(year, rnd, identifier)
-            session.load(laps=False, telemetry=False, weather=True, messages=False)
+            with fastf1.Cache.disabled(disable_http_cache=False, disable_func_cache=True):
+                session.load(laps=False, telemetry=False, weather=True, messages=False)
         except Exception as exc:
             raise HTTPException(
                 status_code=404,
@@ -1282,7 +1293,10 @@ def weather(session_key: str) -> Dict[str, Any]:
             heartbeat = fetch_page(session.api_path, "heartbeat")
         except Exception:
             heartbeat = None
-    return {"samples": past_weather(rows, session_t0(heartbeat))}
+    t0 = session_t0(heartbeat)
+    if heartbeat is not None and t0 is None:
+        _say(f"tiempo de {session_key}: la página heartbeat llegó y no salió su hora")
+    return {"samples": past_weather(rows, t0)}
 
 
 # --- Feed de timing en vivo ---------------------------------------------------

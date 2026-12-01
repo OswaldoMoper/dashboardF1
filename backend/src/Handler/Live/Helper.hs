@@ -803,10 +803,19 @@ weatherFile = formatTime defaultTimeLocale "%Y-%m-%dT%H-%M-%S.jsonl"
 weatherLine :: Weather -> ByteString
 weatherLine w = BL.toStrict (encode w) <> "\n"
 
--- | Las muestras de un fichero de historia, en su orden. Una línea que no se lee se
--- salta: la última puede quedar a medias si el backend murió escribiéndola.
-readWeatherLines :: ByteString -> [Weather]
-readWeatherLines = mapMaybe decodeStrict . BS8.lines
+-- | Las muestras de un fichero de historia, en orden de hora y sin una lectura igual a la
+-- anterior que se conserva, y cuántas líneas se saltaron. Una línea vacía no cuenta como
+-- saltada; una que no se lee sí: la última puede quedar a medias si el backend murió
+-- escribiéndola.
+readWeatherLines :: ByteString -> (Int, [Weather])
+readWeatherLines file = (length lined - length parsed, dropRepeated (sortOn weAt parsed))
+  where
+    lined = filter (not . BS8.null) (BS8.lines file)
+    parsed = mapMaybe decodeStrict lined
+    dropRepeated (a : b : rest)
+      | weReading a == weReading b = dropRepeated (a : rest)
+      | otherwise                  = a : dropRepeated (b : rest)
+    dropRepeated ws = ws
 
 -- | Las muestras que @next@ tiene y @base@ no, en orden: lo que hay que añadir al
 -- fichero. Si @next@ es de otra sesión, todas las suyas.
