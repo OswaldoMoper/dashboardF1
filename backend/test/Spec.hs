@@ -282,7 +282,14 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               notOutYet, rowLabel, scaleLabel,
                                               setRows, setStyle, stintScale,
                                               stintTitle, tyreSets)
-import           Common.Weather              (Weather (..), WeatherReading (..))
+import           Common.Weather              (Gauge (..), Plot (..),
+                                              Weather (..), WeatherReading (..),
+                                              compassPoint, gaugeSeries,
+                                              gaugeText, gauges,
+                                              gaugesFromStored, plotLines,
+                                              plotRange, plots, plottedGauges,
+                                              shownReadings, steadyReadings,
+                                              stepPoints, storedGauges)
 import           Config                      (Config (..), openF1Log,
                                               telemetrySocket)
 import           Control.Concurrent          (ThreadId, forkIO, threadDelay)
@@ -5399,7 +5406,7 @@ main = hspec $ do
     it "son los medidos, como (ancho, alto)" $
       map (\t -> (minWidthFor t, minHeightFor t)) allTypes
         `shouldBe` [ (30, 20), (25, 50), (25, 20)
-                   , (20, 20), (20, 20), (25, 25), (25, 20), (25, 20) ]
+                   , (20, 20), (20, 20), (25, 25), (20, 60), (25, 20) ]
 
     it "caen todos en celda del imán" $
       filter ((/= 0) . (`mod` 5)) (concatMap (\t -> [minWidthFor t, minHeightFor t]) allTypes)
@@ -6714,6 +6721,100 @@ main = hspec $ do
     it "circuitClock: sin desfase, «—»" $ do
       circuitClock Nothing 1795795200 `shouldBe` "—"
       circuitClock (Just 14400) 1795795200 `shouldBe` clockAt 14400 1795795200
+
+  describe "Common.Weather (el widget)" $ do
+    let at t r = Weather {weAt = t, weReading = r}
+        track t x = at t qatarReading1 {wrTrackTemp = Just x}
+        tracks = map (wrTrackTemp . weReading)
+        airs   = map (wrAirTemp . weReading)
+
+    it "compassPoint: 16 puntos, cada uno de ±11,25° alrededor del suyo" $
+      map compassPoint [0, 11, 12, 90, 180, 270, 290, 348, 349, 359, 360, 720 + 45, -10]
+        `shouldBe` ["N", "N", "NNE", "E", "S", "O", "ONO", "NNO", "N", "N", "N", "NE", "N"]
+
+    it "gaugeText: la cifra de cada dato con su unidad, de la última lectura que lo trae" $ do
+      let ws = [at 1 qatarReading1, at 2 qatarReading2]
+      map (`gaugeText` ws) gauges
+        `shouldBe` ["24.8 °C", "28.2 °C", "69 %", "1018 hPa", "0.5 m/s ONO", "no"]
+      gaugeText GaugeAir (ws ++ [at 3 qatarReading2 {wrAirTemp = Nothing}]) `shouldBe` "24.8 °C"
+      gaugeText GaugeWind [at 1 qatarReading1 {wrWindDirection = Nothing}] `shouldBe` "0.3 m/s"
+      gaugeText GaugeRain [at 1 qatarReading1 {wrRainfall = Just True}] `shouldBe` "sí"
+
+    it "gaugeText: sin lecturas que lo traigan, «—»" $ do
+      map (`gaugeText` []) gauges `shouldBe` replicate 6 "—"
+      gaugeText GaugeWind [at 1 qatarReading1 {wrWindSpeed = Nothing}] `shouldBe` "—"
+
+    prop "storedGauges y gaugesFromStored: lo guardado vuelve igual" $ \bits ->
+      let chosen = Set.fromList [g | (g, True) <- zip gauges bits]
+      in gaugesFromStored gauges (Just (storedGauges chosen)) `shouldBe` chosen
+
+    it "gaugesFromStored: sin nada, todos los del menú; lo que el menú no ofrece se ignora" $ do
+      gaugesFromStored plottedGauges Nothing `shouldBe` Set.fromList plottedGauges
+      gaugesFromStored plottedGauges (Just "lluvia,aire,nube") `shouldBe` Set.fromList [GaugeAir]
+      gaugesFromStored gauges (Just "") `shouldBe` Set.empty
+
+    it "steadyReadings: la pista a 0 °C entre dos de 30 se quita, y las de alrededor no" $
+      tracks (steadyReadings [track 1 30, track 2 0, track 3 30.5])
+        `shouldBe` [Just 30, Nothing, Just 30.5]
+
+    it "steadyReadings: la primera falsa se queda; la buena que sigue, no; y la siguiente cambia la referencia" $
+      tracks (steadyReadings [track 1 0, track 2 24.1, track 3 24.3, track 4 24.5])
+        `shouldBe` [Just 0, Nothing, Just 24.3, Just 24.5]
+
+    it "steadyReadings: una falsa entre buenas se quita, y la siguiente se compara con la que se quedó" $
+      tracks (steadyReadings [track 1 24.1, track 2 24.3, track 3 0, track 4 24.5])
+        `shouldBe` [Just 24.1, Just 24.3, Nothing, Just 24.5]
+
+    it "steadyReadings: dos falsas seguidas y parecidas pasan, y la buena siguiente se pierde" $
+      tracks (steadyReadings [track 1 24, track 2 0, track 3 0, track 4 24.5, track 5 24.6])
+        `shouldBe` [Just 24, Nothing, Just 0, Nothing, Just 24.6]
+
+    it "steadyReadings: 15 °C justos se quedan; 15,1 no" $ do
+      tracks (steadyReadings [track 1 30, track 2 45]) `shouldBe` [Just 30, Just 45]
+      tracks (steadyReadings [track 1 30, track 2 45.1]) `shouldBe` [Just 30, Nothing]
+
+    it "steadyReadings: aire y pista, cada uno contra el suyo; lo demás no se toca" $ do
+      let ws = [at 1 qatarReading1, at 2 qatarReading1 {wrTrackTemp = Just 0}]
+          out = steadyReadings ws
+      airs out `shouldBe` [Just 24.8, Just 24.8]
+      tracks out `shouldBe` [Just 28.2, Nothing]
+      map (wrHumidity . weReading) out `shouldBe` map (wrHumidity . weReading) ws
+
+    it "steadyReadings: una lectura sin cifra no cuenta como la anterior" $
+      tracks (steadyReadings [track 1 30, at 2 qatarReading1 {wrTrackTemp = Nothing}, track 3 0])
+        `shouldBe` [Just 30, Nothing, Nothing]
+
+    it "shownReadings: hasta el corte incluido, de la más vieja a la más nueva" $ do
+      map weAt (shownReadings (Just 20) [track 30 30, track 10 30, track 20 30]) `shouldBe` [10, 20]
+      map weAt (shownReadings Nothing [track 30 30, track 10 30]) `shouldBe` [10, 30]
+
+    it "plots: Temperatura (aire y pista), Humedad, Presión y Viento" $
+      map plotGauges plots `shouldBe` [[GaugeAir, GaugeTrack], [GaugeHumidity], [GaugePressure], [GaugeWind]]
+
+    it "plotLines: las elegidas de la gráfica que traen alguna cifra" $ do
+      let ws = [at 1 qatarReading1 {wrAirTemp = Nothing}]
+          temperature = Plot "Temperatura" "°C" [GaugeAir, GaugeTrack]
+      plotLines (Set.fromList gauges) ws temperature `shouldBe` [GaugeTrack]
+      plotLines (Set.fromList [GaugeAir, GaugeHumidity]) ws temperature `shouldBe` []
+
+    it "gaugeSeries: la hora y la cifra de cada lectura que lo trae" $
+      gaugeSeries GaugeTrack [track 1 30, at 2 qatarReading1 {wrTrackTemp = Nothing}, track 3 31]
+        `shouldBe` [(1, 30), (3, 31)]
+
+    it "stepPoints: cada cifra, plana hasta la hora de la siguiente" $ do
+      stepPoints [] `shouldBe` []
+      stepPoints [(1, 5)] `shouldBe` [(1, 5)]
+      stepPoints [(1, 5), (4, 7), (6, 2)] `shouldBe` [(1, 5), (4, 5), (4, 7), (6, 7), (6, 2)]
+
+    prop "stepPoints: 2n − 1 puntos, y nunca va en diagonal" $ \xs ->
+      let ps = stepPoints (xs :: [(Int, Double)])
+      in (length ps == max 0 (2 * length xs - 1))
+           && and (zipWith (\(t0, v0) (t1, v1) -> t0 == t1 || v0 == v1) ps (drop 1 ps))
+
+    it "plotRange: sin cifras, nada; menos de 1 de alto, ensanchado alrededor del centro" $ do
+      plotRange [] `shouldBe` Nothing
+      plotRange [5, 5] `shouldBe` Just (4.5, 5.5)
+      plotRange [1, 3, 2] `shouldBe` Just (1, 3)
 
   -- Lo que puede salir mal en un reloj que pide solo —dos peticiones a la vez, una
   -- tabla que se borra por un fallo puntual— vive aquí y no en 'Widgets.LiveTiming',

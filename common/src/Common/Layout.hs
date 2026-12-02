@@ -143,7 +143,8 @@ snapTo divisions v
 -- barras encogen): su número es el más estrecho con la leyenda en una línea, medido
 -- igual el 2026-10-27. 'RaceControlLog', medido el 2026-12-01 en Chromium sobre un
 -- lienzo de 1876 × 845 px: lo que cede es la columna del aviso, que parte en líneas.
--- 'TrackWeather' y 'Custom' no tienen widget y conservan el número a ojo.
+-- 'TrackWeather', medido igual el 2026-12-02: las cifras pasan a varias filas y las
+-- gráficas encogen. 'Custom' no tiene widget y conserva el número a ojo.
 --
 -- Si un widget cambia de contenido, su número se vuelve a medir.
 minWidthFor :: WidgetType -> Int
@@ -153,14 +154,15 @@ minWidthFor HistoricalStats  = 25
 minWidthFor ConstructorStats = 20
 minWidthFor TyreStrategy     = 20
 minWidthFor RaceControlLog   = 25
-minWidthFor TrackWeather     = 25
+minWidthFor TrackWeather     = 20
 minWidthFor Custom           = 25
 
 -- | Alto mínimo de un tipo de widget, en unidades de 'canvasSpan': el título, su
 -- control y una fila de datos; en 'LapComparison', la tabla de mando entera y la
 -- leyenda; en 'TyreStrategy', el título, la leyenda, una fila y el eje; en
--- 'RaceControlLog', a su ancho mínimo, que parte la fila en líneas. Medido y
--- redondeado como 'minWidthFor'; 'TrackWeather' y 'Custom' llevan el menor de los
+-- 'RaceControlLog', a su ancho mínimo, que parte la fila en líneas; en
+-- 'TrackWeather', a su ancho mínimo, el título con sus menús, las cifras y la primera
+-- gráfica. Medido y redondeado como 'minWidthFor'; 'Custom' lleva el menor de los
 -- medidos.
 --
 -- __No depende de la forma de la tarjeta:__ 'LapComparison' apilada pide 65, y
@@ -173,7 +175,7 @@ minHeightFor HistoricalStats  = 20
 minHeightFor ConstructorStats = 20
 minHeightFor TyreStrategy     = 20
 minHeightFor RaceControlLog   = 25
-minHeightFor TrackWeather     = 20
+minHeightFor TrackWeather     = 60
 minHeightFor Custom           = 20
 
 -- | Sube el ancho y el alto de un widget hasta sus mínimos si vienen por debajo.

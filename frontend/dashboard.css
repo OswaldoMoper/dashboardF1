@@ -844,7 +844,7 @@ body {
    lo cierra al pulsar fuera. El botón va pegado a «Live», que se queda en la
    esquina: empuja él, y el indicador deja de empujar (2026-10-02). */
 .live-timing__columns,
-.race-control__kinds {
+.checks {
   position: relative;
   margin-left: auto;
 }
@@ -855,12 +855,13 @@ body {
 }
 
 .widget--live-timing .widget__badge,
-.widget--race-control .widget__badge {
+.widget--race-control .widget__badge,
+.widget--weather .widget__badge {
   margin-left: var(--sp-6);
 }
 
 .live-timing__columns-btn,
-.race-control__kinds-btn {
+.checks__btn {
   padding: var(--sp-1) var(--sp-2);
   font: inherit;
   font-size: var(--fs-sm);
@@ -872,7 +873,7 @@ body {
 }
 
 .live-timing__columns-panel,
-.race-control__kinds-panel {
+.checks__panel {
   position: absolute;
   top: calc(100% + var(--sp-1));
   right: 0;
@@ -890,25 +891,25 @@ body {
 }
 
 .live-timing__columns-panel[hidden],
-.race-control__kinds-panel[hidden] {
+.checks__panel[hidden] {
   display: none;
 }
 
 .live-timing__column,
-.race-control__kind {
+.checks__item {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
 }
 
 .live-timing__column input,
-.race-control__kind input {
+.checks__item input {
   margin: 0;
   accent-color: var(--c-accent);
 }
 
 .live-timing__backdrop,
-.race-control__backdrop {
+.checks__backdrop {
   position: fixed;
   inset: 0;
   z-index: 4;
@@ -916,12 +917,18 @@ body {
 
 /* «Control de carrera»: el gran premio junto al título, «Tipos ▾» a la derecha con la cuenta
    de cada tipo, y el aviso en varias líneas para que la tabla no pida barra. */
-.race-control__session {
+.race-control__session,
+.weather__session {
   color: var(--c-muted);
   font-size: var(--fs-sm);
 }
 
-.race-control__count {
+/* Los menús de casillas que van juntos («Ver ▾» y «Graficar ▾»): solo el primero empuja. */
+.checks + .checks {
+  margin-left: 0;
+}
+
+.checks__count {
   margin-left: auto;
   padding-left: var(--sp-3);
   color: var(--c-muted);
@@ -941,6 +948,82 @@ body {
 .race-control .race-control__message {
   white-space: normal;
   line-height: 1.35;
+}
+
+/* «Tiempo»: las cifras en una fila que parte cuando no caben, y debajo una gráfica por
+   unidad y el eje de horas, todos del mismo ancho. */
+.weather__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2) 10px;
+}
+
+.weather__tile {
+  padding: var(--sp-2) 10px;
+  background: var(--c-surface-2);
+  border-radius: var(--r-sm);
+}
+
+.weather__tile-label,
+.weather__plot-title {
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+}
+
+.weather__tile-value {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-lg);
+  white-space: nowrap;
+}
+
+.weather__block {
+  margin: 0 var(--sp-2) 6px;
+}
+
+.weather__plot-title {
+  margin: var(--sp-1) 0 2px;
+}
+
+.weather__plot {
+  display: block;
+  width: 100%;
+  background: var(--c-surface-2);
+  border-radius: var(--r-sm);
+  font-size: 11px;
+}
+
+.weather__axis {
+  display: block;
+  width: 100%;
+  height: 16px;
+}
+
+.weather__range,
+.weather__axis text {
+  font-size: 10px;
+  fill: var(--c-muted);
+}
+
+.weather__series--air {
+  color: var(--c-sample);
+}
+
+.weather__series--track {
+  color: var(--c-warn);
+}
+
+.weather__series--humidity {
+  color: var(--c-ok);
+}
+
+.weather__series--pressure {
+  color: var(--c-fastest);
+}
+
+.weather__series--wind {
+  color: var(--c-text);
 }
 
 /* El abandono se apaga en vez de encenderse: son ~6 de 22 filas, así que

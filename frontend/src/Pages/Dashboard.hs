@@ -132,6 +132,7 @@ import           Widgets.Live.Helper           (liveAside, missingTitle,
 import           Widgets.LiveTiming            (liveTimingWidget)
 import           Widgets.RaceControl           (raceControlWidget)
 import           Widgets.TyreStrategy          (tyreStrategyWidget)
+import           Widgets.Weather               (weatherWidget)
 
 -- | Pantalla del dashboard: la cabecera —título y conmutación de layouts—, la
 -- __banda de sesión__ y el __lienzo__ con los dos layouts, cada widget en su
@@ -1079,7 +1080,7 @@ renderWidget blend session live revealed control put extras wc = case widgetType
   HistoricalStats  -> (,) never <$> driverStatsWidget session extras
   ConstructorStats -> (never, never) <$ constructorStatsWidget session
   RaceControlLog   -> (,) never <$> raceControlWidget session live extras
-  TrackWeather     -> (never, never) <$ placeholderWidget "Tiempo"
+  TrackWeather     -> (never, never) <$ weatherWidget session live
   Custom           -> (never, never) <$ placeholderWidget "Custom"
 
 -- | Widget aún no disponible: recuadro con etiqueta del tipo.
