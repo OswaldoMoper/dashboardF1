@@ -8,6 +8,7 @@
 module Widgets.Weather.Helper
   ( WeatherView (..)
   , weatherViewOf
+  , readingsOf
   , newestAt
   , timeSpan
   , plotHeight
@@ -48,6 +49,11 @@ weatherViewOf _ Failed  = Broken
 weatherViewOf cutoff (Got xs) = case shownReadings cutoff xs of
   [] -> NoReadings
   ws -> Readings ws
+
+-- | Las lecturas que se enseñan; ninguna mientras carga, si falló o si no hay.
+readingsOf :: WeatherView -> [Weather]
+readingsOf (Readings ws) = ws
+readingsOf _             = []
 
 -- | La hora de la lectura más nueva que llegó; 'Nothing' si no llegó ninguna.
 newestAt :: Fetched [Weather] -> Maybe Int

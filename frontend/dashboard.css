@@ -398,6 +398,38 @@ body {
   display: block;
 }
 
+/* El tiempo de la pista tras el estado (2026-12-01 (c)): cada dato con su nombre en gris
+   y su cifra en mono, y el «▾» al final, pegado a ellos y sin empujar a la derecha como en
+   las tarjetas. No cede: lo que no cabe lo cede la cuenta atrás. */
+.session-band__weather {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-left: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+
+.session-band__weather[hidden] {
+  display: none;
+}
+
+.session-band__weather b {
+  color: var(--c-text);
+  font-weight: 500;
+  font-family: var(--font-mono);
+}
+
+.session-band__weather .checks {
+  margin-left: 0;
+}
+
+.session-band__weather .checks__btn {
+  padding: 0 var(--sp-1);
+}
+
 /* Qué sesión viene después. `margin-left: auto` lo empuja a él y, con él, al mando
    de aspecto que le sigue: así el hueco lo abre el primero de los dos y no hay dos
    reglas peleándose por el mismo extremo. */

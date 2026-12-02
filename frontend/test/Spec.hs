@@ -605,6 +605,10 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
     W.weatherViewOf (Just 30) (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
       `shouldBe` W.Readings [(at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20 `withTrack` Nothing, at 30 `withTrack` Just 30]
 
+  it "readingsOf: las que se enseñan; cargando, con fallo o sin ninguna, nada" $ do
+    W.readingsOf (W.Readings [at 10, at 20]) `shouldBe` [at 10, at 20]
+    map W.readingsOf [W.Loading, W.Broken, W.NoReadings] `shouldBe` [[], [], []]
+
   it "newestAt: la hora más nueva que llegó; sin ninguna, nada" $ do
     W.newestAt (F.Got [at 20, at 40, at 30]) `shouldBe` Just 40
     W.newestAt (F.Got []) `shouldBe` Nothing

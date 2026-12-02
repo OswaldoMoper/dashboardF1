@@ -1,26 +1,28 @@
 {-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecursiveDo       #-}
 
--- | Widget «Tiempo» (2026-11-25 (e), 2026-11-26 (p), 2026-12-01 (b)): el tiempo de la
--- pista de la sesión que se ve. Arriba, las cifras de la última lectura de los datos de
--- «Ver ▾»; debajo, una gráfica por unidad ('Common.Weather.plots') con las líneas de
--- «Graficar ▾» en escalón y el eje de horas, del navegador, compartido abajo. Los dos
--- menús se recuerdan en el navegador, cada uno en su clave.
+-- | El tiempo de la pista de la sesión que se ve, en el widget «Tiempo» (2026-11-25 (e),
+-- 2026-11-26 (p), 2026-12-01 (b)) y en la banda (2026-12-01 (c)). En el widget, arriba,
+-- las cifras de la última lectura de los datos de «Ver ▾»; debajo, una gráfica por unidad
+-- ('Common.Weather.plots') con las líneas de «Graficar ▾» en escalón y el eje de horas,
+-- del navegador, compartido abajo. Cada menú se recuerda en el navegador en su clave.
 --
--- __Pide sus lecturas ella__ (@GET \/api\/weather@), como dice
--- 'Widgets.Fetched.sessionPoll'. Lo que enseña son las de
+-- __Cada uno pide sus lecturas él__ (@GET \/api\/weather@), como dice
+-- 'Widgets.Fetched.sessionPoll'. Lo que enseñan son las de
 -- 'Common.Weather.shownReadings': hasta el corte del diferido
 -- ('Widgets.Fetched.Helper.delayCutoff') y sin las temperaturas falsas.
 module Widgets.Weather
   ( weatherWidget
+  , weatherBand
   ) where
 
 import           Common.Format               (formatFixed)
 import           Common.Route                (weatherPathFor)
 import           Common.Session              (SessionKey)
 import           Common.Weather              (Gauge, Plot (..), Weather,
-                                              gaugeLabel, gaugeSeries,
-                                              gaugeText, gauges,
+                                              bandGaugesKey, gaugeLabel,
+                                              gaugeSeries, gaugeText, gauges,
                                               gaugesFromStored, plotLines,
                                               plotRange, plots, plottedGauges,
                                               plottedGaugesKey, shownGaugesKey,
@@ -37,15 +39,29 @@ import           Stored                      (readStored, writeStored)
 import           Widgets.Checks              (checksMenu)
 import           Widgets.Comparison          (pxSvg, svgEl)
 import           Widgets.Fetched             (browserNow, sessionPoll, zoneOf)
-import           Widgets.Fetched.Helper      (delayCutoff, sessionLabel)
+import           Widgets.Fetched.Helper      (Fetched, delayCutoff,
+                                              sessionLabel)
 import           Widgets.Live                (LiveView (..), liveBadge)
 import           Widgets.Live.Helper         (indicatorOf, sessionOf)
 import           Widgets.Weather.Helper      (WeatherView (..), axisTicks,
                                               gaugeClass, lineLabel,
                                               linePoints, newestAt,
                                               plotHeight, padRight,
-                                              rangeLabel, tickLabel, timeSpan,
+                                              rangeLabel, readingsOf,
+                                              tickLabel, timeSpan,
                                               weatherViewOf, xAt, yAt)
+
+-- | Las lecturas de esa sesión ('sessionPoll') y lo que se enseña de ellas hasta el corte
+-- del diferido de @live@ ('weatherViewOf').
+weatherReadings
+  :: MonadWidget t m
+  => Dynamic t (Maybe SessionKey) -> LiveView t -> m (Dynamic t (Fetched [Weather]), Dynamic t WeatherView)
+weatherReadings session live = do
+  fetched <- sessionPoll weatherPathFor session
+  clock   <- browserNow
+  cutoff  <- holdUniqDyn (delayCutoff <$> lvDelay live <*> clock)
+  view    <- holdUniqDyn (weatherViewOf <$> cutoff <*> fetched)
+  pure (fetched, view)
 
 -- | La tarjeta de la sesión que se ve, con el directo para su etiqueta, su diferido y su
 -- «● Live».
@@ -53,10 +69,8 @@ weatherWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -
 weatherWidget session live = divClass "widget widget--weather" $ do
   savedShown   <- liftJSM (readStored shownGaugesKey)
   savedPlotted <- liftJSM (readStored plottedGaugesKey)
-  fetched <- sessionPoll weatherPathFor session
-  zone    <- zoneOf (newestAt <$> fetched)
-  clock   <- browserNow
-  cutoff  <- holdUniqDyn (delayCutoff <$> lvDelay live <*> clock)
+  (fetched, view) <- weatherReadings session live
+  zone <- zoneOf (newestAt <$> fetched)
   (shown, plotted) <- divClass "widget__head" $ do
     el "h2" $ text "Tiempo"
     elClass "span" "weather__session" $ dynText (sessionLabel . sessionOf <$> lvPoll live)
@@ -66,8 +80,34 @@ weatherWidget session live = divClass "widget widget--weather" $ do
     pure (s, p)
   performEvent_ (liftJSM . writeStored shownGaugesKey . storedGauges <$> updated shown)
   performEvent_ (liftJSM . writeStored plottedGaugesKey . storedGauges <$> updated plotted)
-  view <- holdUniqDyn (weatherViewOf <$> cutoff <*> fetched)
   dyn_ (renderView <$> zone <*> shown <*> plotted <*> view)
+
+-- | En la banda, en una línea, los datos de la última lectura de la sesión que se ve
+-- elegidos en el «▾» que los sigue, de fábrica los seis, recordados en
+-- 'Common.Weather.bandGaugesKey', aparte de los del widget. Sin lecturas que enseñar
+-- (cargando, con fallo o ninguna hasta el corte), nada, ni el «▾»: el sitio queda con
+-- @hidden@, montado, para que el menú no se cierre ni pierda lo marcado con cada lectura.
+weatherBand :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> m ()
+weatherBand session live = do
+  saved     <- liftJSM (readStored bandGaugesKey)
+  (_, view) <- weatherReadings session live
+  ws        <- holdUniqDyn (readingsOf <$> view)
+  let initial = gaugesFromStored gauges saved
+  shown <- elDynAttr "span" (bandAttrs . null <$> ws) $ mdo
+    chosen <- holdDyn initial (updated picked)
+    forM_ gauges $ \g ->
+      elDynAttr "span" (itemAttrs . Set.member g <$> chosen) $ do
+        text (gaugeLabel g <> " ")
+        el "b" $ dynText (gaugeText g <$> ws)
+    picked <- checksMenu "▾" gauges gaugeLabel Nothing initial
+    pure chosen
+  performEvent_ (liftJSM . writeStored bandGaugesKey . storedGauges <$> updated shown)
+  where
+    bandAttrs none =
+      "class" =: "session-band__weather" <> "title" =: "Tiempo de la pista"
+        <> (if none then "hidden" =: "" else mempty)
+    itemAttrs on =
+      "class" =: "session-band__weather-item" <> (if on then mempty else "hidden" =: "")
 
 -- | El cuerpo de la tarjeta, con la zona del navegador (segundos al este de UTC), los
 -- datos de «Ver ▾» y los de «Graficar ▾».

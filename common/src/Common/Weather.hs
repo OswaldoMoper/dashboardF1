@@ -1,9 +1,9 @@
 -- | El tiempo de la pista de una sesión, como lo sirve el backend al widget: una muestra
--- por minuto, cada una con su hora; y qué enseña de él el widget «Tiempo».
+-- por minuto, cada una con su hora; y qué enseña de él el widget «Tiempo» y la banda.
 module Common.Weather
   ( Weather (..)
   , WeatherReading (..)
-    -- * El widget «Tiempo»
+    -- * El widget «Tiempo» y la banda
   , Gauge (..)
   , gauges
   , plottedGauges
@@ -13,6 +13,7 @@ module Common.Weather
   , compassPoint
   , shownGaugesKey
   , plottedGaugesKey
+  , bandGaugesKey
   , storedGauges
   , gaugesFromStored
   , jumpLimit
@@ -129,10 +130,12 @@ compassPoint deg = points !! (((deg `mod` 360) * 2 + 22) `div` 45 `mod` 16)
   where
     points = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"]
 
--- | Las claves con que el navegador recuerda qué datos se ven y cuáles se grafican.
-shownGaugesKey, plottedGaugesKey :: Text
+-- | Las claves con que el navegador recuerda qué datos se ven y cuáles se grafican en el
+-- widget, y cuáles se ven en la banda: cada sitio, los suyos (2026-11-25 (e)).
+shownGaugesKey, plottedGaugesKey, bandGaugesKey :: Text
 shownGaugesKey   = "dashboardF1.tiempo.ver"
 plottedGaugesKey = "dashboardF1.tiempo.graficar"
+bandGaugesKey    = "dashboardF1.banda.tiempo"
 
 -- | Los datos elegidos, como se guardan: sus nombres cortos separados por comas, en el
 -- orden de 'gauges'; sin ninguno, el texto vacío.

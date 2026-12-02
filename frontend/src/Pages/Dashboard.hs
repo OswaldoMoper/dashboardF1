@@ -133,7 +133,7 @@ import           Widgets.Live.Helper           (liveAside, missingTitle,
 import           Widgets.LiveTiming            (liveTimingWidget)
 import           Widgets.RaceControl           (raceControlWidget)
 import           Widgets.TyreStrategy          (tyreStrategyWidget)
-import           Widgets.Weather               (weatherWidget)
+import           Widgets.Weather               (weatherBand, weatherWidget)
 
 -- | Pantalla del dashboard: la cabecera —título y conmutación de layouts—, la
 -- __banda de sesión__ y el __lienzo__ con los dos layouts, cada widget en su
@@ -165,7 +165,7 @@ import           Widgets.Weather               (weatherWidget)
 -- el historial ('pushAddress'); un paso que no la cambia no la vuelve a pedir.
 --
 -- __La temporada (@\/api\/season@) y la sesión que rueda se leen aquí__, una vez para el
--- selector y para «Control de carrera» y «Tiempo»: esas dos piden
+-- selector y para «Control de carrera», «Tiempo» y el tiempo de la banda: esos tres piden
 -- 'Common.Session.fetchedSession' y, elegida la que rueda, se ven como el directo, con su
 -- diferido.
 dashboardPage :: MonadWidget t m => m ()
@@ -202,9 +202,11 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     chosenV <- delayedLive (() <$ updated session) (constDyn 0) chosenP
     liveKey <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> lvPoll delayed))
     fetched <- holdUniqDyn (fetchedSession <$> session <*> liveKey)
-    let shown = shownView session delayed chosenV
+    let shown       = shownView session delayed chosenV
+        fetchedLive = shownView fetched delayed chosenV
     p <- sessionBand openDyn session now season liveKey (lvPoll delayed) (lvPoll shown) (lvAge shown)
-    pure (active, shown, (fetched, shownView fetched delayed chosenV), editing, p, blendNow)
+           fetched fetchedLive
+    pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
   layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
     mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit l r) restored
   let ofActive none pick =
@@ -383,11 +385,16 @@ delayField initial chosen = elDynClass "label" (fieldClass <$> chosen) $ mdo
 -- Con una sesión elegida y el directo rodando, el aviso «● EN DIRECTO: … [Volver]» ocupa el
 -- sitio de la cuenta atrás (2026-11-13 (l); 'Widgets.Live.Helper.liveAside'), leído de
 -- @live@, el directo con su diferido. «Volver» se devuelve como «Ahora» ('Nothing').
+--
+-- Tras el estado, el tiempo de la pista ('Widgets.Weather.weatherBand') de la sesión que
+-- pide «Tiempo» (@fetched@, 'Common.Session.fetchedSession') con su directo y su diferido
+-- (@fetchedLive@).
 sessionBand :: MonadWidget t m
             => Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int -> Dynamic t [SeasonRace]
             -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
-            -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int) -> m (Event t (Maybe SessionKey))
-sessionBand openDyn session instant season liveKey live poll lag = mdo
+            -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int)
+            -> Dynamic t (Maybe SessionKey) -> LiveView t -> m (Event t (Maybe SessionKey))
+sessionBand openDyn session instant season liveKey live poll lag fetched fetchedLive = mdo
   tick    <- tickLossyFromPostBuildTime 1
   day     <- localTimeOfDay tick
   let arrived = sessionOf <$> ffilter (isJust . landed) (updated poll)
@@ -412,6 +419,7 @@ sessionBand openDyn session instant season liveKey live poll lag = mdo
     p <- sessionPicker session instant season liveKey title
     elDynAttr "span" (missingAttrs <$> missing) $ dynText missing
     sessionState reading track restartText (keptStale <$> kept) age
+    weatherBand fetched fetchedLive
     elDynAttr "span" (shownUnless "session-band__next" . isJust <$> aside) $
       dynText (bandRight <$> day <*> next <*> laps <*> clock)
     back <- elDynAttr "span" (shownUnless "session-band__live" . isNothing <$> aside) $ do

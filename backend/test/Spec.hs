@@ -285,10 +285,11 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               stintTitle, tyreSets)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
-                                              compassPoint, gaugeSeries,
-                                              gaugeText, gauges,
+                                              bandGaugesKey, compassPoint,
+                                              gaugeSeries, gaugeText, gauges,
                                               gaugesFromStored, plotLines,
                                               plotRange, plots, plottedGauges,
+                                              plottedGaugesKey, shownGaugesKey,
                                               shownReadings, steadyReadings,
                                               stepPoints, storedGauges)
 import           Config                      (Config (..), openF1Log,
@@ -6775,6 +6776,10 @@ main = hspec $ do
       gaugesFromStored plottedGauges Nothing `shouldBe` Set.fromList plottedGauges
       gaugesFromStored plottedGauges (Just "lluvia,aire,nube") `shouldBe` Set.fromList [GaugeAir]
       gaugesFromStored gauges (Just "") `shouldBe` Set.empty
+
+    it "la banda recuerda lo suyo aparte de los dos menús del widget" $ do
+      let keys = [shownGaugesKey, plottedGaugesKey, bandGaugesKey]
+      length (nub keys) `shouldBe` length keys
 
     it "steadyReadings: la pista a 0 °C entre dos de 30 se quita, y las de alrededor no" $
       tracks (steadyReadings [track 1 30, track 2 0, track 3 30.5])
