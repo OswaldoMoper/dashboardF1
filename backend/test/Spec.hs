@@ -6674,6 +6674,19 @@ main = hspec $ do
       messageKind (aviso 1 "FIA STEWARDS: LAP 12 TIME DELETED") `shouldBe` KindDeleted
       messageKind ((blue 1) {rcSector = Just 2}) `shouldBe` KindBlue
 
+    it "messageKind: una vuelta devuelta va a las borradas" $
+      messageKind (aviso 1 "CAR 16 (LEC) TIME 1:40.101 WILL BE REINSTATED") `shouldBe` KindDeleted
+
+    it "messageKind: la bandera blanca y negra va a comisarios" $
+      messageKind ((aviso 1 "BLACK AND WHITE FLAG FOR CAR 51 (CAM) - TRACK LIMITS")
+        { rcCategory = "Flag", rcFlag = "BLACK AND WHITE", rcScope = "Driver", rcCar = "51" })
+        `shouldBe` KindStewards
+
+    it "messageKind: la CLEAR de un sector sigue en banderas de sector" $
+      messageKind ((aviso 1 "CLEAR IN TRACK SECTOR 21")
+        { rcCategory = "Flag", rcFlag = "CLEAR", rcScope = "Sector", rcSector = Just 21 })
+        `shouldBe` KindSectorFlag
+
     it "messageKind: una bandera sin sector no es de sector" $
       messageKind ((sector 1) {rcSector = Nothing, rcMessage = "CHEQUERED FLAG"}) `shouldBe` KindRace
 

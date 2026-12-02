@@ -81,8 +81,8 @@ sessionMessages (Just start) end = filter (inSessionWindow start end . rcAt)
 -- | El tipo con que el widget agrupa los avisos en «Tipos ▾» (2026-11-25 (f)).
 data MessageKind
   = KindRace        -- ^ Salida, SC, VSC, roja, reanudación y todo lo que no es de otro tipo.
-  | KindStewards    -- ^ Comisarios, incidentes, investigaciones y sanciones.
-  | KindDeleted     -- ^ Vueltas borradas.
+  | KindStewards    -- ^ Comisarios, incidentes, investigaciones, sanciones y bandera blanca y negra.
+  | KindDeleted     -- ^ Vueltas borradas y devueltas.
   | KindBlue        -- ^ Banderas azules.
   | KindSectorFlag  -- ^ Banderas de un sector.
   deriving stock (Eq, Ord, Show, Enum, Bounded)
@@ -101,12 +101,14 @@ kindLabel = \case
   KindSectorFlag -> "Banderas de sector"
 
 -- | El tipo de un aviso. Cada regla gana a las de debajo: una vuelta borrada por los
--- comisarios es 'KindDeleted', y una azul en un sector es 'KindBlue'.
+-- comisarios es 'KindDeleted', y una azul en un sector es 'KindBlue'. Una vuelta
+-- devuelta (@REINSTATED@) es 'KindDeleted'; la bandera blanca y negra, 'KindStewards'.
 messageKind :: RaceControl -> MessageKind
 messageKind m
-  | "DELETED" `T.isInfixOf` rcMessage m                      = KindDeleted
+  | any (`T.isInfixOf` rcMessage m) ["DELETED", "REINSTATED"] = KindDeleted
   | rcFlag m == "BLUE"                                       = KindBlue
   | rcCategory m == "Flag" && isJust (rcSector m)            = KindSectorFlag
+  | rcFlag m == "BLACK AND WHITE"                            = KindStewards
   | any (`T.isInfixOf` rcMessage m) stewardsWords            = KindStewards
   | otherwise                                                = KindRace
   where
