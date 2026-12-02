@@ -1,5 +1,5 @@
 -- | Los avisos de control de carrera de una sesión, como los sirve el backend al
--- widget, y qué avisos son de la sesión.
+-- widget, qué avisos son de la sesión y cómo los ordena y filtra el widget.
 --
 -- __Ni el feed ni FastF1 dan solo los de la sesión__: la foto del feed arrastra los de
 -- la anterior y, entre sesiones, los de otras categorías, y FastF1 trae también los de
@@ -10,11 +10,34 @@ module Common.RaceControl
   , raceControlLead
   , inSessionWindow
   , sessionMessages
+    -- * El widget «Control de carrera»
+  , MessageKind (..)
+  , messageKinds
+  , kindLabel
+  , messageKind
+  , defaultKinds
+  , kindsKey
+  , storedKinds
+  , kindsFromStored
+  , kindCounts
+  , shownMessages
+  , messageDriver
+  , clockAt
+  , circuitClock
   ) where
 
-import           Data.Aeson   (FromJSON, ToJSON)
-import           Data.Text    (Text)
-import           GHC.Generics (Generic)
+import           Common.Format   (ClockForm (..), formatClock)
+import           Data.Aeson      (FromJSON, ToJSON)
+import           Data.List       (sortOn)
+import           Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import           Data.Maybe      (isJust, mapMaybe)
+import           Data.Ord        (Down (..))
+import           Data.Set        (Set)
+import qualified Data.Set        as Set
+import           Data.Text       (Text)
+import qualified Data.Text       as T
+import           GHC.Generics    (Generic)
 
 -- | Un aviso de control de carrera, con todos sus campos. Lo que el aviso no trae va
 -- vacío, o 'Nothing' en 'rcSector' y 'rcLap'.
@@ -54,3 +77,97 @@ inSessionWindow start end at =
 sessionMessages :: Maybe Int -> Maybe Int -> [RaceControl] -> [RaceControl]
 sessionMessages Nothing      _   = const []
 sessionMessages (Just start) end = filter (inSessionWindow start end . rcAt)
+
+-- | El tipo con que el widget agrupa los avisos en «Tipos ▾» (2026-11-25 (f)).
+data MessageKind
+  = KindRace        -- ^ Salida, SC, VSC, roja, reanudación y todo lo que no es de otro tipo.
+  | KindStewards    -- ^ Comisarios, incidentes, investigaciones y sanciones.
+  | KindDeleted     -- ^ Vueltas borradas.
+  | KindBlue        -- ^ Banderas azules.
+  | KindSectorFlag  -- ^ Banderas de un sector.
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | Los tipos en el orden del menú.
+messageKinds :: [MessageKind]
+messageKinds = [minBound .. maxBound]
+
+-- | El nombre del tipo, en la columna «Tipo» y en el menú.
+kindLabel :: MessageKind -> Text
+kindLabel = \case
+  KindRace       -> "Carrera"
+  KindStewards   -> "Comisarios"
+  KindDeleted    -> "Vueltas borradas"
+  KindBlue       -> "Azules"
+  KindSectorFlag -> "Banderas de sector"
+
+-- | El tipo de un aviso. Cada regla gana a las de debajo: una vuelta borrada por los
+-- comisarios es 'KindDeleted', y una azul en un sector es 'KindBlue'.
+messageKind :: RaceControl -> MessageKind
+messageKind m
+  | "DELETED" `T.isInfixOf` rcMessage m                      = KindDeleted
+  | rcFlag m == "BLUE"                                       = KindBlue
+  | rcCategory m == "Flag" && isJust (rcSector m)            = KindSectorFlag
+  | any (`T.isInfixOf` rcMessage m) stewardsWords            = KindStewards
+  | otherwise                                                = KindRace
+  where
+    stewardsWords = ["STEWARDS", "INCIDENT", "PENALTY", "INVESTIGAT"]
+
+-- | Los tipos que se ven sin nada guardado: todos menos las banderas de sector.
+defaultKinds :: Set MessageKind
+defaultKinds = Set.fromList (filter (/= KindSectorFlag) messageKinds)
+
+-- | La clave con que el navegador recuerda los tipos que se ven.
+kindsKey :: Text
+kindsKey = "dashboardF1.avisos.tipos"
+
+-- | Los tipos que se ven, como se guardan: sus nombres cortos separados por comas, en
+-- el orden del menú; sin ninguno, el texto vacío.
+storedKinds :: Set MessageKind -> Text
+storedKinds = T.intercalate "," . map shortName . Set.toAscList
+
+-- | Lo guardado con 'storedKinds'. Sin nada guardado, 'defaultKinds'; un nombre que no
+-- se conoce se ignora.
+kindsFromStored :: Maybe Text -> Set MessageKind
+kindsFromStored Nothing  = defaultKinds
+kindsFromStored (Just t) =
+  Set.fromList (mapMaybe (`lookup` byName) (filter (not . T.null) (T.splitOn "," t)))
+  where
+    byName = [(shortName k, k) | k <- messageKinds]
+
+shortName :: MessageKind -> Text
+shortName = \case
+  KindRace       -> "carrera"
+  KindStewards   -> "comisarios"
+  KindDeleted    -> "borradas"
+  KindBlue       -> "azules"
+  KindSectorFlag -> "sector"
+
+-- | Cuántos avisos hay de cada tipo; un tipo sin ninguno no está.
+kindCounts :: [RaceControl] -> Map MessageKind Int
+kindCounts = Map.fromListWith (+) . map (\m -> (messageKind m, 1))
+
+-- | Los avisos que enseña el widget: los de esos tipos publicados hasta @cutoff@
+-- (incluido; 'Nothing' es sin límite), lo más nuevo arriba. Entre dos de la misma
+-- hora, arriba el que llegó después.
+shownMessages :: Set MessageKind -> Maybe Int -> [RaceControl] -> [RaceControl]
+shownMessages kinds cutoff =
+  sortOn (Down . rcAt) . reverse . filter keep
+  where
+    keep m = messageKind m `Set.member` kinds && maybe True (rcAt m <=) cutoff
+
+-- | El primero de esos pilotos (siglas, en su orden) que el texto del aviso nombra
+-- entre paréntesis, como @CAR 44 (HAM) TIME 1:31.204 DELETED@.
+messageDriver :: [Text] -> RaceControl -> Maybe Text
+messageDriver codes m =
+  case filter (\c -> ("(" <> c <> ")") `T.isInfixOf` rcMessage m) codes of
+    c : _ -> Just c
+    []    -> Nothing
+
+-- | La hora del día, @HH:MM:SS@, de un instante (segundos desde 1970, UTC) visto con
+-- ese desfase respecto de UTC, en segundos.
+clockAt :: Int -> Int -> Text
+clockAt offset at = formatClock ClockPadded ((at + offset) `mod` 86400)
+
+-- | La hora del circuito de un aviso, o @—@ si no se sabe su desfase.
+circuitClock :: Maybe Int -> Int -> Text
+circuitClock offset at = maybe "—" (`clockAt` at) offset

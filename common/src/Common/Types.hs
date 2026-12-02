@@ -1082,6 +1082,8 @@ data WidgetType
   | TyreStrategy
   | HistoricalStats   -- ^ Clasificación de __pilotos__ (puntos y victorias).
   | ConstructorStats  -- ^ Clasificación de __constructores__ (puntos y victorias).
+  | RaceControlLog    -- ^ «Control de carrera»: los avisos de la sesión.
+  | TrackWeather      -- ^ «Tiempo»: el tiempo de la pista.
   | Custom
   deriving stock (Eq, Show, Generic)
 

@@ -20,6 +20,8 @@ module Common.Route
   , f1tvPath
   , seasonPath
   , circuitSeasonsPathFor
+  , raceControlPathFor
+  , weatherPathFor
   , urlParam
   , queryParamSet
   ) where
@@ -38,6 +40,8 @@ data ApiRoute
   | F1TVApi
   | SeasonApi
   | CircuitSeasonsApi
+  | RaceControlApi
+  | WeatherApi
   deriving stock (Eq, Show)
 
 -- | Path (relativo, misma-origen) de cada endpoint.
@@ -50,6 +54,8 @@ apiPath = \case
   F1TVApi         -> "/api/f1tv"
   SeasonApi       -> "/api/season"
   CircuitSeasonsApi -> "/api/circuit-seasons"
+  RaceControlApi    -> "/api/race-control"
+  WeatherApi        -> "/api/weather"
 
 -- | Atajo para el endpoint de live timing (primer consumidor).
 livePath :: Text
@@ -202,6 +208,14 @@ seasonPath = apiPath SeasonApi
 -- el query string.
 circuitSeasonsPathFor :: Maybe Text -> Text
 circuitSeasonsPathFor session = pathWith (apiPath CircuitSeasonsApi) [("session", session)]
+
+-- | Path de los avisos de control de carrera de esa sesión, u omitida (el directo).
+raceControlPathFor :: Maybe Text -> Text
+raceControlPathFor session = pathWith (apiPath RaceControlApi) [("session", session)]
+
+-- | Path del tiempo de la pista de esa sesión, u omitida (el directo).
+weatherPathFor :: Maybe Text -> Text
+weatherPathFor session = pathWith (apiPath WeatherApi) [("session", session)]
 
 -- | El valor de @name@ en el query de una dirección, sin desescapar: el primero si se
 -- repite, @""@ si va sin @=@ y 'Nothing' si no está. El query empieza en el primer @?@

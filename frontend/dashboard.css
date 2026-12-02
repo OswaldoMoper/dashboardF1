@@ -671,14 +671,16 @@ body {
 /* ── Tablas ─────────────────────────────────────────────────────────────── */
 
 .live-timing,
-.historical {
+.historical,
+.race-control {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-sm);
 }
 
 .live-timing th,
-.historical th {
+.historical th,
+.race-control th {
   padding: var(--sp-2) var(--sp-3);
   text-align: left;
   font-size: var(--fs-xs);
@@ -691,14 +693,16 @@ body {
 }
 
 .live-timing td,
-.historical td {
+.historical td,
+.race-control td {
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--c-surface-2);
   white-space: nowrap;
 }
 
 .live-timing tbody tr:hover,
-.historical tbody tr:hover {
+.historical tbody tr:hover,
+.race-control tbody tr:hover {
   background: var(--c-surface-2);
 }
 
@@ -839,7 +843,8 @@ body {
 /* «Columnas ▾»: el panel flota encima de la tabla, y la capa transparente de debajo
    lo cierra al pulsar fuera. El botón va pegado a «Live», que se queda en la
    esquina: empuja él, y el indicador deja de empujar (2026-10-02). */
-.live-timing__columns {
+.live-timing__columns,
+.race-control__kinds {
   position: relative;
   margin-left: auto;
 }
@@ -849,11 +854,13 @@ body {
   visibility: hidden;
 }
 
-.widget--live-timing .widget__badge {
+.widget--live-timing .widget__badge,
+.widget--race-control .widget__badge {
   margin-left: var(--sp-6);
 }
 
-.live-timing__columns-btn {
+.live-timing__columns-btn,
+.race-control__kinds-btn {
   padding: var(--sp-1) var(--sp-2);
   font: inherit;
   font-size: var(--fs-sm);
@@ -864,7 +871,8 @@ body {
   cursor: pointer;
 }
 
-.live-timing__columns-panel {
+.live-timing__columns-panel,
+.race-control__kinds-panel {
   position: absolute;
   top: calc(100% + var(--sp-1));
   right: 0;
@@ -881,25 +889,58 @@ body {
   border-radius: var(--r-sm);
 }
 
-.live-timing__columns-panel[hidden] {
+.live-timing__columns-panel[hidden],
+.race-control__kinds-panel[hidden] {
   display: none;
 }
 
-.live-timing__column {
+.live-timing__column,
+.race-control__kind {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
 }
 
-.live-timing__column input {
+.live-timing__column input,
+.race-control__kind input {
   margin: 0;
   accent-color: var(--c-accent);
 }
 
-.live-timing__backdrop {
+.live-timing__backdrop,
+.race-control__backdrop {
   position: fixed;
   inset: 0;
   z-index: 4;
+}
+
+/* «Control de carrera»: el gran premio junto al título, «Tipos ▾» a la derecha con la cuenta
+   de cada tipo, y el aviso en varias líneas para que la tabla no pida barra. */
+.race-control__session {
+  color: var(--c-muted);
+  font-size: var(--fs-sm);
+}
+
+.race-control__count {
+  margin-left: auto;
+  padding-left: var(--sp-3);
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.race-control .race-control__clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.race-control .race-control__circuit,
+.race-control .race-control__type {
+  color: var(--c-muted);
+}
+
+.race-control .race-control__message {
+  white-space: normal;
+  line-height: 1.35;
 }
 
 /* El abandono se apaga en vez de encenderse: son ~6 de 22 filas, así que

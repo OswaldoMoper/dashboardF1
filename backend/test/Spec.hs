@@ -174,8 +174,14 @@ import           Common.Pilots               (Inks (..), highlightEdge,
                                               highlightFill, inksOr, pilotInks,
                                               pilotTable, pilotTeams)
 import           Common.Push                 (Drag (..), applyDrag)
-import           Common.RaceControl          (RaceControl (..), inSessionWindow,
-                                              raceControlLead, sessionMessages)
+import           Common.RaceControl          (MessageKind (..), RaceControl (..),
+                                              circuitClock, clockAt,
+                                              defaultKinds, inSessionWindow,
+                                              kindCounts, kindsFromStored,
+                                              messageDriver, messageKind,
+                                              messageKinds, raceControlLead,
+                                              sessionMessages, shownMessages,
+                                              storedKinds)
 import           Common.Route                (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
@@ -5388,12 +5394,12 @@ main = hspec $ do
     prop "el resultado nunca sale del lienzo" snapStaysInCanvas
 
   describe "minWidthFor y minHeightFor" $ do
-    -- Los números medidos en Edge, tipo por tipo: lo único que caza un 30 escrito
+    -- Los números medidos, tipo por tipo: lo único que caza un 30 escrito
     -- donde iba un 35.
     it "son los medidos, como (ancho, alto)" $
       map (\t -> (minWidthFor t, minHeightFor t)) allTypes
         `shouldBe` [ (30, 20), (25, 50), (25, 20)
-                   , (20, 20), (20, 20), (25, 20) ]
+                   , (20, 20), (20, 20), (25, 25), (25, 20), (25, 20) ]
 
     it "caen todos en celda del imán" $
       filter ((/= 0) . (`mod` 5)) (concatMap (\t -> [minWidthFor t, minHeightFor t]) allTypes)
@@ -5908,6 +5914,21 @@ main = hspec $ do
       filter (\w -> wcH w < minHeightFor (widgetType w))
           (raceOverviewCards <> qualyCards)
         `shouldBe` []
+
+    it "Carrera: los tres caben, ninguno baja de sus mínimos y ningún par se encima" $ do
+      filter (not . fitsAt) raceCards `shouldBe` []
+      map clampToMin raceCards `shouldBe` raceCards
+      let pairs = [ (widgetId a, widgetId b)
+                  | (i, a) <- zip [0 :: Int ..] raceCards
+                  , (j, b) <- zip [0 :: Int ..] raceCards
+                  , i < j
+                  , overlaps a b ]
+      pairs `shouldBe` []
+
+    it "Carrera: live timing a la izquierda, control arriba a la derecha y el tiempo debajo" $
+      map (\w -> (widgetType w, (wcX w, wcY w, wcW w, wcH w))) raceCards
+        `shouldBe` [ (LiveTiming, (0, 0, 60, 120)), (RaceControlLog, (60, 0, 60, 40))
+                   , (TrackWeather, (60, 40, 60, 80)) ]
 
     it "ningún par de Race Overview se encima" $
       [ (widgetId a, widgetId b)
@@ -6619,6 +6640,80 @@ main = hspec $ do
       eitherDecode (encode full) `shouldBe` Right full
       fmap (length . KM.keys) (eitherDecode (encode full) :: Either String (KM.KeyMap Value))
         `shouldBe` Right 10
+
+  describe "Common.RaceControl (el widget)" $ do
+    let aviso at text = RaceControl
+          { rcAt = at, rcCategory = "Other", rcMessage = text
+          , rcFlag = "", rcScope = "Track", rcSector = Nothing, rcCar = "", rcLap = Nothing
+          , rcStatus = "", rcMode = "" }
+        sector at = (aviso at "YELLOW IN TRACK SECTOR 4")
+          { rcCategory = "Flag", rcFlag = "YELLOW", rcScope = "Sector", rcSector = Just 4 }
+        blue at = (aviso at "WAVED BLUE FLAG FOR CAR 18 (STR) TIMED AT 15:31:07")
+          { rcCategory = "Flag", rcFlag = "BLUE", rcScope = "Driver", rcCar = "18" }
+        every = Set.fromList messageKinds
+
+    it "messageKind: un tipo por regla" $
+      map messageKind
+        [ aviso 1 "CAR 44 (HAM) TIME 1:31.204 DELETED - TRACK LIMITS AT TURN 4 LAP 12 15:31:07"
+        , blue 1
+        , sector 1
+        , aviso 1 "FIA STEWARDS: TURN 1 INCIDENT INVOLVING CARS 4 (NOR) AND 16 (LEC) NOTED"
+        , aviso 1 "CAR 4 (NOR) - 5 SECOND TIME PENALTY - CAUSING A COLLISION"
+        , aviso 1 "SAFETY CAR DEPLOYED"
+        , aviso 1 "GREEN LIGHT - PIT EXIT OPEN" ]
+        `shouldBe` [KindDeleted, KindBlue, KindSectorFlag, KindStewards, KindStewards, KindRace, KindRace]
+
+    it "messageKind: una vuelta borrada gana a los comisarios, y una azul en un sector es azul" $ do
+      messageKind (aviso 1 "FIA STEWARDS: LAP 12 TIME DELETED") `shouldBe` KindDeleted
+      messageKind ((blue 1) {rcSector = Just 2}) `shouldBe` KindBlue
+
+    it "messageKind: una bandera sin sector no es de sector" $
+      messageKind ((sector 1) {rcSector = Nothing, rcMessage = "CHEQUERED FLAG"}) `shouldBe` KindRace
+
+    it "sin nada guardado, todos menos las banderas de sector" $ do
+      kindsFromStored Nothing `shouldBe` defaultKinds
+      Set.member KindSectorFlag defaultKinds `shouldBe` False
+      Set.size defaultKinds `shouldBe` length messageKinds - 1
+
+    prop "lo guardado vuelve igual, también sin ninguno" $
+      forAll (sublistOf messageKinds) $ \ks ->
+        kindsFromStored (Just (storedKinds (Set.fromList ks))) === Set.fromList ks
+
+    it "un nombre que no se conoce se ignora" $
+      kindsFromStored (Just "azules,lluvia,,sector") `shouldBe` Set.fromList [KindBlue, KindSectorFlag]
+
+    it "kindCounts cuenta los de cada tipo y deja fuera los que no hay" $
+      kindCounts [sector 1, sector 2, blue 3] `shouldBe` Map.fromList [(KindSectorFlag, 2), (KindBlue, 1)]
+
+    it "shownMessages: lo más nuevo arriba; a la misma hora, arriba el que llegó después" $
+      map rcMessage (shownMessages every Nothing [aviso 10 "A", aviso 20 "B", aviso 10 "C"])
+        `shouldBe` ["B", "C", "A"]
+
+    it "shownMessages: solo los tipos elegidos, y hasta el corte incluido" $ do
+      map rcAt (shownMessages (Set.fromList [KindBlue]) Nothing [sector 1, blue 2, blue 3]) `shouldBe` [3, 2]
+      map rcAt (shownMessages every (Just 2) [blue 1, blue 2, blue 3]) `shouldBe` [2, 1]
+
+    prop "shownMessages: quitar tipos o adelantar el corte nunca añade avisos" $
+      forAll (listOf (elements [aviso 5 "SAFETY CAR DEPLOYED", sector 7, blue 9, sector 3])) $ \xs ->
+        forAll (sublistOf messageKinds) $ \ks ->
+          forAll (choose (0, 12)) $ \c ->
+            let n k cut = length (shownMessages k cut xs)
+            in n (Set.fromList ks) (Just c) <= n every Nothing
+
+    it "messageDriver: el primero de los destacados que nombra entre paréntesis" $ do
+      let incidente = aviso 1 "TURN 1 INCIDENT INVOLVING CARS 4 (NOR) AND 16 (LEC) NOTED"
+      messageDriver ["LEC", "NOR"] incidente `shouldBe` Just "LEC"
+      messageDriver ["VER"] incidente `shouldBe` Nothing
+      messageDriver ["NO"] incidente `shouldBe` Nothing
+
+    it "clockAt: la hora del día con el desfase, a dos dígitos y dando la vuelta a medianoche" $ do
+      clockAt 0 (86400 + 3600 + 61) `shouldBe` "01:01:01"
+      clockAt (-6 * 3600) (86400 + 3600) `shouldBe` "19:00:00"
+      clockAt (4 * 3600) (86400 - 60) `shouldBe` "03:59:00"
+
+    it "circuitClock: sin desfase, «—»" $ do
+      circuitClock Nothing 1795795200 `shouldBe` "—"
+      circuitClock (Just 14400) 1795795200 `shouldBe` clockAt 14400 1795795200
 
   -- Lo que puede salir mal en un reloj que pide solo —dos peticiones a la vez, una
   -- tabla que se borra por un fallo puntual— vive aquí y no en 'Widgets.LiveTiming',
@@ -9339,7 +9434,7 @@ rect = rectNamed "w"
 allTypes :: [WidgetType]
 allTypes =
   [ LiveTiming, LapComparison, HistoricalStats
-  , ConstructorStats, TyreStrategy, Custom ]
+  , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, Custom ]
 
 -- | Un tipo cualquiera, para los casos que valen sea cual sea el widget.
 anyType :: Gen WidgetType
@@ -9376,10 +9471,11 @@ expectedSlot (x, y, w, h) = T.intercalate "; "
 
 -- | Los rectángulos de los layouts fijos de la página ('Common.FixedLayouts'). Qualy
 -- es el caso límite del rectángulo: el lienzo entero.
-raceOverviewCards, qualyCards, strategyCards :: [WidgetConfig]
+raceOverviewCards, qualyCards, strategyCards, raceCards :: [WidgetConfig]
 raceOverviewCards = widgets Fixed.raceOverview
 qualyCards = widgets Fixed.qualy
 strategyCards = widgets Fixed.strategy
+raceCards = widgets Fixed.race
 
 -- | El instante tal cual lo emite @\/api\/live@ en la cabecera @X-Data-Fetched-At@
 -- (2026-09-11 (b)): UTC, sin fracción de segundo. Es el mismo que produce

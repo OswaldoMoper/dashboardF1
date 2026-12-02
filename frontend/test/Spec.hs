@@ -34,10 +34,12 @@ import           Common.Types                (ComparisonEntry (..),
                                               TelemetryGap (..), UpNext (..),
                                               WidgetConfig (..), WidgetId (..),
                                               WidgetType (..), emptyLiveRow)
+import           Common.RaceControl          (MessageKind (..), RaceControl (..))
 import           Common.TyreStrategy         (SetRow, setRows)
 import           Data.List                   (nub)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (isJust)
+import qualified Data.Set                    as Set
 import qualified Data.Text                   as T
 import           Test.Hspec
 import           Test.QuickCheck
@@ -49,6 +51,7 @@ import qualified Widgets.Historical.Helper   as H
 import           Widgets.Live.Helper         (indicatorOf, liveAside,
                                               missingTitle, sessionOf, stateOf)
 import qualified Widgets.LiveTiming.Helper   as LT
+import qualified Widgets.RaceControl.Helper  as RC
 import qualified Widgets.TyreStrategy.Helper as TS
 
 main :: IO ()
@@ -56,6 +59,7 @@ main = hspec $ do
   comparisonSpec
   liveTimingSpec
   tyreStrategySpec
+  raceControlSpec
   liveSpec
   historicalSpec
   dashboardSpec
@@ -537,6 +541,41 @@ tyreStrategySpec = describe "Widgets.TyreStrategy.Helper.tyreStateOf" $ do
     property $ \(shown, failed) ->
       let p = pollWith (fromFeed raceTable <$ shownFlag shown) failed
        in TS.tyreStateOf False (p True) === TS.tyreStateOf False (p False)
+
+raceControlSpec :: Spec
+raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
+  let msg at text = RaceControl at "Other" text "" "Track" Nothing "" Nothing "" ""
+      sector at   = (msg at "YELLOW IN TRACK SECTOR 4") {rcCategory = "Flag", rcFlag = "YELLOW", rcSector = Just 4}
+      every       = Set.fromList [minBound .. maxBound]
+
+  it "avisosStep: otra sesión vuelve a Pending; un fallo con algo llegado lo conserva" $ do
+    RC.avisosStep RC.Restart (RC.Got [msg 1 "A"]) `shouldBe` RC.Pending
+    RC.avisosStep (RC.Arrived Nothing) (RC.Got [msg 1 "A"]) `shouldBe` RC.Got [msg 1 "A"]
+    RC.avisosStep (RC.Arrived Nothing) RC.Pending `shouldBe` RC.Failed
+    RC.avisosStep (RC.Arrived (Just [])) (RC.Got [msg 1 "A"]) `shouldBe` RC.Got []
+
+  it "raceControlViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
+    RC.raceControlViewOf every Nothing RC.Pending `shouldBe` RC.Loading
+    RC.raceControlViewOf every Nothing RC.Failed `shouldBe` RC.Broken
+
+  it "raceControlViewOf: ninguno en la sesión, o ninguno hasta el corte, es NoMessages" $ do
+    RC.raceControlViewOf every Nothing (RC.Got []) `shouldBe` RC.NoMessages
+    RC.raceControlViewOf every (Just 9) (RC.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
+
+  it "raceControlViewOf: los hay pero ninguno de los tipos elegidos es AllHidden, no NoMessages" $
+    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing (RC.Got [sector 10])
+      `shouldBe` RC.AllHidden
+
+  it "raceControlViewOf: lo más nuevo arriba, hasta el corte incluido" $
+    RC.raceControlViewOf every (Just 20) (RC.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
+      `shouldBe` RC.Messages [msg 20 "B", msg 10 "A"]
+
+  it "delayCutoff: sin retraso no corta; con él, la hora menos el retraso" $ do
+    RC.delayCutoff 0 1000 `shouldBe` Nothing
+    RC.delayCutoff 41 1000 `shouldBe` Just 959
+
+  it "sessionLabel: el gran premio y la sesión; sin sesión, nada" $
+    RC.sessionLabel Nothing `shouldBe` ""
 
 liveSpec :: Spec
 liveSpec = describe "Widgets.Live.Helper" $ do

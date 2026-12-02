@@ -7,8 +7,8 @@
 -- La pantalla no monta widgets hardcodeados: se **deriva de un 'Layout'**
 -- ('Common.Types'). 'renderWidget' despacha por
 -- 'widgetType' a los widgets existentes ('liveTimingWidget' \/ 'comparisonWidget' \/ …) y
--- da un placeholder para los tipos aún no implementados. Tres botones conmutan entre
--- tres 'Layout' fijos ('raceOverview' \/ 'qualy' \/ 'strategy') sosteniendo un
+-- da un placeholder para los tipos aún no implementados. Cuatro botones conmutan entre
+-- cuatro 'Layout' fijos ('raceOverview' \/ 'qualy' \/ 'strategy' \/ 'race') sosteniendo un
 -- @Dynamic t Layout@; todos se montan una vez, cada uno en su capa, y los inactivos se ocultan
 -- ('layer'). Único consumidor de
 -- 'Layout'\/'WidgetConfig'\/'WidgetType'\/'WidgetParams'\/'WidgetId'.
@@ -35,7 +35,8 @@ import           Common.Carry                 (Board (..), Grip (..),
                                                 Hand (..), Scene (..), boardOf,
                                                 scene, stepBoard)
 import           Common.ComparisonCard         (CardControl, defaultControl)
-import           Common.FixedLayouts           (qualy, raceOverview, strategy)
+import           Common.FixedLayouts           (qualy, race, raceOverview,
+                                                strategy)
 import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
 import           Common.Layout                 (slotStyle)
@@ -75,7 +76,6 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 pieceSeparator, pieceWord,
                                                 sessionTitle, shownClock,
                                                 shownNext, tickClock)
-import           Control.Exception             (SomeException, try)
 import           Control.Monad                 (forM_, when)
 import           Control.Monad.IO.Class        (liftIO)
 import           Data.IORef                    (IORef, newIORef, readIORef,
@@ -105,20 +105,19 @@ import qualified GHCJS.DOM.Location            as Location (getHref,
                                                             getPathname,
                                                             getSearch)
 import qualified GHCJS.DOM.MouseEvent          as Mouse (getAltKey, getButton)
-import qualified GHCJS.DOM.Storage             as Storage (getItem, setItem)
 import qualified GHCJS.DOM.Types               as DOM (Element (..),
                                                        HTMLElement (..),
                                                        History, JSVal,
                                                        MouseEvent (..),
                                                        uncheckedCastTo)
 import qualified GHCJS.DOM.Window              as Window (getHistory,
-                                                          getLocalStorage,
                                                           getLocation)
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
 import           Pages.Dashboard.Helper        (slotAttrs)
 import           Reflex.Dom
+import           Stored                        (readStored, writeStored)
 import           Widgets.Card                  (CardExtras (..))
 import           Widgets.Comparison            (comparisonWidget)
 import           Widgets.Groups                (GroupContext (..), cardExtras,
@@ -131,6 +130,7 @@ import           Widgets.Live                  (LiveView (..), chosenPoll,
 import           Widgets.Live.Helper           (liveAside, missingTitle,
                                                 sessionOf)
 import           Widgets.LiveTiming            (liveTimingWidget)
+import           Widgets.RaceControl           (raceControlWidget)
 import           Widgets.TyreStrategy          (tyreStrategyWidget)
 
 -- | Pantalla del dashboard: la cabecera —título y conmutación de layouts—, la
@@ -178,7 +178,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     performEvent_ (liftJSM (setAddress History.replaceState (delayQuery initial)) <$ pb)
   poll        <- livePoll
   chosenP     <- chosenPoll session
-  restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy]
+  restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy, race]
   let unfit l = lookup l restored == Just Unfit
   (layoutDyn, live, edit, picked, blend) <- divClass "top-bar" $ do
     (active, delay, blendNow, editing) <-
@@ -788,24 +788,6 @@ readSaved l = restoreLayout (widgets l) <$> readStored (savedKey (layoutId l))
 writeSaved :: Layout -> Shown -> JSM ()
 writeSaved l = writeStored (savedKey (layoutId l)) . saveLayout
 
--- | Lo guardado en el navegador con esa clave. Si no deja leer, como si no hubiera nada.
-readStored :: Text -> JSM (Maybe Text)
-readStored key = either unreadable id <$> try (do
-  storage <- Window.getLocalStorage =<< DOM.currentWindowUnchecked
-  Storage.getItem storage key)
-  where
-    unreadable :: SomeException -> Maybe Text
-    unreadable _ = Nothing
-
--- | Guarda en el navegador ese valor con esa clave. Si no deja escribir, no pasa nada.
-writeStored :: Text -> Text -> JSM ()
-writeStored key content = either unwritable pure =<< try (do
-  storage <- Window.getLocalStorage =<< DOM.currentWindowUnchecked
-  Storage.setItem storage key content)
-  where
-    unwritable :: SomeException -> JSM ()
-    unwritable _ = pure ()
-
 -- | Dónde y por dónde aprieta el botón izquierdo sobre la tarjeta en edición, en px
 -- de la ventana: por el título o por la esquina ◢. Los controles del título
 -- (botones, desplegables, casillas) siguen siendo controles y no cogen la tarjeta; al
@@ -929,19 +911,21 @@ layoutSwitcher unfit atFactoryNow movedNow groupsNow = divClass "layout-switcher
   let entering = () <$ ffilter id (updated editing)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
-  open  <- holdDyn True (False <$ leftmost [overviewClose, qualyClose, strategyClose])
-  hover <- holdDyn False (leftmost [overviewHover, qualyHover, strategyHover])
+  open  <- holdDyn True (False <$ leftmost [overviewClose, qualyClose, strategyClose, raceClose])
+  hover <- holdDyn False (leftmost [overviewHover, qualyHover, strategyHover, raceHover])
   let shown = (&&) <$> noted <*> ((||) <$> open <*> hover)
-      names = [name | (l, name) <- [(raceOverview, "Race Overview"), (qualy, "Qualy"), (strategy, "Strategy")], unfit l]
-      holder = listToMaybe (filter unfit [raceOverview, qualy, strategy])
+      names = [name | (l, name) <- [(raceOverview, "Race Overview"), (qualy, "Qualy"), (strategy, "Strategy"), (race, "Carrera")], unfit l]
+      holder = listToMaybe (filter unfit [raceOverview, qualy, strategy, race])
       item l = layoutButton noted shown (unfit l) (holder == Just l) (unfitNote names)
   (overviewClick, overviewHover, overviewClose) <- item raceOverview "Race Overview"
   (qualyClick, qualyHover, qualyClose)          <- item qualy "Qualy"
   (strategyClick, strategyHover, strategyClose) <- item strategy "Strategy"
+  (raceClick, raceHover, raceClose)             <- item race "Carrera"
   active <- holdDyn raceOverview $ leftmost
     [ raceOverview <$ overviewClick
     , qualy        <$ qualyClick
     , strategy     <$ strategyClick
+    , race         <$ raceClick
     ]
   (editing, finish) <- editToggle cancel
   magnet <- magnetToggle editing cancel
@@ -1067,7 +1051,7 @@ editToggle cancel = mdo
       | otherwise = "✎ Editar layout"
 
 -- | Despacha una 'WidgetConfig' a su widget según 'widgetType'. Total sobre los
--- __siete__ constructores de 'WidgetType'; los aún no implementados caen en un
+-- __ocho__ constructores de 'WidgetType'; los aún no implementados caen en un
 -- placeholder (no @error@ parcial). 'params' no se consume todavía.
 --
 -- 'HistoricalStats' y 'ConstructorStats' son dos ramas desde 2026-08-26, una por
@@ -1076,7 +1060,7 @@ editToggle cancel = mdo
 -- __solo bajo GHCJS__ (@-Wall@ del paquete @frontend@).
 --
 -- __El refresco del directo, el aviso de que la capa se enseña, lo de Lap Comparison
--- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las siete ramas y
+-- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las ocho ramas y
 -- cada uno lo usa una__, por la misma razón por la que el rectángulo no lo lleva el
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
@@ -1094,6 +1078,8 @@ renderWidget blend session live revealed control put extras wc = case widgetType
   TyreStrategy     -> (,) never <$> tyreStrategyWidget session live extras
   HistoricalStats  -> (,) never <$> driverStatsWidget session extras
   ConstructorStats -> (never, never) <$ constructorStatsWidget session
+  RaceControlLog   -> (,) never <$> raceControlWidget session live extras
+  TrackWeather     -> (never, never) <$ placeholderWidget "Tiempo"
   Custom           -> (never, never) <$ placeholderWidget "Custom"
 
 -- | Widget aún no disponible: recuadro con etiqueta del tipo.

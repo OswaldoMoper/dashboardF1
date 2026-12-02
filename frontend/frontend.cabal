@@ -23,6 +23,7 @@ executable frontend
         Client.Helper
         Pages.Dashboard
         Pages.Dashboard.Helper
+        Stored
         Widgets.Card
         Widgets.Comparison
         Widgets.Comparison.Helper
@@ -33,6 +34,8 @@ executable frontend
         Widgets.Live.Helper
         Widgets.LiveTiming
         Widgets.LiveTiming.Helper
+        Widgets.RaceControl
+        Widgets.RaceControl.Helper
         Widgets.TyreStrategy
         Widgets.TyreStrategy.Helper
     build-depends:
@@ -71,6 +74,7 @@ test-suite frontend-test
         Widgets.Historical.Helper
         Widgets.Live.Helper
         Widgets.LiveTiming.Helper
+        Widgets.RaceControl.Helper
         Widgets.TyreStrategy.Helper
     build-depends:
         base        >= 4.14 && < 5
