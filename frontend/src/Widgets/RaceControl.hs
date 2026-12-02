@@ -86,8 +86,7 @@ renderView _ _ _ Broken =
 renderView _ _ _ NoMessages = do
   table (pure ())
   elClass "p" "status status--empty" $ text "Sin avisos en esta sesión."
-renderView _ _ _ AllHidden = do
-  table (pure ())
+renderView _ _ _ AllHidden =
   elClass "p" "status status--empty" $ text "Ningún aviso de los tipos elegidos."
 renderView zone marked offset (Messages ms) =
   table (forM_ ms row)
