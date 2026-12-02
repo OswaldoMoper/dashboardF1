@@ -197,6 +197,7 @@ import           Common.Session              (CircuitRound (..), SeasonRace (..)
                                               SeasonSession (..),
                                               SessionCode (..), SessionKey (..),
                                               SessionPick (..), feedName,
+                                              fetchedSession,
                                               latestStartedKey, notRunShown,
                                               notRunYet, queryWith,
                                               readSessionCode, readSessionKey,
@@ -6235,6 +6236,15 @@ main = hspec $ do
         , rollingKey 450 season (directo SessionStarted "Qualifying")
         , rollingKey 450 season Nothing ]
         `shouldBe` replicate 4 Nothing
+
+    it "avisos y tiempo: la elegida que rueda es el directo; otra, la elegida; sin elegida, el directo" $ do
+      let rueda = Just (SessionKey 2026 21 Race)
+          otra  = Just (SessionKey 2026 20 Race)
+      fetchedSession rueda rueda `shouldBe` Nothing
+      fetchedSession otra rueda `shouldBe` otra
+      fetchedSession otra Nothing `shouldBe` otra
+      fetchedSession Nothing rueda `shouldBe` Nothing
+      fetchedSession Nothing Nothing `shouldBe` Nothing
 
     it "el botón: el título; si no, la elegida con su gran premio; si no, su clave; sin elegida, «Elegir sesión»" $ do
       selectorLabel "São Paulo Grand Prix · Interlagos · Race" Nothing season

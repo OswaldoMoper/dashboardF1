@@ -31,6 +31,7 @@ module Common.Session
   , feedName
   , latestStartedKey
   , rollingKey
+  , fetchedSession
     -- * El selector
   , SessionPick (..)
   , selectorRaces
@@ -226,6 +227,13 @@ latestStartedKey now races info = do
 rollingKey :: Int -> [SeasonRace] -> Maybe SessionInfo -> Maybe SessionKey
 rollingKey now races info =
   latestStartedKey now races (mfilter (sessionRolling . fmap srState . siState) info)
+
+-- | La sesión que piden «Control de carrera» y «Tiempo», con la elegida y la que rueda
+-- ('rollingKey'): 'Nothing' (el directo) si son la misma o no hay elegida; si no, la elegida.
+fetchedSession :: Maybe SessionKey -> Maybe SessionKey -> Maybe SessionKey
+fetchedSession chosen rolling
+  | chosen == rolling = Nothing
+  | otherwise         = chosen
 
 -- | Un botón de la lista del selector: la sesión, si ya empezó (si no, no se puede
 -- elegir), si es la elegida y si es la que rueda en el directo.
