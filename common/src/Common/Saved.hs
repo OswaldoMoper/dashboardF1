@@ -4,8 +4,9 @@
 -- las gráficas ('Common.ComparisonCard.CardControl'); y los grupos del layout y en
 -- cuáles está cada tarjeta.
 --
--- Lo guardado solo pone eso; el tipo, los parámetros y la visibilidad de cada tarjeta
--- salen siempre del layout de fábrica.
+-- Los parámetros y la visibilidad de cada tarjeta de fábrica salen siempre del layout
+-- de fábrica; el tipo guardado de cada tarjeta decide cuáles se sacaron y cuáles se
+-- añadieron ('restoreLayout').
 module Common.Saved
   ( Restored (..)
   , SavedCard (..)
@@ -25,6 +26,7 @@ module Common.Saved
 import           Common.Comparison     (LapChoice)
 import           Common.ComparisonCard (CardControl (..), ChartMode, Side,
                                         defaultControl)
+import           Common.FixedLayouts   (cfg)
 import           Common.Layout         (fitsAt, overlaps)
 import           Common.Traces         (Channel)
 import           Common.Types          (CardGroup, GroupId, Layout (..),
@@ -39,16 +41,15 @@ import           Data.Aeson.Text       (encodeToLazyText)
 import           Data.List             (find, tails)
 import           Data.Map.Strict       (Map)
 import qualified Data.Map.Strict       as Map
-import           Data.Maybe            (fromMaybe)
+import           Data.Maybe            (fromMaybe, isJust)
 import           Data.Text             (Text)
 import qualified Data.Text             as T
 import qualified Data.Text.Lazy        as LT
 import           GHC.Generics          (Generic)
 
 -- | El rectángulo de una tarjeta, como se guarda, y si es una Lap Comparison, el
--- lado de su tabla de mando, la banda, el modo, la vuelta y las gráficas; y los grupos en
--- los que está. Lo que
--- no tiene no se escribe; ausente, se lee como 'Nothing'.
+-- lado de su tabla de mando, la banda, el modo, la vuelta y las gráficas; los grupos en
+-- los que está y su tipo. Lo que no tiene no se escribe; ausente, se lee como 'Nothing'.
 data SavedCard = SavedCard
   { savedId     :: WidgetId
   , savedX      :: Int
@@ -61,6 +62,7 @@ data SavedCard = SavedCard
   , savedLap    :: Maybe LapChoice
   , savedGroups :: Maybe [GroupId]
   , savedCharts :: Maybe [Channel]
+  , savedType   :: Maybe WidgetType
   } deriving stock (Eq, Show, Generic)
 
 instance ToJSON SavedCard where
@@ -95,8 +97,9 @@ data Restored
   = FromFactory
     -- ^ No había nada guardado.
   | FromSaved Shown
-    -- ^ Lo guardado encaja: las tarjetas de fábrica, en su orden, cada una con su
-    -- rectángulo y sus grupos guardados, lo de cada Lap Comparison y los grupos.
+    -- ^ Lo guardado encaja: sin tipos guardados, las tarjetas de fábrica en su orden; con ellos,
+    -- las de fábrica que siguen guardadas en su orden y las añadidas detrás, en el orden guardado.
+    -- Cada una con su rectángulo y sus grupos guardados, lo de cada Lap Comparison y los grupos.
   | Unfit
     -- ^ Había algo guardado y no encaja: va el de fábrica, y se avisa.
   deriving stock (Eq, Show)
@@ -144,13 +147,20 @@ saveLayout (Shown controls groups ws)
     card w = SavedCard (widgetId w) (wcX w) (wcY w) (wcW w) (wcH w)
                (ccSide <$> c) (ccBand <$> c) (ccMode <$> c) (ccLap <$> c)
                (if null (widgetGroups w) then Nothing else Just (widgetGroups w))
-               (ccCharts <$> c)
+               (ccCharts <$> c) (Just (widgetType w))
       where
         c = Map.lookup (widgetId w) controls
 
--- | El layout de fábrica con lo guardado encima. Lo guardado encaja si se lee, trae
--- las mismas tarjetas que el de fábrica (cada id una vez) y ninguna queda bajo su
--- mínimo, se sale del lienzo ('fitsAt') o se encima con otra ('overlaps').
+-- | El layout de fábrica con lo guardado encima. Lo guardado encaja si se lee y
+-- ninguna tarjeta queda bajo su mínimo, se sale del lienzo ('fitsAt') o se encima con
+-- otra ('overlaps').
+--
+-- Si ninguna tarjeta guardada lleva tipo, trae las mismas tarjetas que el de fábrica
+-- (cada id una vez) y cada una toma su rectángulo y sus grupos. Si todas llevan tipo,
+-- la lista guardada es el layout entero: una de fábrica que falte está sacada, y una
+-- con un id que no es de fábrica se monta sin parámetros y visible, con su tipo,
+-- rectángulo y grupos, tras las de fábrica y en el orden guardado; los ids no se
+-- repiten. Unas con tipo y otras sin él no encajan.
 --
 -- Cada Lap Comparison lleva lo guardado; lo que no trae (guardado antes de que
 -- existiera), el de fábrica, y unas gráficas guardadas sin ninguna, también. Un lado,
@@ -163,14 +173,31 @@ restoreLayout :: [WidgetConfig] -> Maybe Text -> Restored
 restoreLayout _ Nothing = FromFactory
 restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
   (cards, groups) <- readCards
-  guard (length cards == length factory)
-  placed <- traverse (\w -> place w <$> find ((== widgetId w) . savedId) cards) factory
+  let isTyped = all (isJust . savedType) cards && not (null cards)
+  placed <-
+    if isTyped then typed cards
+    else do
+      guard (not (any (isJust . savedType) cards))
+      guard (length cards == length factory)
+      traverse (\w -> place w <$> find ((== widgetId w) . savedId) cards) factory
   guard (all fitsAt placed)
   guard (not (or [overlaps a b | a : rest <- tails placed, b <- rest]))
-  pure (Shown (Map.intersection (controlsOf cards) controls <> controls) groups placed)
+  pure (Shown (controlsFor isTyped placed cards) groups placed)
   where
     readCards     = (\cs -> (cs, [])) <$> decodeStrictText t
                       <|> (\s -> (savedCards s, savedLayoutGroups s)) <$> decodeStrictText t
+    typed cards   = do
+      guard (Map.size (Map.fromList [(savedId c, ()) | c <- cards]) == length cards)
+      let kept  = [ place w c | w <- factory, c <- take 1 (filter ((== widgetId w) . savedId) cards) ]
+          added = [ place (cfg (savedId c) wt (savedX c, savedY c, savedW c, savedH c)) c
+                  | c <- cards, Just wt <- [savedType c]
+                  , savedId c `notElem` map widgetId factory ]
+      pure (kept <> added)
+    controlsFor isTyped placed cards
+      | isTyped   = Map.fromList
+                      [ (widgetId w, Map.findWithDefault defaultControl (widgetId w) (controlsOf cards))
+                      | w <- placed, widgetType w == LapComparison ]
+      | otherwise = Map.intersection (controlsOf cards) controls <> controls
     place w c     = w { wcX = savedX c, wcY = savedY c, wcW = savedW c, wcH = savedH c
                       , widgetGroups = fromMaybe [] (savedGroups c) }
     controls      = factoryControls factory

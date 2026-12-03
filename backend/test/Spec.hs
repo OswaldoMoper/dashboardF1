@@ -5838,6 +5838,12 @@ main = hspec $ do
         back ws c     = FromSaved (seen (c, ws))
         factoryAt c ws = atFactory Fixed.raceOverview (seen (c, ws))
         save       = saveWith raceSides
+        -- El formato de antes de los tipos: un rectángulo por tarjeta, sin `savedType`.
+        untyped ws = "[" <> T.intercalate ","
+          [ "{\"savedId\":\"" <> i <> "\",\"savedX\":" <> n (wcX w) <> ",\"savedY\":" <> n (wcY w)
+              <> ",\"savedW\":" <> n (wcW w) <> ",\"savedH\":" <> n (wcH w) <> "}"
+          | w <- ws, let WidgetId i = widgetId w ] <> "]"
+        n = T.pack . show
         -- «Leclerc» en Live Timing y Lap Comparison, y «Contra P1», vacío.
         leclerc   = CardGroup (GroupId "g1") "Leclerc" ["LEC"] Nothing
         contraP1  = CardGroup (GroupId "g2") "Contra P1" [] (Just "FP1")
@@ -5902,12 +5908,12 @@ main = hspec $ do
       save moved `shouldSatisfy` (not . T.isInfixOf "savedGroups")
       decodeStrictText (saveLayout (Shown (factoryControls qualyCards) [contraP1] qualyCards))
         `shouldBe` (decodeStrictText
-          "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120}],\
+          "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}],\
           \\"savedLayoutGroups\":[{\"groupId\":\"g2\",\"groupName\":\"Contra P1\",\"groupDrivers\":[],\"groupSession\":\"FP1\"}]}"
           :: Maybe Value)
       decodeStrictText (saveLayout (Shown Map.empty [] (joining "qualy-live-timing" ["g1"] qualyCards)))
         `shouldBe` (decodeStrictText
-          "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\
+          "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\",\
           \\"savedGroups\":[\"g1\"]}],\"savedLayoutGroups\":[]}"
           :: Maybe Value)
 
@@ -5918,6 +5924,35 @@ main = hspec $ do
         , T.replace "\"groupName\":\"Leclerc\"" "\"groupName\":7" (saveLayout withGroups)
         ]
         `shouldBe` replicate 3 Unfit
+
+    it "con tipos guardados, la lista guardada es el layout entero: una de fábrica que falte está sacada" $ do
+      let without = filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards
+      restoreLayout raceOverviewCards (Just (saveWith raceSides without))
+        `shouldBe` back without raceSides
+      factoryAt raceSides without `shouldBe` False
+
+    it "con tipos guardados, una tarjeta añadida se monta con su tipo y su rectángulo" $ do
+      let tyres = rectNamed "tyre-strategy-2" TyreStrategy (60, 90, 60, 30)
+          added = filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards <> [tyres]
+      restoreLayout raceOverviewCards (Just (saveWith raceSides added))
+        `shouldBe` back added raceSides
+
+    it "con tipos guardados, una Lap Comparison añadida lleva el control de fábrica" $ do
+      let lap2  = rectNamed "lap-comparison-2" LapComparison (60, 0, 60, 120)
+          added = filter ((`elem` map WidgetId ["live-timing", "driver-stats"]) . widgetId) raceOverviewCards
+                    <> [lap2]
+          ctl   = Map.singleton (WidgetId "lap-comparison-2") defaultControl
+      restoreLayout raceOverviewCards (Just (saveWith Map.empty added)) `shouldBe` back added ctl
+
+    it "unas tarjetas guardadas con tipo y otras sin él no encajan" $
+      restoreLayout raceOverviewCards
+          (Just (T.replace ",\"savedType\":\"ConstructorStats\"" "" (save moved)))
+        `shouldBe` Unfit
+
+    it "ida y vuelta con una tarjeta sacada y otra añadida" $ do
+      let tyres = rectNamed "tyre-strategy-2" TyreStrategy (60, 90, 60, 30)
+          shown = seen (raceSides, filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards <> [tyres])
+      restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
     it "la pregunta de «Restablecer» dice cuántos grupos se quitan, si hay alguno" $
       map resetQuestion [0, 1, 2, 5]
@@ -5938,7 +5973,7 @@ main = hspec $ do
 
     it "el formato y la clave: un rectángulo por tarjeta, con su id" $ do
       let expected = decodeStrictText
-            "[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120}]"
+            "[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}]"
       expected `shouldSatisfy` (/= (Nothing :: Maybe Value))
       decodeStrictText (saveWith (factoryControls qualyCards) qualyCards) `shouldBe` expected
       savedKey (LayoutId "race-overview") `shouldBe` "dashboardF1.layout.race-overview"
@@ -5952,7 +5987,7 @@ main = hspec $ do
       factoryControls qualyCards `shouldBe` Map.empty
       let lapOnly  = filter ((== LapComparison) . widgetType) raceOverviewCards
           expected = decodeStrictText
-            "[{\"savedId\":\"lap-comparison\",\"savedX\":60,\"savedY\":0,\"savedW\":60,\"savedH\":85,\
+            "[{\"savedId\":\"lap-comparison\",\"savedX\":60,\"savedY\":0,\"savedW\":60,\"savedH\":85,\"savedType\":\"LapComparison\",\
             \\"savedSide\":\"left\",\"savedBand\":false,\"savedMode\":\"axis-values\",\"savedLap\":\"fastest\",\
             \\"savedCharts\":[\"speed\",\"throttle\",\"brake\"]}]"
       expected `shouldSatisfy` (/= (Nothing :: Maybe Value))
@@ -6006,10 +6041,10 @@ main = hspec $ do
     it "no encaja si no se lee, si las tarjetas no son las de fábrica, si alguna queda bajo su mínimo, fuera o encima de otra" $
       map (restoreLayout raceOverviewCards . Just)
         [ "", "{", "null", "[]"
-        , save (init raceOverviewCards)
-        , save (raceOverviewCards <> [rectNamed "tyres" TyreStrategy (0, 0, 30, 20)])
-        , save (init raceOverviewCards <> take 1 raceOverviewCards)
-        , save (init raceOverviewCards <> [rectNamed "constructores" ConstructorStats (60, 90, 60, 30)])
+        , untyped (init raceOverviewCards)
+        , untyped (raceOverviewCards <> [rectNamed "tyres" TyreStrategy (0, 0, 30, 20)])
+        , untyped (init raceOverviewCards <> take 1 raceOverviewCards)
+        , untyped (init raceOverviewCards <> [rectNamed "constructores" ConstructorStats (60, 90, 60, 30)])
         , save (moving "lap-comparison" (60, 35, 60, 45))
         , save (moving "constructor-stats" (70, 90, 60, 30))
         , save (moving "lap-comparison" (60, 0, 60, 95))
