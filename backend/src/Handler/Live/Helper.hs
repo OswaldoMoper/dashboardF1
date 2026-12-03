@@ -412,6 +412,8 @@ feedRows = map toRow . sortOn frPosition
         , ltLastSectors = fromMaybe [] (sectorsAddingUp (frLastLap r) (frLastSectors r))
         , ltBestSectors = []
         , ltPartBestSectors = map (const []) (frPartBests r)
+        , ltSectorMarks = frSectorMarks r
+        , ltSectorBests = frSectorBests r
         }
 
 -- | Los tres sectores de una vuelta, solo si suman su tiempo al milésimo (con uno de
@@ -1633,6 +1635,8 @@ assembleRows drivers positions intervals laps results =
           , ltLastSectors = []
           , ltBestSectors = []
           , ltPartBestSectors = []
+          , ltSectorMarks = []
+          , ltSectorBests = []
           }
 
 -- | Una sesión de la lista de un año de OpenF1 (@\/sessions?year=@): su clave, si se

@@ -256,6 +256,7 @@ import           Common.Types                (ArchiveCut (..), BandFlag (..),
                                               LapProgress (..), Layout (..),
                                               LayoutId (..), LiveTable (..),
                                               LiveTimingRow (..), RowBreak (..),
+                                              SectorMark (..),
                                               SessionClock (..),
                                               SessionInfo (..),
                                               SessionState (..),
@@ -1408,6 +1409,23 @@ main = hspec $ do
       -- entera: una fila descartada en silencio dejaría a un coche fuera con el
       -- feed vivo.
       tryFeedRows feedTableWithoutPosition `shouldSatisfy` isLeft
+
+    it "sin las claves de las marcas, ltSectorMarks y ltSectorBests salen vacías" $
+      fmap (map (\r -> (frSectorMarks r, frSectorBests r))) (tryFeedRows feedTableMinimal)
+        `shouldBe` Right [([], [])]
+
+    it "las marcas y los mejores de una FeedRow llegan intactos a feedRows" $
+      let marks = [SectorMark "26.100" "26.300" True False, SectorMark "38.200" "" False True]
+          out   = feedRows [(sectorRow "1:35.757" lapA "1:35.757" []) {frSectorMarks = marks, frSectorBests = ["26.000", "-"]}]
+      in map (\r -> (ltSectorMarks r, ltSectorBests r)) out `shouldBe` [(marks, ["26.000", "-"])]
+
+    it "una LiveTimingRow con marcas hace la ida y vuelta JSON, y una sin las claves se lee" $
+      let marks = [SectorMark "26.100" "26.300" True False]
+          row'  = emptyLiveRow {ltSectorMarks = marks, ltSectorBests = ["26.000"]}
+          bare  = case toJSON emptyLiveRow of
+                    Object o -> Object (KM.delete "ltSectorMarks" (KM.delete "ltSectorBests" o))
+                    v        -> v
+      in (eitherDecode (encode row'), parseEither parseJSON bare) `shouldBe` (Right row', Right emptyLiveRow)
 
     it "sin ltDriver tampoco, porque la fila no identificaría a nadie" $
       tryFeedRows feedTableWithoutDriver `shouldSatisfy` isLeft
@@ -10128,6 +10146,7 @@ sectorRow lastLap sectors best parts =
     { frPosition = 1, frCar = "16", frDriver = "LEC", frTeam = "", frGap = "", frInterval = ""
     , frLastLap = lastLap, frStatus = "Running", frBestLap = best, frPartBestLap = ""
     , frPartBests = parts, frKnockedOut = False, frCutoff = False, frLastSectors = sectors
+    , frSectorMarks = [], frSectorBests = []
     }
 
 sectorSession :: FeedSession

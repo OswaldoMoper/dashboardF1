@@ -100,11 +100,50 @@ data LiveTimingRow = LiveTimingRow
     -- (marcada antes de abrir, o antes de un reinicio del backend).
   , ltPartBestSectors :: [[Text]]
     -- ^ Los de cada una de 'ltPartBests', en su orden; vacía la de una parte sin ellos.
+  , ltSectorMarks     :: [SectorMark]
+    -- ^ Los tres sectores tal como los deja el feed; vacía fuera del feed.
+  , ltSectorBests     :: [Text]
+    -- ^ El mejor de cada sector del piloto, @"-"@ el que no tiene; vacía fuera del feed.
   }
   deriving stock (Eq, Show, Generic)
 
+-- | Un sector de la última vuelta con su marca del feed: valor, valor previo y si es
+-- el mejor de la sesión ('smOverall') o el mejor del piloto ('smPersonal').
+data SectorMark = SectorMark
+  { smValue    :: Text
+  , smPrevious :: Text
+  , smOverall  :: Bool
+  , smPersonal :: Bool
+  }
+  deriving stock (Eq, Show, Generic)
+
+instance ToJSON SectorMark
+instance FromJSON SectorMark
+
 instance ToJSON LiveTimingRow
-instance FromJSON LiveTimingRow
+
+-- | Las claves de 'ltSectorMarks' y 'ltSectorBests' pueden faltar (vacías).
+instance FromJSON LiveTimingRow where
+  parseJSON = withObject "LiveTimingRow" $ \o ->
+    LiveTimingRow
+      <$> o .: "ltPosition"
+      <*> o .: "ltCar"
+      <*> o .: "ltDriver"
+      <*> o .: "ltTeam"
+      <*> o .: "ltGap"
+      <*> o .: "ltInterval"
+      <*> o .: "ltLastLap"
+      <*> o .: "ltStatus"
+      <*> o .: "ltBestLap"
+      <*> o .: "ltPartBestLap"
+      <*> o .: "ltPartBests"
+      <*> o .: "ltKnockedOut"
+      <*> o .: "ltCutoff"
+      <*> o .: "ltLastSectors"
+      <*> o .: "ltBestSectors"
+      <*> o .: "ltPartBestSectors"
+      <*> o .:? "ltSectorMarks" .!= []
+      <*> o .:? "ltSectorBests" .!= []
 
 -- | Una fila sin nada, de la que se parte para construir otra por nombre: posición 0,
 -- 'Running', los textos vacíos, las listas vacías y las marcas apagadas.
@@ -127,6 +166,8 @@ emptyLiveRow =
     , ltLastSectors     = []
     , ltBestSectors     = []
     , ltPartBestSectors = []
+    , ltSectorMarks     = []
+    , ltSectorBests     = []
     }
 
 -- | Qué vueltas rápidas se marcan en cada fila, en el orden de entrada: la más rápida

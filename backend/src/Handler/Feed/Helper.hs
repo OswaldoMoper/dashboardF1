@@ -24,7 +24,7 @@ module Handler.Feed.Helper
   , FeedWeather (..)
   ) where
 
-import           Common.Types   (TyreStint)
+import           Common.Types   (SectorMark, TyreStint)
 import           Common.Weather (WeatherReading (..))
 import           Data.Aeson     (FromJSON (..), withObject, (.!=), (.:),
                                  (.:?))
@@ -92,6 +92,8 @@ data FeedRow = FeedRow
   , frLastSectors :: [Text]
     -- ^ Los tres sectores de 'frLastLap' tal como llegan, @\"-\"@ en el hueco y vacía
     -- si el feed no los trae. __Sin comprobar que sumen la vuelta.__
+  , frSectorMarks :: [SectorMark]  -- ^ Los tres sectores con sus marcas; vacía si el feed no los trae.
+  , frSectorBests :: [Text]        -- ^ El mejor de cada sector del piloto; vacía si el feed no los trae.
   }
   deriving (Eq, Show)
 
@@ -112,6 +114,8 @@ instance FromJSON FeedRow where
       <*> o .:? "ltKnockedOut"  .!= False
       <*> o .:? "ltCutoff"      .!= False
       <*> o .:? "ltLastSectors" .!= []
+      <*> o .:? "ltSectorMarks" .!= []
+      <*> o .:? "ltSectorBests" .!= []
 
 -- | Qué sesión anuncia el feed, tal como el microservicio la entrega.
 --
