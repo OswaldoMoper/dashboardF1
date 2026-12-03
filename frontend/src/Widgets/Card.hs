@@ -16,7 +16,11 @@ data CardExtras t m a = CardExtras
   , cardUnder     :: m a
     -- ^ Bajo la cabecera; lo que devuelve es lo que devuelve la tarjeta.
   , cardHighlight :: Dynamic t [Text]
-    -- ^ Las siglas de los pilotos cuyas filas se destacan.
+    -- ^ Las siglas de los pilotos cuyas filas se destacan: las de sus grupos y después las
+    -- del atajo ('Common.Highlight.withShortcut').
+  , cardGrouped   :: Dynamic t [Text]
+    -- ^ Las que destacan sus grupos, sin el atajo: pulsarlas no cambia nada
+    -- ('Common.Highlight.shortcutClickable').
   , cardSessions  :: Dynamic t (Maybe SessionKey, [SessionKey])
     -- ^ La sesión que se ve ('Nothing' si no se sabe) y las que se le suman, en su orden.
   , cardPicks     :: Dynamic t [GroupPick]

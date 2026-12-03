@@ -44,6 +44,7 @@
 module Widgets.Historical where
 
 import           Client                    (fetchJsonWith, stillFor)
+import           Common.Highlight          (shortcutClickable)
 import           Common.Pilots             (highlightEdge, highlightFill)
 import           Common.Route              (historicalPathFor)
 import           Common.Session            (SessionKey, noStandingsNotice,
@@ -75,36 +76,41 @@ data HState
 --
 -- Lleva lo que quien la monta le pone dentro ('Widgets.Card.CardExtras'): junto al título,
 -- bajo la cabecera (lo que devuelve es lo que devuelve la tarjeta) y las filas que destaca.
-driverStatsWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> CardExtras t m a -> m a
+-- Devuelve también la sigla de cada pulsación en la celda «Clave» (2026-11-24 (l)); la celda
+-- lleva cursor de mano solo si pulsarla cambia algo ('Common.Highlight.shortcutClickable').
+driverStatsWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> CardExtras t m a -> m (a, Event t Text)
 driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
   divClass "widget__head" $ do
     el "h2" $ text "Pilotos"
     cardBeside extras
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
+  grouped <- holdUniqDyn (cardGrouped extras)
   state <- historicalState session
-  dyn_ (renderState <$> marked <*> state)
-  pure out
+  taps <- switchHold never =<< dyn (renderState <$> marked <*> grouped <*> state)
+  pure (out, taps)
   where
-    renderState :: DomBuilder t m => [Text] -> HState -> m ()
-    renderState _ Loading = loadingStatus
-    renderState _ Failed  = errorStatus
-    renderState marked (Loaded stats) = case onlyEntity DriverStat stats of
-      []   -> emptyStatus
+    renderState :: DomBuilder t m => [Text] -> [Text] -> HState -> m (Event t Text)
+    renderState _ _ Loading = never <$ loadingStatus
+    renderState _ _ Failed  = never <$ errorStatus
+    renderState marked grouped (Loaded stats) = case onlyEntity DriverStat stats of
+      []   -> never <$ emptyStatus
       rows -> elClass "table" "historical historical--drivers" $ do
         el "thead" $ el "tr" $
           mapM_ (el "th" . text) ["Pos", "Clave", "Piloto", "Puntos", "Victorias"]
-        el "tbody" $ mapM_ (row marked) rows
+        el "tbody" $ leftmost <$> mapM (row marked grouped) rows
 
-    row :: DomBuilder t m => [Text] -> HistoricalStat -> m ()
-    row marked s = elAttr "tr" (lit highlightFill) $
-      mapM_ (\(i, v) -> elAttr "td" (if i == (0 :: Int) then lit highlightEdge else mempty) (text v)) $ zip [0 ..]
-        [ positionLabel s
-        , hsCode s
-        , hsGivenName s <> " " <> hsFamilyName s
+    row :: DomBuilder t m => [Text] -> [Text] -> HistoricalStat -> m (Event t Text)
+    row marked grouped s = elAttr "tr" (lit highlightFill) $ do
+      elAttr "td" (lit highlightEdge) (text (positionLabel s))
+      (key, _) <- elAttr' "td" (if shortcutClickable grouped (hsCode s) then "class" =: "shortcut-tap" else mempty)
+                    (text (hsCode s))
+      mapM_ (el "td" . text)
+        [ hsGivenName s <> " " <> hsFamilyName s
         , pointsLabel s
         , winsLabel s
         ]
+      pure (hsCode s <$ domEvent Click key)
       where
         lit f
           | hsCode s `elem` marked = "style" =: f (hsCode s)

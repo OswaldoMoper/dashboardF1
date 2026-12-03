@@ -39,6 +39,8 @@ import           Common.FixedLayouts           (qualy, race, raceOverview,
                                                 strategy)
 import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
+import           Common.Highlight              (shortcutFromStored, shortcutKey,
+                                                storedShortcut, toggleShortcut)
 import           Common.Layout                 (slotStyle)
 import           Common.Origin                 (Sourced (..))
 import           Common.Route                  (circuitSeasonsPathFor, seasonPath)
@@ -168,6 +170,10 @@ import           Widgets.Weather               (weatherBand, weatherWidget)
 -- selector y para «Control de carrera», «Tiempo» y el tiempo de la banda: esos tres piden
 -- 'Common.Session.fetchedSession' y, elegida la que rueda, se ven como el directo, con su
 -- diferido.
+--
+-- __El atajo para destacar es uno para toda la página__ (2026-11-24 (l)): arranca de lo
+-- guardado, cambia con cada sigla que se pulsa en cualquier capa y se guarda al cambiar,
+-- aparte de los layouts.
 dashboardPage :: MonadWidget t m => m ()
 dashboardPage = divClass "page page--dashboard" $ mdo
   toggleClick <- headerToggle
@@ -180,6 +186,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   saved       <- liftJSM (readStored delayKey)
   let initial = delayOnOpen url saved
   savedBlend  <- liftJSM (readStored blendStoreKey)
+  savedShort  <- liftJSM (readStored shortcutKey)
   pb          <- getPostBuild
   when (isNothing (delayFromUrl url)) $
     performEvent_ (liftJSM (setAddress History.replaceState (delayQuery initial)) <$ pb)
@@ -208,7 +215,9 @@ dashboardPage = divClass "page page--dashboard" $ mdo
            fetched fetchedLive
     pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
   layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
-    mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit l r) restored
+    mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit shortcut l r) restored
+  shortcut    <- holdDyn (shortcutFromStored savedShort) (leftmost (map (layerShortcut . snd) layers))
+  performEvent_ (liftJSM . writeStored shortcutKey . storedShortcut <$> updated shortcut)
   let ofActive none pick =
         (\l vs -> fromMaybe none (lookup (layoutId l) vs))
           <$> layoutDyn <*> traverse (\(i, out) -> (,) i <$> pick out) layers
@@ -697,11 +706,14 @@ sessionClock tick served = do
 -- la activa, Lap Comparison y grupos incluidos, y se guarda al terminar como lo demás.
 -- Fuera de la edición, lo que se turna en Lap Comparison se guarda al momento, salvo si
 -- lo guardado no encajó: eso espera al siguiente «Terminar».
+--
+-- @shortcut@ es el atajo para destacar de la página; la capa no lo guarda ni lo toca al
+-- restablecer, cancelar o terminar: solo devuelve cada atajo nuevo que piden sus tarjetas.
 layer :: MonadWidget t m
       => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
-      -> Dynamic t Layout -> Edit t -> Layout -> Restored
+      -> Dynamic t Layout -> Edit t -> Dynamic t [Text] -> Layout -> Restored
       -> m (LayerState t)
-layer blend session live polled layoutDyn edit l restored = mdo
+layer blend session live polled layoutDyn edit shortcut l restored = mdo
   active <- holdUniqDyn (((== layoutId l) . layoutId) <$> layoutDyn)
   let revealed = () <$ ffilter id (updated active)
       held     = isJust . boardCarry <$> board
@@ -735,13 +747,15 @@ layer blend session live polled layoutDyn edit l restored = mdo
         , gcLive    = sessionOf <$> lvPoll live
         , gcViewed  = viewed
         , gcRounds  = rounds
+        , gcShortcut = shortcut
         }
-  (layerEl, (presses, turns, groupEdits)) <- elDynClass' "div" (layerClass <$> active) $ do
+  (layerEl, (presses, turns, groupEdits, toggled)) <- elDynClass' "div" (layerClass <$> active) $ do
     outs <- mapM (\w -> slot blend session live polled revealed (controlOf w startControls) (putControl w) ctx shown w) (widgets l)
     targetOutline shown
-    pure ( leftmost [p | (p, _, _) <- outs]
-         , mconcat [t | (_, t, _) <- outs]
-         , leftmost [g | (_, _, g) <- outs] )
+    pure ( leftmost [p | (p, _, _, _) <- outs]
+         , mconcat [t | (_, t, _, _) <- outs]
+         , leftmost [g | (_, _, g, _) <- outs]
+         , leftmost [s | (_, _, _, s) <- outs] )
   let edited = attachWith (\(gs, ws) (wid, e) -> applyGroupEdit wid e (gs, ws))
                  ((,) <$> current groups <*> current (boardLayout <$> board)) groupEdits
   pressed <- performEvent (measure layerEl <$> gate (current (editOn edit)) presses)
@@ -774,6 +788,7 @@ layer blend session live polled layoutDyn edit l restored = mdo
     { layerAtFactory  = atFactory l <$> saved
     , layerMoved      = (\e s -> not (sameShown e s)) <$> entry <*> saved
     , layerGroupCount = length . shownGroups <$> saved
+    , layerShortcut   = toggled
     }
   where
     layerClass a
@@ -795,6 +810,8 @@ data LayerState t = LayerState
     -- ^ Si cambió desde que se entró en la edición ('Common.Saved.sameShown').
   , layerGroupCount :: Dynamic t Int
     -- ^ Cuántos grupos tiene.
+  , layerShortcut   :: Event t [Text]
+    -- ^ El atajo para destacar tras cada sigla que se pulsa en sus tarjetas.
   }
 
 -- | De dónde sale un layout al abrir la página, según lo guardado en el navegador. Si
@@ -883,24 +900,30 @@ targetOutline shown =
 -- que ocupa la esquina donde vive el botón de plegar, que es @fixed@ contra la
 -- ventana (2026-09-07 b); a quién le toca lo dice 'touchesTopRight'.
 --
--- Devuelve también cada cambio de grupos que se pide desde su fila, con su id.
+-- Devuelve también cada cambio de grupos que se pide desde su fila, con su id, y el atajo
+-- tras cada sigla que se pulsa en ella ('Common.Highlight.toggleShortcut', con los grupos de
+-- esta tarjeta).
 slot :: MonadWidget t m
      => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
      -> Event t () -> CardControl -> Event t CardControl
      -> GroupContext t -> Dynamic t Scene -> WidgetConfig
-     -> m (Event t (WidgetId, Grip, (Double, Double)), Event t (Map WidgetId CardControl), Event t (WidgetId, GroupEdit))
+     -> m ( Event t (WidgetId, Grip, (Double, Double)), Event t (Map WidgetId CardControl), Event t (WidgetId, GroupEdit)
+          , Event t [Text] )
 slot blend session live polled revealed control put ctx shown wc = do
   attrs  <- holdUniqDyn (slotAttrs wc <$> shown)
-  let extras = maybe (CardExtras blank (pure never) (constDyn []) (constDyn (Nothing, [])) (constDyn [])) (\title -> cardExtras title (widgetId wc) ctx)
+  let extras = maybe (CardExtras blank (pure never) (constDyn []) (constDyn []) (constDyn (Nothing, [])) (constDyn []))
+                 (\title -> cardExtras title (widgetId wc) ctx)
                  (rowTitle (widgetType wc))
-  (e, (turns, edits)) <- elDynAttr' "div" attrs $ do
+  (e, (turns, edits, taps)) <- elDynAttr' "div" attrs $ do
     t <- renderWidget blend session live polled revealed control put extras wc
     divClass "widget-slot__grip" $ text "◢"
     pure t
   grabs  <- slotPresses (DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e))
   pure ( (\(g, p) -> (widgetId wc, g, p)) <$> grabs
        , Map.singleton (widgetId wc) <$> turns
-       , (,) (widgetId wc) <$> edits )
+       , (,) (widgetId wc) <$> edits
+       , attachWith (\(gs, atajo) sigla -> toggleShortcut gs sigla atajo)
+           ((,) <$> current (cardGrouped extras) <*> current (gcShortcut ctx)) taps )
 
 -- | El modo edición: si se está editando, si el imán está encendido, y cuándo se
 -- restablece, se termina (y se guarda) o se cancela (y no se guarda nada).
@@ -1083,7 +1106,8 @@ editToggle cancel = mdo
 -- cada uno lo usa una__, por la misma razón por la que el rectángulo no lo lleva el
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
--- devuelve sus cambios; las demás, 'never'.
+-- devuelve sus cambios; las demás, 'never'. Live Timing, Pilotos y Tyre Strategy devuelven
+-- además la sigla de cada pulsación para el atajo (2026-11-24 (l)); las demás, 'never'.
 --
 -- @extras@ es lo que los grupos le ponen a la tarjeta ('Widgets.Groups.cardExtras'): los
 -- puntos, la fila bajo la cabecera y lo que destaca; lo que pide la fila se devuelve junto a
@@ -1094,16 +1118,19 @@ editToggle cancel = mdo
 renderWidget :: MonadWidget t m
              => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
              -> Event t () -> CardControl -> Event t CardControl
-             -> CardExtras t m (Event t GroupEdit) -> WidgetConfig -> m (Event t CardControl, Event t GroupEdit)
+             -> CardExtras t m (Event t GroupEdit) -> WidgetConfig
+             -> m (Event t CardControl, Event t GroupEdit, Event t Text)
 renderWidget blend session live (fetched, fetchedLive) revealed control put extras wc = case widgetType wc of
-  LiveTiming       -> (,) never <$> liveTimingWidget session live extras
-  LapComparison    -> comparisonWidget blend session live revealed control put extras
-  TyreStrategy     -> (,) never <$> tyreStrategyWidget session live extras
-  HistoricalStats  -> (,) never <$> driverStatsWidget session extras
-  ConstructorStats -> (never, never) <$ constructorStatsWidget session
-  RaceControlLog   -> (,) never <$> raceControlWidget fetched fetchedLive extras
-  TrackWeather     -> (never, never) <$ weatherWidget fetched fetchedLive
-  Custom           -> (never, never) <$ placeholderWidget "Custom"
+  LiveTiming       -> tapped <$> liveTimingWidget session live extras
+  LapComparison    -> (\(c, g) -> (c, g, never)) <$> comparisonWidget blend session live revealed control put extras
+  TyreStrategy     -> tapped <$> tyreStrategyWidget session live extras
+  HistoricalStats  -> tapped <$> driverStatsWidget session extras
+  ConstructorStats -> (never, never, never) <$ constructorStatsWidget session
+  RaceControlLog   -> (\g -> (never, g, never)) <$> raceControlWidget fetched fetchedLive extras
+  TrackWeather     -> (never, never, never) <$ weatherWidget fetched fetchedLive
+  Custom           -> (never, never, never) <$ placeholderWidget "Custom"
+  where
+    tapped (g, taps) = (never, g, taps)
 
 -- | Widget aún no disponible: recuadro con etiqueta del tipo.
 placeholderWidget :: DomBuilder t m => T.Text -> m ()

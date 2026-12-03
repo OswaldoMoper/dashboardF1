@@ -702,6 +702,11 @@ body {
 
 /* ── Tablas ─────────────────────────────────────────────────────────────── */
 
+/* La celda de la sigla que se pulsa para destacar (2026-11-24 (l)). */
+.shortcut-tap {
+  cursor: pointer;
+}
+
 .live-timing,
 .historical,
 .race-control {

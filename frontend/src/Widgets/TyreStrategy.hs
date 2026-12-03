@@ -14,6 +14,7 @@ module Widgets.TyreStrategy
   , tyreStrategyWidget
   ) where
 
+import           Common.Highlight            (shortcutClickable)
 import           Common.Pilots               (highlightEdge, highlightFill)
 import           Common.Session              (SessionKey, notFoundNotice,
                                               notRunNotice)
@@ -36,8 +37,10 @@ import           Widgets.TyreStrategy.Helper (TyreState (..), tyreStateOf,
 
 -- | La tarjeta, alimentada por el directo que le pasa quien la monta, con lo que quien la
 -- monta le pone dentro ('Widgets.Card.CardExtras'): junto al título, bajo la cabecera (lo
--- que devuelve es lo que devuelve la tarjeta) y las filas que destaca.
-tyreStrategyWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a -> m a
+-- que devuelve es lo que devuelve la tarjeta) y las filas que destaca. Devuelve también la
+-- sigla de cada pulsación en la etiqueta de una fila (2026-11-24 (l)); la etiqueta lleva cursor
+-- de mano solo si pulsarla cambia algo ('Common.Highlight.shortcutClickable').
+tyreStrategyWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a -> m (a, Event t Text)
 tyreStrategyWidget session live extras = divClass "widget widget--tyre-strategy" $ do
   divClass "widget__head" $ do
     el "h2" $ text "Tyre Strategy"
@@ -45,42 +48,48 @@ tyreStrategyWidget session live extras = divClass "widget widget--tyre-strategy"
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
+  grouped <- holdUniqDyn (cardGrouped extras)
   state <- holdUniqDyn (tyreViewOf <$> (isJust <$> session) <*> lvDelay live <*> lvWait live <*> lvPoll live)
-  dyn_ (renderState <$> marked <*> state)
-  pure out
+  taps <- switchHold never =<< dyn (renderState <$> marked <*> grouped <*> state)
+  pure (out, taps)
   where
-    renderState :: DomBuilder t m => [Text] -> TyreState -> m ()
-    renderState _ Loading =
-      elClass "p" "status status--loading" $ text "Cargando…"
-    renderState _ Failed =
-      elClass "p" "status status--error" $ text "Error al cargar /api/live"
-    renderState _ (Waiting label) =
-      elClass "p" "status status--loading" $ text label
-    renderState _ NotRun =
-      elClass "p" "status status--empty" $ text notRunNotice
-    renderState _ NotFound =
-      elClass "p" "status status--empty" $ text notFoundNotice
-    renderState _ NoStints =
-      elClass "p" "status status--empty tyre-strategy__notice" $ text noStintsNotice
-    renderState marked (Loaded scale rows) = do
+    renderState :: DomBuilder t m => [Text] -> [Text] -> TyreState -> m (Event t Text)
+    renderState _ _ Loading =
+      never <$ elClass "p" "status status--loading" (text "Cargando…")
+    renderState _ _ Failed =
+      never <$ elClass "p" "status status--error" (text "Error al cargar /api/live")
+    renderState _ _ (Waiting label) =
+      never <$ elClass "p" "status status--loading" (text label)
+    renderState _ _ NotRun =
+      never <$ elClass "p" "status status--empty" (text notRunNotice)
+    renderState _ _ NotFound =
+      never <$ elClass "p" "status status--empty" (text notFoundNotice)
+    renderState _ _ NoStints =
+      never <$ elClass "p" "status status--empty tyre-strategy__notice" (text noStintsNotice)
+    renderState marked grouped (Loaded scale rows) = do
       divClass "tyre-strategy__legend" $ do
         forM_ compoundLegend $ \(cls, letter) ->
           elClass "span" ("tyre-strategy__key tyre--" <> cls) $ text letter
         elClass "span" "tyre-strategy__scale" $ text (scaleLabel scale)
       divClass "tyre-strategy" $ do
-        mapM_ (row scale marked) rows
+        taps <- mapM (row scale marked grouped) rows
         axis scale
+        pure (leftmost taps)
 
-    row :: DomBuilder t m => Int -> [Text] -> SetRow -> m ()
+    row :: DomBuilder t m => Int -> [Text] -> [Text] -> SetRow -> m (Event t Text)
     -- Delante del nombre, la pastilla con la pareja del piloto (2026-11-21 (d)).
-    row scale marked r = elAttr "div" ("class" =: "tyre-strategy__row" <> lit) $ do
-      elClass "span" "tyre-strategy__label" $ pill (setDriver r) >> text (rowLabel r)
+    row scale marked grouped r = elAttr "div" ("class" =: "tyre-strategy__row" <> lit) $ do
+      (label, _) <- elClass' "span" labelClass $ pill (setDriver r) >> text (rowLabel r)
       divClass "tyre-strategy__track" $ do
         mapM_ (mark "tyre-strategy__grid") (gridLines scale)
         case setBars r of
           [] -> elClass "span" "tyre-strategy__empty" $ text notOutYet
           bs -> mapM_ bar bs
+      pure (setDriver r <$ domEvent Click label)
       where
+        labelClass
+          | shortcutClickable grouped (setDriver r) = "tyre-strategy__label shortcut-tap"
+          | otherwise                               = "tyre-strategy__label"
         lit
           | setDriver r `elem` marked = "style" =: (highlightFill (setDriver r) <> ";" <> highlightEdge (setDriver r))
           | otherwise                 = mempty
