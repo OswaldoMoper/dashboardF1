@@ -214,8 +214,11 @@ import           Common.Session              (CircuitRound (..), SeasonRace (..)
                                               selectorLabel, selectorRaces,
                                               sessionCodeText, sessionFromUrl,
                                               sessionQuery, sessionStarted)
-import           Common.Shown                (Arrivals, Fetched (..),
+import           Common.Shown                (Arrivals, DelayChoice (..),
+                                              DelayMode (..), Fetched (..),
                                               Indicator (..), Kept (..),
+                                              choiceDelay, choiceOnOpen,
+                                              modeFromStored, storedMode,
                                               Poll (..), PollEvent (..),
                                               canRequest, delayDefaultSeconds,
                                               delayFromUrl, delayMaxSeconds,
@@ -7222,6 +7225,38 @@ main = hspec $ do
       delayOnOpen "http://localhost:3000/?retraso=1:5" (Just "2:00") `shouldBe` 120
       delayOnOpen "http://localhost:3000/" (Just "basura") `shouldBe` delayDefaultSeconds
       delayOnOpen "http://localhost:3000/" Nothing `shouldBe` delayDefaultSeconds
+
+    it "al abrir, el modo y el número salen de la dirección, lo guardado y el de fábrica" $ do
+      let u = "http://localhost:3000/"
+      choiceOnOpen (u <> "?retraso=1:30") (Just "2:00") (Just "directo")
+        `shouldBe` DelayChoice DelayDeferred 90
+      choiceOnOpen (u <> "?retraso=0") (Just "2:00") (Just "diferido")
+        `shouldBe` DelayChoice DelayLive 120
+      choiceOnOpen (u <> "?retraso=0:00") Nothing Nothing
+        `shouldBe` DelayChoice DelayLive 41
+      choiceOnOpen u (Just "2:00") (Just "directo")
+        `shouldBe` DelayChoice DelayLive 120
+      choiceOnOpen u (Just "2:00") Nothing
+        `shouldBe` DelayChoice DelayDeferred 120
+      choiceOnOpen u (Just "0:00") Nothing
+        `shouldBe` DelayChoice DelayLive 41
+      choiceOnOpen u (Just "0:00") (Just "diferido")
+        `shouldBe` DelayChoice DelayDeferred 41
+      choiceOnOpen u (Just "basura") (Just "basura")
+        `shouldBe` DelayChoice DelayDeferred delayDefaultSeconds
+      choiceOnOpen u Nothing Nothing
+        `shouldBe` DelayChoice DelayDeferred delayDefaultSeconds
+      choiceOnOpen (u <> "?retraso=1:5") (Just "2:00") (Just "directo")
+        `shouldBe` DelayChoice DelayLive 120
+
+    prop "el retraso que se aplica al abrir es el de la dirección, con cualquier lo guardado" $
+      forAll (choose (0, delayMaxSeconds)) $ \n s m ->
+        choiceDelay (choiceOnOpen ("http://localhost:3000/" <> delayQuery n "")
+                                  (T.pack <$> s) (T.pack <$> m)) === n
+
+    it "el modo guardado se vuelve a leer igual" $
+      map (modeFromStored . Just . storedMode) [DelayLive, DelayDeferred]
+        `shouldBe` [Just DelayLive, Just DelayDeferred]
 
     it "el retraso se escribe en la dirección como lo enseña el campo, lo demás en su orden" $ do
       delayQuery 120 "?retraso=0&sesion=2026-20-R" `shouldBe` "?sesion=2026-20-R&retraso=2:00"
