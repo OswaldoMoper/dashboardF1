@@ -15,6 +15,8 @@ from feed import (
     _feed_notices,
     _feed_race_control,
     _feed_rows,
+    _feed_sector_bests,
+    _feed_sector_marks,
     _feed_session,
     _feed_status_series,
     _feed_weather,
@@ -30,6 +32,8 @@ CLAVES = {
     "ltInterval",
     "ltLastLap",
     "ltLastSectors",
+    "ltSectorMarks",
+    "ltSectorBests",
     "ltStatus",
     "ltBestLap",
     "ltPartBestLap",
@@ -345,3 +349,43 @@ def test_sin_tiempo_en_la_foto_la_sesion_lo_lleva_nulo(tema):
         snapshot["WeatherData"] = tema
     assert _feed_weather(snapshot) is None
     assert _feed_session(snapshot)["siWeather"] is None
+
+
+def _marca(valor, anterior, general, personal):
+    return {"smValue": valor, "smPrevious": anterior, "smOverall": general, "smPersonal": personal}
+
+
+_MARCAS = [_marca("25.198", "", False, True), _marca("", "43.233", False, False), _marca("", "", False, False)]
+
+
+def test_marcas_de_sector_desde_lista():
+    linea = {"Sectors": [{"Value": "25.198", "PersonalFastest": True}, {"Value": "", "PreviousValue": "43.233"}, {}]}
+    assert _feed_sector_marks(linea) == _MARCAS
+
+
+def test_marcas_de_sector_desde_dict_por_indice():
+    linea = {"Sectors": {"0": {"Value": "25.198", "PersonalFastest": True}, "1": {"Value": "", "PreviousValue": "43.233"}}}
+    assert _feed_sector_marks(linea) == _MARCAS
+
+
+def test_marcas_de_sector_sin_sectors_es_vacio():
+    assert _feed_sector_marks({}) == []
+
+
+def test_mejores_sectores_desde_lista():
+    linea = {"BestSectors": [{"Value": "25.198"}, {"Value": ""}, {"Value": "52.592"}]}
+    assert _feed_sector_bests(linea) == ["25.198", "-", "52.592"]
+
+
+def test_mejores_sectores_desde_dict_por_indice():
+    assert _feed_sector_bests({"BestSectors": {"1": {"Value": "43.233"}}}) == ["-", "43.233", "-"]
+
+
+def test_fila_con_timing_stats_lleva_las_dos_claves():
+    foto = {
+        "TimingData": {"Lines": {"1": {"Position": "1", "Sectors": [{"Value": "25.198"}]}}},
+        "TimingStats": {"Lines": {"1": {"BestSectors": [{"Value": "25.198"}]}}},
+    }
+    fila = _feed_rows(foto)[0]
+    assert fila["ltSectorMarks"][0]["smValue"] == "25.198"
+    assert fila["ltSectorBests"] == ["25.198", "-", "-"]

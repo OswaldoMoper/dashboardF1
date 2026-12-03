@@ -145,6 +145,52 @@ def _feed_last_sectors(line: Dict[str, Any]) -> List[str]:
     return out
 
 
+def _by_index(entries: Any) -> Any:
+    """Una lista o un dict por índice como dict ``{"0": …}``; otra cosa, ``None``."""
+    if isinstance(entries, list):
+        return {str(i): entry for i, entry in enumerate(entries)}
+    return entries if isinstance(entries, dict) else None
+
+
+def _feed_sector_marks(line: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Los tres sectores de la vuelta en curso con sus marcas, para ``ltSectorMarks``.
+
+    Cada uno lleva ``smValue``, ``smPrevious``, ``smOverall`` y ``smPersonal``; el
+    sector que falta sale con los cuatro vacíos o ``False``. Sin ``Sectors``, la lista
+    vacía.
+    """
+    sectors = _by_index(line.get("Sectors"))
+    if sectors is None:
+        return []
+    out = []
+    for i in range(3):
+        sector = sectors.get(str(i))
+        sector = sector if isinstance(sector, dict) else {}
+        out.append(
+            {
+                "smValue": _text(sector.get("Value")),
+                "smPrevious": _text(sector.get("PreviousValue")),
+                "smOverall": bool(sector.get("OverallFastest")),
+                "smPersonal": bool(sector.get("PersonalFastest")),
+            }
+        )
+    return out
+
+
+def _feed_sector_bests(stats_line: Any) -> List[str]:
+    """Los tres mejores sectores de un coche en ``TimingStats``, como texto.
+
+    ``"-"`` en el que no trae valor; la lista vacía si no hay línea o no trae
+    ``BestSectors``.
+    """
+    if not isinstance(stats_line, dict):
+        return []
+    bests = _by_index(stats_line.get("BestSectors"))
+    if bests is None:
+        return []
+    return [_feed_text(bests.get(str(i))) for i in range(3)]
+
+
 def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     """El snapshot del feed como las filas de ``Common.Types.LiveTimingRow``.
 
@@ -168,6 +214,9 @@ def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     timing = snapshot.get("TimingData") or {}
     lines = timing.get("Lines") or {}
     part = timing.get("SessionPart")
+    stats = snapshot.get("TimingStats")
+    stats_lines = stats.get("Lines") if isinstance(stats, dict) else None
+    stats_lines = stats_lines if isinstance(stats_lines, dict) else {}
     session = snapshot.get("SessionInfo")
     kind = _text(session.get("Type")) if isinstance(session, dict) else ""
     stopped_ends = kind not in ("Practice", "Qualifying")
@@ -193,6 +242,8 @@ def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "ltInterval": "-" if leader else interval,
                 "ltLastLap": _feed_text(line.get("LastLapTime")),
                 "ltLastSectors": _feed_last_sectors(line),
+                "ltSectorMarks": _feed_sector_marks(line),
+                "ltSectorBests": _feed_sector_bests(stats_lines.get(number)),
                 "ltStatus": (
                     "Dnf"
                     if line.get("Retired") or (stopped_ends and line.get("Stopped"))
