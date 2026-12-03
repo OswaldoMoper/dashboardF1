@@ -3,14 +3,17 @@
 -- __No importa Reflex ni nada del navegador__: @frontend-test@ lo compila con GHC
 -- nativo.
 module Pages.Dashboard.Helper
-  ( slotAttrs
+  ( CardKey
+  , cardChanges
+  , cardKeys
+  , slotAttrs
   , slotClass
   ) where
 
 import           Common.Carry  (Held (..), Scene (..), heldStyle)
 import           Common.Layout (slotStyle, touchesTopRight)
-import           Common.Types  (WidgetConfig (..))
-import           Data.List     (find)
+import           Common.Types  (WidgetConfig (..), WidgetId)
+import           Data.List     (elemIndex, find)
 import           Data.Map      (Map)
 import qualified Data.Map      as Map
 import           Data.Maybe    (fromMaybe)
@@ -40,3 +43,22 @@ slotClass :: WidgetConfig -> Text
 slotClass wc
   | touchesTopRight wc = "widget-slot widget-slot--top-right"
   | otherwise          = "widget-slot"
+
+-- | Con qué se monta una tarjeta en su capa: su id, detrás de su puesto. El puesto de una
+-- de fábrica es el suyo en el de fábrica, y el de cualquier otra, uno solo tras todas
+-- ellas; así las de fábrica se montan en su orden, las otras detrás y por id, y la clave
+-- de una tarjeta depende solo de su id.
+type CardKey = (Int, WidgetId)
+
+-- | Las tarjetas del tablero por su 'CardKey', dado el orden de los ids de fábrica. Supone
+-- que los ids del tablero no se repiten.
+cardKeys :: [WidgetId] -> [WidgetConfig] -> Map CardKey WidgetConfig
+cardKeys factory ws = Map.fromList
+  [ ((fromMaybe (length factory) (elemIndex (widgetId w) factory), widgetId w), w)
+  | w <- ws ]
+
+-- | Qué tarjetas aparecen (@Just@) y cuáles desaparecen (@Nothing@) entre dos tableros; una
+-- que sigue, aunque cambie, no está. Vacío si no aparece ni desaparece ninguna.
+cardChanges :: Map CardKey WidgetConfig -> Map CardKey WidgetConfig -> Map CardKey (Maybe WidgetConfig)
+cardChanges olds news =
+  Map.union (Nothing <$ Map.difference olds news) (Just <$> Map.difference news olds)

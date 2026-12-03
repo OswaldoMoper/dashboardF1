@@ -118,7 +118,8 @@ import qualified GHCJS.DOM.Window              as Window (getHistory,
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
-import           Pages.Dashboard.Helper        (slotAttrs)
+import           Pages.Dashboard.Helper        (cardChanges, cardKeys,
+                                                slotAttrs)
 import           Reflex.Dom
 import           Stored                        (readStored, writeStored)
 import           Widgets.Card                  (CardExtras (..))
@@ -699,6 +700,10 @@ sessionClock tick served = do
 -- tarjeta se coge por el título y lo que se pinta lo dice 'scene'. Mover no vuelve a
 -- montar nada: solo cambian el estilo y la clase de los slots.
 --
+-- __Las tarjetas se montan desde el tablero, por su id__ ('Pages.Dashboard.Helper.cardKeys'):
+-- la que aparece en él se monta, la que desaparece se desmonta y las demás no se vuelven a
+-- montar. Las de fábrica, en su orden, y las otras tras ellas.
+--
 -- Arranca de lo guardado si encaja ('Common.Saved.restoreLayout') y si no, del de
 -- fábrica, con los rectángulos, lo de cada Lap Comparison (lado, banda y modo) y los
 -- grupos. Al terminar la edición guarda lo que se ve, esté activa o no, y al cancelarla
@@ -727,6 +732,8 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
       controlOf w = Map.findWithDefault defaultControl (widgetId w)
       putControl w = leftmost [defaultControl <$ reset, controlOf w . shownControls <$> undone]
       outside  =(\editing waits -> not editing && not waits) <$> editOn edit <*> unfitWaits
+      keyed    = cardKeys (map widgetId (widgets l))
+      cards    = keyed . boardLayout <$> board
   entry <- holdDyn begin (tag (current saved) (ffilter id (updated (editOn edit))))
   unfitWaits <- holdDyn (restored == Unfit) (False <$ editFinish edit)
   carrying <- liftIO (newIORef False)
@@ -750,12 +757,15 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
         , gcShortcut = shortcut
         }
   (layerEl, (presses, turns, groupEdits, toggled)) <- elDynClass' "div" (layerClass <$> active) $ do
-    outs <- mapM (\w -> slot blend session live polled revealed (controlOf w startControls) (putControl w) ctx shown w) (widgets l)
+    outs <- listHoldWithKey (keyed (shownCards begin))
+              (ffilter (not . Map.null) (attachWith cardChanges (current cards) (updated cards)))
+              (\_ w -> slot blend session live polled revealed (controlOf w startControls) (putControl w) ctx shown w)
     targetOutline shown
-    pure ( leftmost [p | (p, _, _, _) <- outs]
-         , mconcat [t | (_, t, _, _) <- outs]
-         , leftmost [g | (_, _, g, _) <- outs]
-         , leftmost [s | (_, _, _, s) <- outs] )
+    let joined f = switchDyn (f . Map.elems <$> outs)
+    pure ( joined (\os -> leftmost [p | (p, _, _, _) <- os])
+         , joined (\os -> mconcat [t | (_, t, _, _) <- os])
+         , joined (\os -> leftmost [g | (_, _, g, _) <- os])
+         , joined (\os -> leftmost [s | (_, _, _, s) <- os]) )
   let edited = attachWith (\(gs, ws) (wid, e) -> applyGroupEdit wid e (gs, ws))
                  ((,) <$> current groups <*> current (boardLayout <$> board)) groupEdits
   pressed <- performEvent (measure layerEl <$> gate (current (editOn edit)) presses)
