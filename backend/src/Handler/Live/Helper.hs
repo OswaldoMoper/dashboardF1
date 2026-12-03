@@ -608,14 +608,14 @@ countdownTo now label at
   | otherwise = Nothing
 
 -- | Con bandera a cuadros entre partes, cuándo sale la siguiente; con la roja, cuándo
--- se reanuda. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
+-- se reanuda o, si la parte no se reanuda, cuándo sale la siguiente. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
 -- ('lastTrackFlag') o, sin él, a la hora de inicio, porque la roja del topic llega sin
 -- aviso de pista; y manda el último.
 restartCountdown :: UTCTime -> FeedSession -> SessionInfo -> SessionState -> Maybe Countdown
 restartCountdown now fs info state = do
   wanted <- case state of
     SessionChequered -> Just isPart
-    SessionRedFlag   -> Just (== AnnouncedResume)
+    SessionRedFlag   -> Just (\w -> w == AnnouncedResume || isPart w)
     _                -> Nothing
   since <- fmap fst (lastTrackFlag fs) <|> sessionStart fs
   (what, at) <- listToMaybe

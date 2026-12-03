@@ -2582,6 +2582,38 @@ main = hspec $ do
           ]
             `shouldBe` [Just (Countdown "Reanuda" 60), Nothing]
 
+    it "Brasil Q2: con la roja y la parte que no se reanuda cuenta hasta Q3; sin el aviso de Q3, nada" $
+      let q2 = (malaysiaQuali "" "Started")
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+                 , fsTopicStatus = Just "Finished", fsPart = Just 2
+                 , fsFlags = [FeedFlag "2026-11-07T20:03:18" "RED" "Track"]
+                 , fsNotices =
+                     [ notice "2026-11-07T20:04:28" "Q2 WILL NOT BE RESUMED"
+                     , notice "2026-11-07T20:05:01" "START OF Q3 WILL BE DELAYED"
+                     , notice "2026-11-07T20:10:42" "Q3 WILL START AT 17:14"
+                     ]
+                 }
+          early = q2 { fsNotices = take 2 (fsNotices q2) }
+          shownAt fs h m s = let sh = feedSession (UTCTime (fromGregorian 2026 11 7) (fromIntegral (h * 3600 + m * 60 + s :: Int))) fs
+                              in (siState sh, siCountdown sh)
+       in [ shownAt q2 20 11 0, shownAt early 20 6 0 ]
+            `shouldBe`
+              [ (Just (StateReading SessionRedFlag Heard), Just (Countdown "Q3" 180))
+              , (Just (StateReading SessionRedFlag Heard), Nothing)
+              ]
+
+    it "Brasil Q1: con la roja y «Q1 WILL RESUME AT 16:26» sigue contando hasta la reanudación" $
+      let q1 = (malaysiaQuali "" "Started")
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+                 , fsTopicStatus = Just "Inactive", fsPart = Just 1
+                 , fsFlags = [FeedFlag "2026-11-07T18:02:23" "RED" "Track"]
+                 , fsNotices = [notice "2026-11-07T19:23:11" "Q1 WILL RESUME AT 16:26"]
+                 }
+       in siCountdown (feedSession (UTCTime (fromGregorian 2026 11 7) (19 * 3600 + 24 * 60)) q1)
+            `shouldBe` Just (Countdown "Reanuda" 120)
+
     it "de lo guardado no sale ninguna cuenta: la salida anunciada pasa a «sale tarde»" $
       let shown = feedSession (at 4 8 22 30) (upTo "2026-10-04T08:22:30" race)
        in (siCountdown (freezeClock shown), siStart (freezeClock shown))
