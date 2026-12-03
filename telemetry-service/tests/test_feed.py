@@ -18,6 +18,7 @@ from feed import (
     _feed_sector_bests,
     _feed_sector_marks,
     _feed_session,
+    _feed_team_radio,
     _feed_status_series,
     _feed_weather,
 )
@@ -389,3 +390,53 @@ def test_fila_con_timing_stats_lleva_las_dos_claves():
     fila = _feed_rows(foto)[0]
     assert fila["ltSectorMarks"][0]["smValue"] == "25.198"
     assert fila["ltSectorBests"] == ["25.198", "-", "-"]
+
+
+# ── La radio de equipo (TeamRadio) ────────────────────────────────────────────
+
+CAPTURA_RADIO = {
+    "Utc": "2026-11-07T17:55:48.5300321Z",
+    "RacingNumber": "23",
+    "Path": "TeamRadio/ALB_23_20261107_145514.mp3",
+}
+RUTA_SESION = "2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/"
+RADIO_ESPERADA = {
+    "utc": "2026-11-07T17:55:48",
+    "car": "23",
+    "url": "https://livetiming.formula1.com/static/" + RUTA_SESION + "TeamRadio/ALB_23_20261107_145514.mp3",
+}
+
+
+def foto_radio(capturas):
+    return {"SessionInfo": {"Path": RUTA_SESION}, "TeamRadio": {"Captures": capturas}}
+
+
+def test_el_topic_teamradio_se_pide():
+    assert "TeamRadio" in _LIVE_TOPICS
+
+
+def test_la_captura_real_sale_con_su_hora_su_coche_y_su_url():
+    assert _feed_team_radio(foto_radio([CAPTURA_RADIO])) == [RADIO_ESPERADA]
+
+
+def test_las_capturas_como_dict_por_indice_dan_la_misma_lista():
+    assert _feed_team_radio(foto_radio({"0": CAPTURA_RADIO, "1": CAPTURA_RADIO})) == [RADIO_ESPERADA, RADIO_ESPERADA]
+
+
+def test_sin_teamradio_la_lista_va_vacia_y_la_sesion_lleva_siradio():
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    assert _feed_team_radio(snapshot) == []
+    assert _feed_session(snapshot)["siRadio"] == []
+
+
+def test_sin_ruta_de_sesion_la_url_va_vacia():
+    snapshot = {"TeamRadio": {"Captures": [CAPTURA_RADIO]}}
+    assert _feed_team_radio(snapshot)[0]["url"] == ""
+
+
+def test_una_captura_que_no_es_dict_se_salta():
+    assert _feed_team_radio(foto_radio(["x", CAPTURA_RADIO])) == [RADIO_ESPERADA]
+
+
+def test_la_sesion_lleva_siradio():
+    assert _feed_session(foto_radio([CAPTURA_RADIO]))["siRadio"] == [RADIO_ESPERADA]

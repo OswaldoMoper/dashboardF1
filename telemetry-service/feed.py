@@ -43,6 +43,7 @@ _LIVE_TOPICS = [
     "SessionStatus",
     "SessionData",
     "WeatherData",
+    "TeamRadio",
 ]
 
 
@@ -462,6 +463,38 @@ def _feed_weather(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return weather_sample(data) if isinstance(data, dict) else None
 
 
+def _feed_team_radio(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Las capturas de radio de equipo, en el orden en que llegan, como
+    ``{"utc", "car", "url"}``.
+
+    Como ``_feed_race_control``, **la lista trae también las de la sesión
+    anterior**: qué ventana cuenta lo decide el backend. ``utc`` son los 19
+    primeros caracteres de ``Utc``; ``url`` sale ``""`` si falta
+    ``SessionInfo.Path`` o el ``Path`` de la captura.
+    """
+    radio = snapshot.get("TeamRadio")
+    captures = radio.get("Captures") if isinstance(radio, dict) else None
+    if isinstance(captures, dict):
+        captures = list(captures.values())
+    if not isinstance(captures, list):
+        return []
+    info = snapshot.get("SessionInfo")
+    base = _text(info.get("Path")) if isinstance(info, dict) else ""
+    return [
+        {
+            "utc": _text(capture.get("Utc"))[:19],
+            "car": _text(capture.get("RacingNumber")),
+            "url": (
+                "https://livetiming.formula1.com/static/" + base + _text(capture.get("Path"))
+                if base and _text(capture.get("Path"))
+                else ""
+            ),
+        }
+        for capture in captures
+        if isinstance(capture, dict)
+    ]
+
+
 def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Qué sesión anuncia el feed, con las claves de ``Handler.Feed.Helper``.
 
@@ -515,6 +548,7 @@ def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "siFlags": _feed_flags(snapshot),
         "siNotices": _feed_notices(snapshot),
         "siRaceControl": _feed_race_control(snapshot),
+        "siRadio": _feed_team_radio(snapshot),
         "siStatusSeries": _feed_status_series(snapshot),
         "siWeather": _feed_weather(snapshot),
     }
