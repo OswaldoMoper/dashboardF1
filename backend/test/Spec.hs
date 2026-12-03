@@ -8301,15 +8301,17 @@ main = hspec $ do
       map (\runs -> Auto.recordingStep (atUtc 23 18 30) Nothing practice1Slot Nothing ((writing False runs (atUtc 23 18 30)) {Auto.rrSkipped = 2})) [6, 7, 8]
         `shouldBe` [Auto.Relaunch 7 Auto.Cut, Auto.Relaunch 8 Auto.Cut, Auto.StopRecording Auto.RecGaveUp]
 
-    it "un fichero que no crece 1 min desde la hora de su sesión: relanza; antes de esa hora, no" $
+    it "un fichero que no crece 50 s desde la hora de su sesión: relanza; antes de esa hora, no" $
       let step now = Auto.recordingStep now Nothing practice1Slot Nothing
           snapshot = writing True 1 (atUtc 23 16 46)
        in ( step (atUtc 23 17 53) (writing True 1 (atUtc 23 17 52))
-          , step (addUTCTime 59 (atUtc 23 17 52)) (writing True 1 (atUtc 23 17 52))
-          , map (`step` snapshot) [atUtc 23 17 20, addUTCTime 59 (atUtc 23 17 30), atUtc 23 17 31]
+          , step (addUTCTime 49 (atUtc 23 17 52)) (writing True 1 (atUtc 23 17 52))
+          , step (addUTCTime 50 (atUtc 23 17 52)) (writing True 1 (atUtc 23 17 52))
+          , map (`step` snapshot) [atUtc 23 17 20, addUTCTime 49 (atUtc 23 17 30), atUtc 23 17 31]
           )
             `shouldBe` ( Auto.Relaunch 2 (Auto.Stalled (atUtc 23 17 52))
                        , Auto.KeepRecording
+                       , Auto.Relaunch 2 (Auto.Stalled (atUtc 23 17 52))
                        , [Auto.KeepRecording, Auto.KeepRecording, Auto.Relaunch 2 (Auto.Stalled (atUtc 23 16 46))]
                        )
 
