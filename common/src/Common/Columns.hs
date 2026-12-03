@@ -11,6 +11,9 @@ module Common.Columns
   , canClose
   , toggleColumn
   , shownColumns
+  , moveTo
+  , stepUp
+  , stepDown
   ) where
 
 import           Data.Set  (Set)
@@ -73,6 +76,30 @@ toggleColumn c False closed
   | canClose closed c = Set.insert c closed
   | otherwise         = closed
 
--- | Las columnas que se pintan, en orden.
-shownColumns :: Set LiveColumn -> [LiveColumn]
-shownColumns closed = filter (`Set.notMember` closed) liveColumnsInOrder
+-- | Las columnas que se pintan: «Pos» y «Driver» delante, después las del orden
+-- dado (el del menú) sin las cerradas.
+shownColumns :: [LiveColumn] -> Set LiveColumn -> [LiveColumn]
+shownColumns order closed =
+  [ColPos, ColDriver] ++ filter (`Set.notMember` closed) order
+
+-- | Lleva un elemento a la posición dada (0 es la primera); fuera de rango, al borde.
+-- Si el elemento no está, la lista no cambia.
+moveTo :: Eq a => a -> Int -> [a] -> [a]
+moveTo x i xs
+  | x `notElem` xs = xs
+  | otherwise      = let rest = filter (/= x) xs
+                         k    = max 0 (min (length rest) i)
+                         (a, b) = splitAt k rest
+                      in a ++ [x] ++ b
+
+-- | Sube un elemento una posición; el primero no sube.
+stepUp :: Eq a => a -> [a] -> [a]
+stepUp x xs = case break (== x) xs of
+  (a@(_ : _), _ : b) -> init a ++ [x, last a] ++ b
+  _                  -> xs
+
+-- | Baja un elemento una posición; el último no baja.
+stepDown :: Eq a => a -> [a] -> [a]
+stepDown x xs = case break (== x) xs of
+  (a, _ : y : b) -> a ++ [y, x] ++ b
+  _              -> xs

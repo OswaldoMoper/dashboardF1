@@ -80,7 +80,8 @@ import           Common.Chart                (SectorPace (..), SectorSpan (..),
 import           Common.Columns              (LiveColumn (..), canClose,
                                               liveColumnClass, liveColumnLabel,
                                               liveColumnsInOrder, menuColumns,
-                                              shownColumns, toggleColumn)
+                                              moveTo, shownColumns, stepDown,
+                                              stepUp, toggleColumn)
 import           Common.Comparison           (Axis (..), Baseline (..),
                                               Curve (..), Layer (..), curveKey,
                                               curvesOf, curvesWith, axisValues,
@@ -4542,11 +4543,30 @@ main = hspec $ do
       let closed = Set.fromList (drop 1 countsForOne)
       canClose closed ColGap `shouldBe` False
       toggleColumn ColGap False closed `shouldBe` closed
-      shownColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap]
+      shownColumns menuColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap]
 
     it "abrir una columna la vuelve a pintar en su sitio" $
-      shownColumns (toggleColumn ColInterval True (Set.fromList [ColInterval, ColTeam]))
+      shownColumns menuColumns (toggleColumn ColInterval True (Set.fromList [ColInterval, ColTeam]))
         `shouldBe` [ColPos, ColDriver, ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
+
+    it "moveTo lleva una columna a su posición" $
+      moveTo ColState 0 menuColumns
+        `shouldBe` [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
+
+    it "stepUp no sube la primera" $
+      stepUp ColTeam menuColumns `shouldBe` menuColumns
+
+    it "stepDown no baja la última" $
+      stepDown ColState menuColumns `shouldBe` menuColumns
+
+    it "stepDown baja una posición" $
+      stepDown ColTeam menuColumns
+        `shouldBe` [ColGap, ColTeam, ColInterval, ColLastLap, ColBestLap, ColState]
+
+    it "shownColumns respeta el orden dado y salta las cerradas" $
+      shownColumns [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
+                   (Set.fromList [ColTeam])
+        `shouldBe` [ColPos, ColDriver, ColState, ColGap, ColInterval, ColLastLap, ColBestLap]
 
     prop "cierre lo que se cierre, en el orden que sea, siempre queda una de las que cuentan" $ \order ->
       let cols = [toEnum (abs n `mod` 8) | n <- order :: [Int]]

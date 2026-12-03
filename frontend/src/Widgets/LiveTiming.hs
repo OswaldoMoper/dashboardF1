@@ -112,7 +112,7 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
         el "tbody" $
           mapM_ (row cols marked from) (zip4 rows (bestLapMarks rows) breaks overs)
       where
-        cols = shownColumns closed
+        cols = shownColumns menuColumns closed
 
     -- Las etiquetas de las sesiones de la Best Lap, una sobre cada cifra; solo se ven lado a
     -- lado, cuando las filas no las llevan (2026-11-21 (ag)).
