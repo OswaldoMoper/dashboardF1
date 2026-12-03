@@ -306,7 +306,7 @@ comparisonWidget blend session live revealed start put extras = mdo
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
           marked       = markedRule <$> shownSession <*> rule
-          picks        = lapPicks <$> shownSession <*> rule <*> excs
+          picks        = lapPicks <$> shownSession <*> rule <*> ((\(a, b) -> [a, b]) <$> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)

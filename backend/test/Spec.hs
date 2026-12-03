@@ -4429,14 +4429,17 @@ main = hspec $ do
         `shouldBe` [(FastestLap, "más rápida", True), (LastLap, "última", True), (PartLap 1, "Q1", True), (PartLap 2, "Q2", True)]
 
     it "los cortos: con FastF1, apagados en «rápida»; en directo, la regla y la excepción que difiere" $ do
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks Nothing LastLap (Just LastLap, Nothing))
+      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks Nothing LastLap [Just LastLap, Nothing])
         `shouldBe` replicate maxCars (FastestLap, False, False)
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks (Just (Just race)) LastLap (Nothing, Just FastestLap))
+      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap])
         `shouldBe` [(LastLap, False, True), (FastestLap, True, True)]
-      map (\p -> (lpValue p, lpDiffers p)) (lapPicks (Just (Just race)) (PartLap 2) (Nothing, Just LastLap))
+      map (\p -> (lpValue p, lpDiffers p)) (lapPicks (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
         `shouldBe` [(FastestLap, False), (LastLap, True)]
-      map lpOptions (take 1 (lapPicks (Just (Just quali)) FastestLap (Nothing, Nothing)))
+      map lpOptions (take 1 (lapPicks (Just (Just quali)) FastestLap [Nothing, Nothing]))
         `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última"), (PartLap 1, "Q1"), (PartLap 2, "Q2")]]
+      map lpDiffers (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap, Nothing])
+        `shouldBe` [False, True, False]
+      lapPicks (Just (Just race)) LastLap [] `shouldBe` []
 
   -- Las trazas del tipo 3 sobre dos vueltas de juguete: la referencia, 100 s y 4000 m
   -- con S1 y S2 a los 1200 y 2800 m; el otro, 110 s y 4200 m, a los 1300 y 2900 m.

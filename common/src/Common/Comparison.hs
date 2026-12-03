@@ -697,11 +697,11 @@ data LapPick = LapPick
   deriving stock (Eq, Show)
 
 -- | Los desplegables cortos de los pilotos, con la regla y la excepción de cada uno
--- ('lapFor'): en directo, los de los dos que se comparan; con FastF1 ('Nothing'),
+-- ('lapFor'): en directo, uno por excepción dada, en su orden; con FastF1 ('Nothing'),
 -- 'maxCars', todos en «rápida» y apagados.
-lapPicks :: Maybe (Maybe SessionInfo) -> LapChoice -> (Maybe LapChoice, Maybe LapChoice) -> [LapPick]
+lapPicks :: Maybe (Maybe SessionInfo) -> LapChoice -> [Maybe LapChoice] -> [LapPick]
 lapPicks Nothing _ _ = replicate maxCars (LapPick [(c, lapChoiceShort Nothing c) | c <- [FastestLap, LastLap]] FastestLap False False)
-lapPicks (Just s) rule (a, b) = map pick [a, b]
+lapPicks (Just s) rule excs = map pick excs
   where
     offered  = lapChoicesOffered s
     options  = [(c, lapChoiceShort s c) | c <- offered]
