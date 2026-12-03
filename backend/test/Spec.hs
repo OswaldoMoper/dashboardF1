@@ -77,11 +77,13 @@ import           Common.Chart                (SectorPace (..), SectorSpan (..),
                                               deltaRange, frontierCells,
                                               frontierCellsAt, sectorPace,
                                               sectorSpans, zeroLineY)
-import           Common.Columns              (LiveColumn (..), canClose,
-                                              liveColumnClass, liveColumnLabel,
+import           Common.Columns              (LiveColumn (..), SectorColour (..),
+                                              canClose, liveColumnClass,
+                                              liveColumnLabel,
                                               liveColumnsInOrder, menuColumns,
-                                              moveTo, shownColumns, stepDown,
-                                              stepUp, toggleColumn)
+                                              moveTo, sectorCell, sectorClass,
+                                              shownColumns, stepDown, stepUp,
+                                              toggleColumn)
 import           Common.Comparison           (Axis (..), Baseline (..),
                                               Curve (..), Layer (..), curveKey,
                                               curvesOf, curvesWith, axisValues,
@@ -4597,6 +4599,17 @@ main = hspec $ do
           closed = foldl (\h c -> toggleColumn c False h) Set.empty cols
        in any (`Set.notMember` closed) countsForOne
             && Set.notMember ColPos closed && Set.notMember ColDriver closed
+
+    it "sectorCell: valor con su color, previo sin color, y «-» si no hay nada" $ do
+      sectorCell (SectorMark "26.050" "" True True) `shouldBe` ("26.050", Just SectorOverall)
+      sectorCell (SectorMark "26.050" "" False True) `shouldBe` ("26.050", Just SectorPersonal)
+      sectorCell (SectorMark "26.050" "" False False) `shouldBe` ("26.050", Just SectorPlain)
+      sectorCell (SectorMark "" "25.900" True True) `shouldBe` ("25.900", Nothing)
+      sectorCell (SectorMark "" "" True True) `shouldBe` ("-", Nothing)
+
+    it "sectorClass: una clase por color y vacía sin color" $ do
+      map sectorClass [Just SectorOverall, Just SectorPersonal, Just SectorPlain, Nothing]
+        `shouldBe` ["live-timing__sector--fastest", "live-timing__sector--personal", "live-timing__sector--plain", ""]
 
   describe "Common.Traces" $ do
     let near a b = abs (a - b) < 1e-9

@@ -14,11 +14,17 @@ module Common.Columns
   , moveTo
   , stepUp
   , stepDown
+  , SectorColour (..)
+  , sectorCell
+  , sectorClass
   ) where
 
 import           Data.Set  (Set)
 import qualified Data.Set  as Set
 import           Data.Text (Text)
+import qualified Data.Text as T
+
+import           Common.Types (SectorMark (..))
 
 -- | Una columna de la tabla.
 data LiveColumn
@@ -103,3 +109,26 @@ stepDown :: Eq a => a -> [a] -> [a]
 stepDown x xs = case break (== x) xs of
   (a, _ : y : b) -> a ++ [y, x] ++ b
   _              -> xs
+
+-- | El color de un sector: mejor de la sesión, mejor del piloto o sin marca.
+data SectorColour = SectorOverall | SectorPersonal | SectorPlain
+  deriving stock (Eq, Show)
+
+-- | El texto de un sector y su color. Sin valor se enseña el previo, sin color;
+-- sin ninguno de los dos, «-».
+sectorCell :: SectorMark -> (Text, Maybe SectorColour)
+sectorCell m
+  | not (T.null (smValue m)) = (smValue m, Just c)
+  | not (T.null (smPrevious m)) = (smPrevious m, Nothing)
+  | otherwise = ("-", Nothing)
+  where
+    c | smOverall m = SectorOverall
+      | smPersonal m = SectorPersonal
+      | otherwise = SectorPlain
+
+-- | La clase CSS de un sector; vacía sin color.
+sectorClass :: Maybe SectorColour -> Text
+sectorClass (Just SectorOverall)  = "live-timing__sector--fastest"
+sectorClass (Just SectorPersonal) = "live-timing__sector--personal"
+sectorClass (Just SectorPlain)    = "live-timing__sector--plain"
+sectorClass Nothing               = ""
