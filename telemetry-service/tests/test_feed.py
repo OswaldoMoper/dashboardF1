@@ -23,6 +23,7 @@ from feed import (
     _feed_team_radio,
     _feed_status_series,
     _feed_weather,
+    past_team_radio,
 )
 
 # Las claves de `Common.Types.LiveTimingRow`.
@@ -479,3 +480,18 @@ def test_feed_positions_gana_la_ultima_lectura():
     assert _feed_positions(decoded) == {
         "1": {"utc": "2026-11-07T15:36:06", "status": "OffTrack", "x": 4, "y": 5, "z": 6}
     }
+
+
+def test_el_archivo_de_radio_da_la_misma_salida_que_el_feed():
+    entradas = [["00:01:00.000", {"Captures": [CAPTURA_RADIO]}], ["00:02:00.000", {"Captures": [CAPTURA_RADIO]}]]
+    assert past_team_radio(RUTA_SESION, entradas) == [RADIO_ESPERADA, RADIO_ESPERADA]
+
+
+def test_el_archivo_de_radio_sin_pagina_o_sin_lista_da_vacio():
+    assert past_team_radio(RUTA_SESION, None) == []
+    assert past_team_radio(RUTA_SESION, {"Captures": [CAPTURA_RADIO]}) == []
+
+
+def test_una_entrada_del_archivo_sin_captures_se_salta():
+    entradas = [["00:01:00.000", {}], ["00:02:00.000", {"Captures": [CAPTURA_RADIO]}]]
+    assert past_team_radio(RUTA_SESION, entradas) == [RADIO_ESPERADA]

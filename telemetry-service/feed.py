@@ -483,19 +483,37 @@ def _feed_team_radio(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
         return []
     info = snapshot.get("SessionInfo")
     base = _text(info.get("Path")) if isinstance(info, dict) else ""
-    return [
-        {
-            "utc": _text(capture.get("Utc"))[:19],
-            "car": _text(capture.get("RacingNumber")),
-            "url": (
-                "https://livetiming.formula1.com/static/" + base + _text(capture.get("Path"))
-                if base and _text(capture.get("Path"))
-                else ""
-            ),
-        }
-        for capture in captures
-        if isinstance(capture, dict)
-    ]
+    return [_radio_capture(base, capture) for capture in captures if isinstance(capture, dict)]
+
+
+def _radio_capture(base: str, capture: Dict[str, Any]) -> Dict[str, Any]:
+    """Una captura de radio como ``{"utc", "car", "url"}``; ``url`` sale ``""`` si falta
+    ``base`` o el ``Path`` de la captura."""
+    path = _text(capture.get("Path"))
+    return {
+        "utc": _text(capture.get("Utc"))[:19],
+        "car": _text(capture.get("RacingNumber")),
+        "url": "https://livetiming.formula1.com/static/" + base + path if base and path else "",
+    }
+
+
+def past_team_radio(api_path: str, entries: Any) -> List[Dict[str, Any]]:
+    """Las capturas de radio de una sesión pasada, con la forma de ``_feed_team_radio``,
+    a partir de la página ``team_radio`` tal como la devuelve ``fetch_page``
+    (``[[marca, {"Captures": …}], …]``). ``None`` o lo que no sea lista da ``[]``; una
+    entrada sin ``Captures`` se salta."""
+    if not isinstance(entries, list):
+        return []
+    result: List[Dict[str, Any]] = []
+    for entry in entries:
+        payload = entry[1] if isinstance(entry, (list, tuple)) and len(entry) > 1 else None
+        captures = payload.get("Captures") if isinstance(payload, dict) else None
+        if isinstance(captures, dict):
+            captures = list(captures.values())
+        if not isinstance(captures, list):
+            continue
+        result.extend(_radio_capture(api_path, c) for c in captures if isinstance(c, dict))
+    return result
 
 
 def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
