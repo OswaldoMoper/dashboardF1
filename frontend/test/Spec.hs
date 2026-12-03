@@ -652,6 +652,12 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
     W.axisTicks (0, 400) `shouldBe` [0, 100, 200, 300, 400]
     W.axisTicks (5, 5) `shouldBe` [5]
 
+  it "tickAnchor: la última hora termina el texto; el resto, centrado" $ do
+    W.tickAnchor (0, 400) 400 `shouldBe` "end"
+    W.tickAnchor (0, 400) 0 `shouldBe` "middle"
+    W.tickAnchor (0, 400) 200 `shouldBe` "middle"
+    W.tickAnchor (5, 5) 5 `shouldBe` "middle"
+
   it "tickLabel: HH:MM con el desfase" $ do
     W.tickLabel 0 3600 `shouldBe` "01:00"
     W.tickLabel (-21600) 0 `shouldBe` "18:00"

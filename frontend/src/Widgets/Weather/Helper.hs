@@ -20,6 +20,7 @@ module Widgets.Weather.Helper
   , lineLabel
   , rangeLabel
   , axisTicks
+  , tickAnchor
   , tickLabel
   , gaugeClass
   ) where
@@ -116,6 +117,13 @@ rangeLabel unit v = formatFixed 0 v <> " " <> unit
 -- repetidas.
 axisTicks :: (Int, Int) -> [Int]
 axisTicks (t0, t1) = nub [t0 + (t1 - t0) * k `div` 4 | k <- [0 .. 4]]
+
+-- | El anclaje del texto de una hora del eje: @end@ para la última (que no se salga del
+-- borde), @middle@ para las demás.
+tickAnchor :: (Int, Int) -> Int -> Text
+tickAnchor (t0, t1) t
+  | t1 > t0 && t == t1 = "end"
+  | otherwise          = "middle"
 
 -- | Una hora del eje, @HH:MM@, vista con ese desfase respecto de UTC (segundos).
 tickLabel :: Int -> Int -> Text

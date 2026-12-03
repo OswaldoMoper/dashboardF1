@@ -48,7 +48,8 @@ import           Widgets.Weather.Helper      (WeatherView (..), axisTicks,
                                               linePoints, newestAt,
                                               plotHeight, padRight,
                                               rangeLabel, readingsOf,
-                                              tickLabel, timeSpan,
+                                              tickAnchor, tickLabel,
+                                              timeSpan,
                                               weatherViewOf, xAt, yAt)
 
 -- | Las lecturas de esa sesión ('sessionPoll') y lo que se enseña de ellas hasta el corte
@@ -131,7 +132,7 @@ renderView zone shown plotted (Readings ws) = do
     divClass "weather__block" $
       pxSvg ("class" =: "weather__axis") $ \(w, _) ->
         forM_ (axisTicks axis) $ \t ->
-          svgEl "text" (Map.fromList [("x", formatFixed 1 (xAt w axis t)), ("y", "12"), ("text-anchor", "middle")]) $
+          svgEl "text" (Map.fromList [("x", formatFixed 1 (xAt w axis t)), ("y", "12"), ("text-anchor", tickAnchor axis t)]) $
             text (tickLabel zone t)
 
 -- | Una gráfica con su título: esas líneas en escalón, su rango a la izquierda y, al final
