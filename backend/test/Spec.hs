@@ -2482,17 +2482,35 @@ main = hspec $ do
           , "FORMATION LAP WILL START AT 15:40", "RACE WILL START AT 16:33"
           , "Q1 WILL START AT 16:04", "SQ3 WILL START AT 16:51"
           , "SESSION WILL RESUME AT 12:59", "TRACK SURFACE SLIPPERY IN TRACK SECTOR 5"
+          , "Q2 WILL START AT 16:49", "Q1 WILL RESUME AT 16:26", "Q3 WILL START AT 17:14"
+          , "Q2 WILL START AT 20:27", "Q2 WILL NOT BE RESUMED", "START OF Q3 WILL BE DELAYED"
+          , "Q2 WILL BE DELAYED"
           ]
         `shouldBe`
           [ Just (NoticeDelay Nothing), Just (NoticeDelay Nothing), Just (NoticeDelay (Just 2))
           , Just (NoticeAt AnnouncedFormation (15, 40)), Just (NoticeAt AnnouncedStart (16, 33))
           , Just (NoticeAt (AnnouncedPart 1) (16, 4)), Just (NoticeAt (AnnouncedPart 3) (16, 51))
           , Just (NoticeAt AnnouncedResume (12, 59)), Nothing
+          , Just (NoticeAt (AnnouncedPart 2) (16, 49)), Just (NoticeAt AnnouncedResume (16, 26))
+          , Just (NoticeAt (AnnouncedPart 3) (17, 14)), Just (NoticeAt (AnnouncedPart 2) (20, 27))
+          , Nothing, Just (NoticeDelay (Just 3)), Just (NoticeDelay (Just 2))
           ]
 
     it "la hora local anunciada pasa a UTC con el desfase, y cerca de medianoche, al día siguiente" $ do
       announcedAt (8 * 3600) (at 4 8 22 26) (16, 33) `shouldBe` at 4 8 33 0
       announcedAt (8 * 3600) (at 4 15 50 0) (0, 10) `shouldBe` at 4 16 10 0
+
+    it "las pausas grabadas: la hora local anunciada pasa a UTC con el desfase de cada circuito" $ do
+      let utc y mo d h mi s = UTCTime (fromGregorian y mo d) (fromIntegral (h * 3600 + mi * 60 + s :: Int))
+      shouldBe
+        [ announcedAt (-3 * 3600) (utc 2026 11 7 19 45 28) (16, 49)
+        , announcedAt (-3 * 3600) (utc 2026 11 7 20 10 42) (17, 14)
+        , announcedAt (-3 * 3600) (utc 2026 11 7 19 23 11) (16, 26)
+        , announcedAt (-6 * 3600) (utc 2026 10 31 21 29 42) (15, 33)
+        , announcedAt (-8 * 3600) (utc 2026 11 21 4 24 11) (20, 27)
+        ]
+        [ utc 2026 11 7 19 49 0, utc 2026 11 7 20 14 0, utc 2026 11 7 19 26 0
+        , utc 2026 10 31 21 33 0, utc 2026 11 21 4 27 0 ]
 
     it "Malasia: antes de los avisos nada; «DELAYED START» ya es «sale tarde», 18 min antes" $
       [ startAt "2026-10-04T06:40:00" (at 4 6 40 0)
