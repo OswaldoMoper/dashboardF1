@@ -185,6 +185,7 @@ feedP3 = LiveTable
   , liveRows    = zipWith p3Row [1 ..] (inOrder p3Order)
   , liveStints  = concat (zipWith (\p d -> stintsOf d (strategyAt p)) [1 ..] (inOrder p3Order))
   , liveNext    = NextAfter "Qualifying" 7200
+  , liveEndedAgo = Nothing
   }
   where
     p3Row p d =
@@ -216,6 +217,7 @@ liveRace = LiveTable
   , liveRows    = zipWith raceRow [1 ..] (inOrder raceOrder)
   , liveStints  = []
   , liveNext    = NextAfter "Qatar Grand Prix" 604800
+  , liveEndedAgo = Nothing
   }
   where
     raceRow p d =

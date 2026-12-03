@@ -1498,7 +1498,7 @@ main = hspec $ do
     it "otra sesión empieza de cero, y una foto sin sesión no la cambia" $ do
       let seen = rememberSectors (FeedLive (Just sectorSession) [sectorRow "1:35.757" lapA "1:35.757" []] []) emptySectorMemory
           other = sectorSession { fsName = "Race" }
-          served memory = map ltBestSectors (liveRows (withLapSectors memory (LiveTable Nothing (feedRows [sectorRow "1:37.000" [] "1:35.757" []]) [] NextUnknown)))
+          served memory = map ltBestSectors (liveRows (withLapSectors memory (LiveTable Nothing (feedRows [sectorRow "1:37.000" [] "1:35.757" []]) [] NextUnknown Nothing)))
       served (rememberSectors (FeedLive Nothing [] []) seen) `shouldBe` [lapA]
       served (rememberSectors (FeedLive (Just other) [] []) seen) `shouldBe` [[]]
 
@@ -1924,7 +1924,7 @@ main = hspec $ do
   describe "feedVerdict" $ do
     it "con filas y la sesión en marcha, sirve el feed" $
       fmap (feedVerdict raceServedAt) (tryLive feedLiveFull)
-        `shouldBe` Right (FeedServes (LiveTable (Just raceSessionFixture) feedRowsFixture [] NextUnknown))
+        `shouldBe` Right (FeedServes (LiveTable (Just raceSessionFixture) feedRowsFixture [] NextUnknown Nothing))
 
     it "con filas pero la sesión finalizada, NO sirve el feed" $
       -- El feed sigue devolviendo la clasificación final durante horas, y servirla
@@ -1940,11 +1940,11 @@ main = hspec $ do
 
     it "con filas y sin sesión, se sirve: la ausencia no es la señal contraria" $
       fmap (feedVerdict raceServedAt) (tryLive feedLiveWithoutSession)
-        `shouldBe` Right (FeedServes (LiveTable Nothing feedRowsFixture [] NextUnknown))
+        `shouldBe` Right (FeedServes (LiveTable Nothing feedRowsFixture [] NextUnknown Nothing))
 
     it "sirve los stints de la misma foto que las filas" $
       fmap (feedVerdict raceServedAt) (tryLive feedLiveWithStints)
-        `shouldBe` Right (FeedServes (LiveTable (Just raceSessionFixture) feedRowsFixture [borStint] NextUnknown))
+        `shouldBe` Right (FeedServes (LiveTable (Just raceSessionFixture) feedRowsFixture [borStint] NextUnknown Nothing))
 
   -- La tabla que sirve @\/api\/live@ y lee la página. Una respuesta sin @liveStints@ (la
   -- grabación del navegador, o un backend anterior a los stints) se lee sin stints, no
@@ -1959,6 +1959,16 @@ main = hspec $ do
         Object o -> parseEither parseJSON (Object (KM.delete "liveStints" o))
                       `shouldBe` Right liveTableFixture
         other    -> expectationFailure ("no es un objeto: " <> show other)
+
+    it "sin la clave liveEndedAgo se lee Nothing" $
+      case toJSON liveTableFixture {liveEndedAgo = Just 12} of
+        Object o -> parseEither parseJSON (Object (KM.delete "liveEndedAgo" o))
+                      `shouldBe` Right liveTableFixture
+        other    -> expectationFailure ("no es un objeto: " <> show other)
+
+    it "liveEndedAgo viaja de ida y vuelta" $
+      eitherDecode (encode liveTableFixture {liveEndedAgo = Just 12})
+        `shouldBe` Right liveTableFixture {liveEndedAgo = Just 12}
 
   -- Lo que el log dice cuando un fetch no sale. Hasta el 2026-09-17 no decía nada, y
   -- el rechazo por ritmo de OpenF1 hubo que deducirlo midiendo la API por fuera.
@@ -6616,7 +6626,7 @@ main = hspec $ do
   describe "Handler.Live.Helper.pastKeep y settlePending" $ do
     let drivers = [Of1Driver 1 "VER" "Red Bull Racing", Of1Driver 4 "NOR" "McLaren"]
         entries = map driverEntryOf drivers
-        tableWith s = LiveTable Nothing [] s NextUnknown
+        tableWith s = LiveTable Nothing [] s NextUnknown Nothing
         halfKept s = PastPending (utcAt 2026 11 18 21 41) (tableWith s) entries
     it "entera, para siempre; con FastF1 sin contestar, a medias con sus pilotos; cortada sin OpenF1, nada" $
       [ pastKeep drivers (Just australiaWhole) Nothing
@@ -7203,7 +7213,7 @@ main = hspec $ do
 
     it "mientras espera, la tabla no tiene filas pero sí dice qué viene después" $
       waitingTable liveTableFixture {liveNext = NextStartsIn 60}
-        `shouldBe` LiveTable (Just (waitingSession raceSessionFixture)) [] [] (NextStartsIn 60)
+        `shouldBe` LiveTable (Just (waitingSession raceSessionFixture)) [] [] (NextStartsIn 60) Nothing
 
     it "mientras espera, tampoco enseña stints: la parada no sale antes que en la TV" $
       liveStints (waitingTable liveTableFixture {liveStints = [borStint]}) `shouldBe` []
@@ -8793,7 +8803,7 @@ main = hspec $ do
        in map (Auto.pageCheck [3000, 3001] . Just)
             [ base {Auto.pgScript = Just 404}
             , base {Auto.pgLive = Just (200, "<html>")}
-            , base {Auto.pgLive = Just (200, encode (LiveTable Nothing [] [] NextUnknown))}
+            , base {Auto.pgLive = Just (200, encode (LiveTable Nothing [] [] NextUnknown Nothing))}
             , base {Auto.pgIndexType = Just "application/json"}
             , base {Auto.pgLive = Nothing}
             ]
@@ -10169,7 +10179,7 @@ sectorSession = either error id (trySession feedSessionMalaysiaQuali)
 -- última, con lo guardado de todas.
 servedAfter :: [[FeedRow]] -> [LiveTimingRow]
 servedAfter photos =
-  liveRows (withLapSectors memory (LiveTable Nothing (feedRows (last photos)) [] NextUnknown))
+  liveRows (withLapSectors memory (LiveTable Nothing (feedRows (last photos)) [] NextUnknown Nothing))
   where
     memory = foldl' (\m rows -> rememberSectors (FeedLive (Just sectorSession) rows []) m) emptySectorMemory photos
 
@@ -10722,7 +10732,7 @@ practiceSession = (stateless "United States Grand Prix") {siType = "Practice", s
 
 -- | La tabla fuera de orden y con el #3, que tiene fila y aún no tiene stints.
 stintTable :: LiveTable
-stintTable = LiveTable (Just practiceSession) rows stintsP2 NextUnknown
+stintTable = LiveTable (Just practiceSession) rows stintsP2 NextUnknown Nothing
   where
     rows = [ emptyLiveRow {ltPosition = 3, ltCar = "3", ltDriver = "VER"}
            , emptyLiveRow {ltPosition = 1, ltCar = "16", ltDriver = "LEC"}
@@ -10732,7 +10742,7 @@ stintTable = LiveTable (Just practiceSession) rows stintsP2 NextUnknown
 -- (#18) como en la carrera de Austin en la vuelta 14, con el stint falso de la salida ya
 -- en 0 vueltas por el tope. El #3, con fila y sin stints.
 setTable :: LiveTable
-setTable = LiveTable (Just practiceSession) rows stints NextUnknown
+setTable = LiveTable (Just practiceSession) rows stints NextUnknown Nothing
   where
     rows = [ emptyLiveRow {ltPosition = 1, ltCar = "16", ltDriver = "LEC"}
            , emptyLiveRow {ltPosition = 2, ltCar = "18", ltDriver = "STR"}
@@ -11212,7 +11222,7 @@ feedRowsMalaysiaQ2 =
 
 -- | Lo que sirve el peldaño del feed: las filas y la sesión que las nombra.
 liveTableFixture :: LiveTable
-liveTableFixture = LiveTable (Just raceSessionFixture) liveRowsFixture [] NextUnknown
+liveTableFixture = LiveTable (Just raceSessionFixture) liveRowsFixture [] NextUnknown Nothing
 
 -- | 'servedFromBox' sobre 'liveTableFixture', guardada en el instante dado y servida
 -- tantos segundos después. Lo que varía entre casos es la edad, y es lo único que
@@ -11230,7 +11240,7 @@ boxClock (origin, table) = (origin, siClock =<< liveSession table)
 -- dato de ejemplo. __Es «no se sabe» y no una sesión vacía__, que es la distinción
 -- que motiva el 'Maybe' de 'Common.Types.liveSession'.
 namelessTableFixture :: LiveTable
-namelessTableFixture = LiveTable Nothing liveRowsFixture [] NextUnknown
+namelessTableFixture = LiveTable Nothing liveRowsFixture [] NextUnknown Nothing
 
 -- | Las 14:03:22 UTC del 2026-09-11 __con fracción de segundo__, que es lo que da
 -- 'getCurrentTime': 'fetchedAtText' tiene que tirarla.
@@ -11445,7 +11455,7 @@ liveOf name st basis =
     (Just ((stateless "United States Grand Prix") {siName = name, siState = Just (StateReading st basis)}))
     []
     []
-    NextUnknown
+    NextUnknown Nothing
 
 -- | Un token inventado con la forma del de F1TV (un JWT): caduca el domingo 25 a las
 -- 18:40 UTC y lleva un nombre que no puede salir en ninguna línea.

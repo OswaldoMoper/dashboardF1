@@ -870,6 +870,10 @@ data LiveTable = LiveTable
   , liveNext    :: UpNext
     -- ^ Qué viene después de 'liveSession', __ya resuelto al instante de
     -- responder__.
+  , liveEndedAgo :: Maybe Int
+    -- ^ Segundos desde que la sesión de 'liveSession' dejó de rodar, resueltos al
+    -- responder como 'liveNext'. 'Nothing' si rueda, si no se vio dejar de rodar o
+    -- tras un reinicio del servidor.
   }
   deriving stock (Eq, Show, Generic)
 
@@ -883,6 +887,7 @@ instance FromJSON LiveTable where
       <*> o .:  "liveRows"
       <*> o .:? "liveStints" .!= []
       <*> o .:  "liveNext"
+      <*> o .:? "liveEndedAgo"
 
 -- | La vuelta rápida de 1 a 5 coches de una sesión, __en el orden pedido__: el
 -- primero es la referencia. La Δ no viaja: se calcula con

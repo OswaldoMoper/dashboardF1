@@ -817,6 +817,7 @@ raceTable =
                     , emptyLiveRow {ltPosition = 2, ltCar = "4", ltDriver = "NOR"} ]
     , liveStints  = []
     , liveNext    = NextUnknown
+    , liveEndedAgo = Nothing
     }
 
 -- | Una carrera sin estado ni nada más que su nombre: de ella salen las demás.
