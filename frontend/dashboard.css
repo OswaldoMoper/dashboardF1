@@ -945,6 +945,60 @@ body {
   accent-color: var(--c-accent);
 }
 
+/* Cada línea de «Columnas ▾» lleva ⠿ delante de la casilla y se arrastra por ella: la
+   que se lleva va levantada con sombra, su sitio queda tenue y una raya marca dónde
+   cae (2026-11-25 (m)). */
+.live-timing__column-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.live-timing__grip {
+  color: var(--c-muted);
+  cursor: grab;
+  user-select: none;
+}
+
+.live-timing__grip:focus-visible {
+  outline: 1px solid var(--c-text);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+.live-timing__column--held {
+  opacity: 0.35;
+}
+
+.live-timing__drop {
+  position: absolute;
+  left: var(--sp-1);
+  right: var(--sp-1);
+  height: 2px;
+  background: var(--c-text);
+  pointer-events: none;
+}
+
+.live-timing__lifted {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-1);
+  margin-left: calc(var(--sp-1) * -1);
+  background: var(--c-surface-3);
+  border-radius: var(--r-sm);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 50%);
+  cursor: grabbing;
+  pointer-events: none;
+}
+
+.live-timing__lifted input {
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+
 .live-timing__backdrop,
 .checks__backdrop {
   position: fixed;
