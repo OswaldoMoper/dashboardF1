@@ -225,6 +225,8 @@ import           Common.Shown                (Arrivals, DelayChoice (..),
                                               delayOnOpen, delayQuery,
                                               delayNote, delayWait,
                                               delayWaitLabel, delayedPoll,
+                                              noticesHeldLabel,
+                                              readingsHeldLabel,
                                               delayedShown, fetchedAtLabel,
                                               fetchedEvent,
                                               historicalRetrySeconds,
@@ -7281,6 +7283,9 @@ main = hspec $ do
       delayWaitLabel 41 32 `shouldBe` "En espera · diferido 0:41 · empieza en 32 s"
       delayNote 41 "feed · En vivo" `shouldBe` "feed · En vivo · diferido 0:41"
       delayNote 0 "feed · En vivo" `shouldBe` "feed · En vivo"
+      noticesHeldLabel 23 `shouldBe` "Sin avisos todavía · el primero se ve en 23 s"
+      noticesHeldLabel 83 `shouldBe` "Sin avisos todavía · el primero se ve en 1 min 23 s"
+      readingsHeldLabel 0 `shouldBe` "Sin lecturas todavía · la primera se ve en 0 s"
 
     it "el retraso por defecto y el tope se leen como se escriben" $
       (readDelay "0:41", readDelay "45:00") `shouldBe` (Just delayDefaultSeconds, Just delayMaxSeconds)

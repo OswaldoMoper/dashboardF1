@@ -84,6 +84,8 @@ module Common.Shown
   , choiceOnOpen
   , delayWait
   , delayWaitLabel
+  , noticesHeldLabel
+  , readingsHeldLabel
   , delayNote
   ) where
 
@@ -601,6 +603,16 @@ delayWaitLabel :: Int -> Int -> Text
 delayWaitLabel n wait =
   "En espera · diferido " <> formatClock ClockCompact n <> " · empieza en "
     <> formatCountdown wait
+
+-- | El aviso de «Control de carrera» con la sesión empezada y lo primero aún retenido por el
+-- diferido; @s@ son los segundos que faltan.
+noticesHeldLabel :: Int -> Text
+noticesHeldLabel s = "Sin avisos todavía · el primero se ve en " <> formatCountdown s
+
+-- | El aviso de «Tiempo» con la sesión empezada y lo primero aún retenido por el diferido;
+-- @s@ son los segundos que faltan.
+readingsHeldLabel :: Int -> Text
+readingsHeldLabel s = "Sin lecturas todavía · la primera se ve en " <> formatCountdown s
 
 -- | El tooltip del indicador con el retraso añadido al final; sin retraso, igual.
 delayNote :: Int -> Text -> Text
