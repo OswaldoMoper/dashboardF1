@@ -2620,8 +2620,8 @@ main = hspec $ do
             `shouldBe` (Nothing, Just StartDelayed)
 
     it "la cuenta en texto lleva la hora local del final, y da la vuelta a medianoche" $ do
-      countdownText (6 * 3600 + 27 * 60 + 16) (Countdown "Q2" 104) `shouldBe` "Q2 en 1:44 · 06:29"
-      countdownText (23 * 3600 + 59 * 60) (Countdown "Salida" 120) `shouldBe` "Salida en 2:00 · 00:01"
+      countdownText (6 * 3600 + 27 * 60 + 16) (Countdown "Q2" 104) `shouldBe` "Q2 en 1:44 · 06:29 (anunciada)"
+      countdownText (23 * 3600 + 59 * 60) (Countdown "Salida" 120) `shouldBe` "Salida en 2:00 · 00:01 (anunciada)"
       upNextLabel 0 NextDelayed `shouldBe` "Salida retrasada"
       catchUp 4 (NextAnnounced (Countdown "Salida" 10)) `shouldBe` NextAnnounced (Countdown "Salida" 6)
 

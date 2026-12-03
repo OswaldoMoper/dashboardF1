@@ -689,7 +689,7 @@ data UpNext
 instance ToJSON UpNext
 instance FromJSON UpNext
 
--- | Una cuenta atrás a la hora que anunció control de carrera: @Q2 en 1:44 · 06:29@.
+-- | Una cuenta atrás a la hora que anunció control de carrera: @Q2 en 1:44 · 06:29 (anunciada)@.
 --
 -- __La etiqueta viene armada__, como en 'NextAfter': «Q2», «SQ3», «Reanuda», «Vuelta
 -- de formación», «Salida». __Los segundos viajan resueltos al responder__, como en
@@ -713,11 +713,11 @@ data StartNotice
 instance ToJSON StartNotice
 instance FromJSON StartNotice
 
--- | La cuenta en texto, con la hora local del final: @Q2 en 1:44 · 06:29@. Recibe los
+-- | La cuenta en texto, con la hora local del final: @Q2 en 1:44 · 06:29 (anunciada)@. Recibe los
 -- segundos del día locales de ahora; la hora da la vuelta a medianoche.
 countdownText :: Int -> Countdown -> Text
 countdownText nowOfDay c =
-  cdLabel c <> " en " <> formatClock ClockCompact (cdSeconds c) <> " · " <> hhmm
+  cdLabel c <> " en " <> formatClock ClockCompact (cdSeconds c) <> " · " <> hhmm <> " (anunciada)"
   where
     end        = (nowOfDay + max 0 (cdSeconds c)) `mod` 86400
     hhmm       = pad (end `div` 3600) <> ":" <> pad ((end `mod` 3600) `div` 60)
