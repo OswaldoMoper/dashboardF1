@@ -7212,11 +7212,27 @@ main = hspec $ do
         `shouldBe` "empieza en 12 min"
 
     it "mientras espera, la tabla no tiene filas pero sí dice qué viene después" $
-      waitingTable liveTableFixture {liveNext = NextStartsIn 60}
+      waitingTable 0 liveTableFixture {liveNext = NextStartsIn 60}
         `shouldBe` LiveTable (Just (waitingSession raceSessionFixture)) [] [] (NextStartsIn 60) Nothing
 
     it "mientras espera, tampoco enseña stints: la parada no sale antes que en la TV" $
-      liveStints (waitingTable liveTableFixture {liveStints = [borStint]}) `shouldBe` []
+      liveStints (waitingTable 0 liveTableFixture {liveStints = [borStint]}) `shouldBe` []
+
+    it "con la sesión acabada hace menos del diferido, la derecha queda vacía" $
+      liveNext (waitingTable 60 liveTableFixture {liveNext = NextStartsIn 60, liveEndedAgo = Just 10})
+        `shouldBe` NextSilent
+
+    it "con la sesión acabada hace tanto como el diferido, dice lo que viene" $
+      liveNext (waitingTable 60 liveTableFixture {liveNext = NextStartsIn 60, liveEndedAgo = Just 60})
+        `shouldBe` NextStartsIn 60
+
+    it "sin saber cuándo acabó, dice lo que viene" $
+      liveNext (waitingTable 60 liveTableFixture {liveNext = NextStartsIn 60, liveEndedAgo = Nothing})
+        `shouldBe` NextStartsIn 60
+
+    it "sin diferido, dice lo que viene aunque acabe de acabar" $
+      liveNext (waitingTable 0 liveTableFixture {liveNext = NextStartsIn 60, liveEndedAgo = Just 0})
+        `shouldBe` NextStartsIn 60
 
   -- Una respuesta 200 que no nombra su sesión no es un fallo, así que 'pollStep' no
   -- la conserva: la tabla llega entera y lo que falta es un campo de dentro. Lo que

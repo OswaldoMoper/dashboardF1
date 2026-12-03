@@ -832,12 +832,14 @@ waitingSession s =
     , siTrack = Nothing, siCountdown = Nothing, siStart = Nothing
     , siCutOffTime = Nothing }
 
--- | La tabla mientras la página espera: la sesión según 'waitingSession', sin filas y sin
--- stints. __Lo que viene después sí se dice__: solo cuenta cómo acabó la sesión si la
--- página se abre en los segundos del retraso justo después de que acabe.
-waitingTable :: LiveTable -> LiveTable
-waitingTable t =
-  t {liveSession = waitingSession <$> liveSession t, liveRows = [], liveStints = []}
+-- | La tabla mientras la página espera con el diferido dado (en segundos): la sesión según
+-- 'waitingSession', sin filas y sin stints. Lo que viene después sí se dice, salvo si la
+-- sesión acabó hace menos del diferido ('liveEndedAgo'): entonces 'liveNext' es
+-- 'NextSilent', porque cómo acabó todavía no se enseña.
+waitingTable :: Int -> LiveTable -> LiveTable
+waitingTable delay t =
+  t { liveSession = waitingSession <$> liveSession t, liveRows = [], liveStints = []
+    , liveNext = if maybe False (< delay) (liveEndedAgo t) then NextSilent else liveNext t }
 
 -- | Qué significa un asterisco.
 --
