@@ -42,6 +42,7 @@ module Widgets.Comparison.Helper
   , rowItems
   , edgeNotes
   , leftOutLabel
+  , leftOutNotice
   ) where
 
 import           Common.Account        (retryDue)
@@ -54,7 +55,7 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         chartTypeTraces, frontSeries,
                                         lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
-                                        liveNoLapFor, missingReference,
+                                        liveNoLapFor, maxCars, missingReference,
                                         noLapFor, pairWith)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
@@ -360,18 +361,33 @@ data Item = Item
 
 -- | Las filas de lo que se pinta en el orden en que se enseñan: los coches de la tarjeta y
 -- detrás lo que añaden los grupos, en su orden ('Common.Comparison.wgAdded'): un coche,
--- «VER, del grupo»; la vuelta de otra sesión, «LEC · P3, del grupo», si llegó (@laps@). La
--- etiqueta de la sesión es la de los grupos, vista desde @viewed@. Sin comparación, ninguna.
-shownItemsOf :: Maybe SessionKey -> WithGroups -> [(SessionKey, ComparisonEntry)] -> CState -> [Item]
-shownItemsOf viewed g laps (Loaded c) = map own [e | e <- lcEntries c, ceCar e `notElem` addedCars g] <> concatMap slot (wgAdded g)
+-- «VER, del grupo», o «VER, destacado» si sus siglas están en @marked@ (las del atajo que no
+-- destaca ningún grupo, 2026-11-25 (l)); la vuelta de otra sesión, «LEC · P3, del grupo», si
+-- llegó (@laps@). La etiqueta de la sesión es la de los grupos, vista desde @viewed@. Sin
+-- comparación, ninguna.
+shownItemsOf :: Maybe SessionKey -> [Text] -> WithGroups -> [(SessionKey, ComparisonEntry)] -> CState -> [Item]
+shownItemsOf viewed marked g laps (Loaded c) = map own [e | e <- lcEntries c, ceCar e `notElem` addedCars g] <> concatMap slot (wgAdded g)
   where
     own e = Item (ceDriver e) (ceDriver e) (ceDriver e) False (ceCar e) e
-    slot (AddedCar n _) = [Item (ceDriver e) (ceDriver e <> ", del grupo") (ceDriver e) True n e | e <- lcEntries c, ceCar e == n]
+    slot a@(AddedCar n _) = [Item (ceDriver e) (ceDriver e <> ", " <> addedSource marked a) (ceDriver e) True n e | e <- lcEntries c, ceCar e == n]
     slot (AddedLap k code) =
       [ Item (code <> " · " <> renderSessionKey k) (name <> ", del grupo") name True "" e
       | (k', e) <- laps, k' == k, ceDriver e == code
       , let name = code <> " · " <> sessionLabel viewed k ]
-shownItemsOf _ _ _ _ = []
+shownItemsOf _ _ _ _ _ = []
+
+-- | Por dónde entra un hueco: «destacado» si es el coche de unas siglas de @marked@ (el
+-- atajo), y si no, «del grupo».
+addedSource :: [Text] -> Added -> Text
+addedSource marked (AddedCar _ code) | code `elem` marked = "destacado"
+addedSource _ _                      = "del grupo"
+
+-- | Las líneas del recuadro de aviso para lo que no cabe (2026-11-25 (l)), una por hueco y en
+-- su orden: «VER, destacado, no cabe: ya hay 5 curvas.» o «HAM, del grupo, …».
+leftOutNotice :: Maybe SessionKey -> [Text] -> WithGroups -> [Text]
+leftOutNotice viewed marked g =
+  [ leftOutLabel viewed a <> ", " <> addedSource marked a <> ", no cabe: ya hay " <> T.pack (show maxCars) <> " curvas."
+  | a <- wgLeftOut g ]
 
 -- | Las filas de tiempo según el tipo: una por curva (2026-11-21 (ad)). Los tipos con
 -- trazas pintan la referencia y el primero de los demás (2026-11-23 (c)), así que solo esas
@@ -393,7 +409,7 @@ edgeNotes curves =
   where
     (lo, hi) = axisRange (axisValues curves)
 
--- | Cómo se nombra en la leyenda lo de un grupo que no cabe: sus siglas, o con la sesión.
+-- | Cómo se nombra lo que no cabe: sus siglas, o con la sesión.
 leftOutLabel :: Maybe SessionKey -> Added -> Text
 leftOutLabel _ (AddedCar _ code)      = code
 leftOutLabel viewed (AddedLap k code) = code <> " · " <> sessionLabel viewed k

@@ -2432,13 +2432,6 @@ body {
   cursor: pointer;
 }
 
-/* El piloto de un grupo que no cabe, al final de la leyenda. */
-.comparison__left-out {
-  margin-left: var(--sp-2);
-  color: var(--c-muted);
-  font-style: italic;
-}
-
 /* La cifra de una vuelta de otra sesión que se sale del eje, en el borde por donde sale; por
    encima del aviso de la cuenta, que ocupa la misma franja. */
 .comparison__edge {

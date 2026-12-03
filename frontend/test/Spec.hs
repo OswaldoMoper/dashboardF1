@@ -233,13 +233,13 @@ canvasSpec = do
           e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
           g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
-          items = C.shownItemsOf (Just q) g [(p1, e "1" "VER")] (C.Loaded c)
+          items = C.shownItemsOf (Just q) [] g [(p1, e "1" "VER")] (C.Loaded c)
       map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
         `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
                    , ("VER", "VER, del grupo", "VER", True, "3")
                    , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
-      C.shownItemsOf (Just q) g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
-      C.shownItemsOf (Just q) g [] C.Loading `shouldBe` []
+      C.shownItemsOf (Just q) [] g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
+      C.shownItemsOf (Just q) [] g [] C.Loading `shouldBe` []
       map (C.leftOutLabel (Just q)) (AddedLap (SessionKey 2025 22 Practice1) "LEC" : wgLeftOut g) `shouldBe` ["LEC · P1 2025", "HAM"]
 
   describe "rowItems" $ do

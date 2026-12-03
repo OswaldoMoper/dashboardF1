@@ -140,7 +140,7 @@ import           Common.ComparisonCard       (CardControl (..), CardLayout (..),
                                               valuesFitMeasured, valuesRowFits,
                                               valuesRowHeight, vsBeside)
 import qualified Common.FixedLayouts         as Fixed
-import           Common.Group                (ComparisonPick (..),
+import           Common.Group                (ComparisonPick (..), PickSource (..),
                                               GroupDraft (..), GroupEdit (..),
                                               GroupSession (..), SeasonOption (..),
                                               SeasonPick (..), gpLabel, seasonHint, seasonOptions,
@@ -5108,22 +5108,38 @@ main = hspec $ do
         let u = uniqueName taken n in u `notElem` taken && n `T.isPrefixOf` u
 
     it "LEC contra NOR: el grupo Verstappen añade a VER; el de Leclerc o el de Norris no añade nada (u)" $ do
-      comparisonPick ["LEC", "NOR"] [ver] `shouldBe` ComparisonPick ["LEC", "NOR", "VER"] ["VER"] []
-      comparisonPick ["LEC", "NOR"] [lec] `shouldBe` ComparisonPick ["LEC", "NOR"] [] []
-      comparisonPick ["LEC", "NOR"] [nor, p1] `shouldBe` ComparisonPick ["LEC", "NOR"] [] []
+      comparisonPick ["LEC", "NOR"] [ver] [] `shouldBe` ComparisonPick ["LEC", "NOR", "VER"] ["VER"] [] []
+      comparisonPick ["LEC", "NOR"] [lec] [] `shouldBe` ComparisonPick ["LEC", "NOR"] [] [] []
+      comparisonPick ["LEC", "NOR"] [nor, p1] [] `shouldBe` ComparisonPick ["LEC", "NOR"] [] [] []
 
     it "al pasarse de 5, los de la tarjeta se quedan y los de los grupos entran por su orden; el que no cabe se dice (p)" $
-      comparisonPick ["LEC", "NOR"] [grp "a" ["VER", "PIA"] Nothing, grp "b" ["RUS", "HAM"] Nothing]
-        `shouldBe` ComparisonPick ["LEC", "NOR", "VER", "PIA", "RUS"] ["VER", "PIA", "RUS"] ["HAM"]
+      comparisonPick ["LEC", "NOR"] [grp "a" ["VER", "PIA"] Nothing, grp "b" ["RUS", "HAM"] Nothing] []
+        `shouldBe` ComparisonPick ["LEC", "NOR", "VER", "PIA", "RUS"] ["VER", "PIA", "RUS"] [] [("HAM", ByGroup)]
 
     it "propiedad: la tarjeta va delante entera, nada se repite, el tope solo lo pasa la tarjeta y nada se pierde" $
       forAll ((,) <$> genDrivers <*> genGroups) $ \(own, gs) ->
-        let ComparisonPick shown grouped out = comparisonPick own gs
+        let ComparisonPick shown grouped _ out = comparisonPick own gs []
         in take (length own) shown == own
              && shown == own ++ grouped
              && nub shown == shown
              && length shown <= max comparisonLimit (length own)
-             && grouped ++ out == filter (`notElem` own) (highlightedDrivers gs)
+             && grouped ++ map fst out == filter (`notElem` own) (highlightedDrivers gs)
+
+    it "el atajo entra después de los grupos y se marca «destacado» (2026-11-24 (l))" $ do
+      let p = comparisonPick ["LEC", "NOR"] [grp "h" ["HAM"] Nothing] ["VER"]
+      pickShown p `shouldBe` ["LEC", "NOR", "HAM", "VER"]
+      pickMarked p `shouldBe` ["VER"]
+
+    it "con la tarjeta de 4 y un grupo, el del atajo no cabe y se dice «destacado» (2026-11-25 (l))" $
+      comparisonPick ["LEC", "NOR", "PIA", "RUS"] [grp "h" ["HAM"] Nothing] ["VER"]
+        `shouldBe` ComparisonPick ["LEC", "NOR", "PIA", "RUS", "HAM"] ["HAM"] [] [("VER", ByShortcut)]
+
+    it "el atajo con un piloto de la tarjeta no cambia nada" $
+      comparisonPick ["LEC", "NOR"] [grp "h" ["HAM"] Nothing] ["LEC"]
+        `shouldBe` comparisonPick ["LEC", "NOR"] [grp "h" ["HAM"] Nothing] []
+
+    it "un piloto en un grupo y en el atajo cuenta como del grupo" $
+      comparisonPick ["LEC", "NOR"] [ver] ["VER"] `shouldBe` ComparisonPick ["LEC", "NOR", "VER"] ["VER"] [] []
 
     -- Editar los grupos desde la fila de una tarjeta (2026-11-21 (f), (i)).
     let live    = rectNamed "live-timing" LiveTiming (0, 0, 60, 60)
