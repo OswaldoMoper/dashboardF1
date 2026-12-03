@@ -31,6 +31,7 @@ library
         Common.FixedLayouts
         Common.Format
         Common.Group
+        Common.Highlight
         Common.Layout
         Common.Origin
         Common.Pilots

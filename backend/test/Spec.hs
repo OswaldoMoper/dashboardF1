@@ -159,6 +159,9 @@ import           Common.Format               (ClockForm (..), formatClock,
                                               formatCountdown, formatDelta,
                                               formatFixed, formatTrimmed,
                                               noData)
+import           Common.Highlight            (shortcutClickable,
+                                              shortcutFromStored, storedShortcut,
+                                              toggleShortcut, withShortcut)
 import           Common.Layout               (canvasSpan, clampToMin, fitsAt,
                                               gridDivisions, minHeightFor,
                                               minWidthFor, overlaps, slotStyle,
@@ -6748,6 +6751,26 @@ main = hspec $ do
     it "circuitClock: sin desfase, «—»" $ do
       circuitClock Nothing 1795795200 `shouldBe` "—"
       circuitClock (Just 14400) 1795795200 `shouldBe` clockAt 14400 1795795200
+
+  describe "Common.Highlight" $ do
+    it "toggleShortcut: añade una sigla nueva" $
+      toggleShortcut [] "VER" [] `shouldBe` ["VER"]
+    it "toggleShortcut: quita la que ya está" $
+      toggleShortcut [] "VER" ["VER"] `shouldBe` []
+    it "toggleShortcut: la de un grupo no cambia el atajo" $
+      toggleShortcut ["LEC"] "LEC" ["VER"] `shouldBe` ["VER"]
+    it "shortcutClickable: falso si la destaca un grupo" $ do
+      shortcutClickable ["LEC"] "LEC" `shouldBe` False
+      shortcutClickable ["LEC"] "VER" `shouldBe` True
+    it "withShortcut: grupos y atajo, sin repetir" $
+      withShortcut ["LEC"] ["VER", "LEC"] `shouldBe` ["LEC", "VER"]
+    it "shortcutFromStored: nada guardado, ninguna" $ do
+      shortcutFromStored Nothing `shouldBe` []
+      shortcutFromStored (Just "") `shouldBe` []
+    it "shortcutFromStored: ignora lo que no son tres letras y los repetidos" $
+      shortcutFromStored (Just "VER,xx,NOR,VER,1AB") `shouldBe` ["VER", "NOR"]
+    it "storedShortcut: ida y vuelta" $
+      shortcutFromStored (Just (storedShortcut ["VER", "NOR"])) `shouldBe` ["VER", "NOR"]
 
   describe "Common.Weather (el widget)" $ do
     let at t r = Weather {weAt = t, weReading = r}
