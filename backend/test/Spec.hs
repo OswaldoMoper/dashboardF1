@@ -163,10 +163,13 @@ import           Common.Format               (ClockForm (..), formatClock,
 import           Common.Highlight            (shortcutClickable,
                                               shortcutFromStored, storedShortcut,
                                               toggleShortcut, withShortcut)
-import           Common.Layout               (canvasSpan, clampToMin, fitsAt,
-                                              gridDivisions, minHeightFor,
-                                              minWidthFor, overlaps, slotStyle,
-                                              snapTo, spanCss, touchesTopRight)
+import           Common.Layout               (canvasSpan, catalog, clampToMin,
+                                              firstHole, fitsAt,
+                                              freshWidgetId, gridDivisions,
+                                              minHeightFor, minWidthFor,
+                                              overlaps, slotStyle, snapTo,
+                                              spanCss, touchesTopRight,
+                                              widgetTypeLabel)
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..), fetchedAtHeader,
                                               originFrom, originHeader,
@@ -6012,6 +6015,34 @@ main = hspec $ do
     it "ni empezar arriba ni acabar a la derecha bastan por separado" $
       map touchesTopRight [rect LiveTiming (0, 0, 60, 90), rect ConstructorStats (60, 90, 60, 30)]
         `shouldBe` [False, False]
+
+    it "el catálogo ofrece los siete tipos, sin Custom" $ do
+      length catalog `shouldBe` 7
+      Custom `shouldNotSatisfy` (`elem` catalog)
+      map widgetTypeLabel catalog
+        `shouldBe` [ "Live Timing", "Lap Comparison", "Pilotos", "Constructores"
+                   , "Tyre Strategy", "Control de carrera", "Tiempo" ]
+
+    it "los cuatro layouts de fábrica llenan el lienzo: no hay hueco para ningún tipo" $
+      [firstHole (widgets Fixed.raceOverview) t | t <- catalog]
+        `shouldBe` replicate 7 Nothing
+
+    it "firstHole: lienzo vacío, el origen" $
+      firstHole [] TyreStrategy `shouldBe` Just (0, 0)
+
+    it "firstHole: pasa a la derecha de una tarjeta que ocupa el borde izquierdo" $
+      firstHole [rect LapComparison (0, 0, 60, 120)] LiveTiming `shouldBe` Just (60, 0)
+
+    it "firstHole: el ancho mínimo decide si cabe en el hueco que queda" $ do
+      let ws = [rect LapComparison (0, 0, 100, 120)]
+      firstHole ws LiveTiming `shouldBe` Nothing
+      firstHole ws TyreStrategy `shouldBe` Just (100, 0)
+
+    it "freshWidgetId no repite ningún id de los layouts de fábrica" $
+      [ freshWidgetId t (widgets l) `elem` map widgetId (widgets l)
+      | l <- [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
+      , t <- catalog ]
+        `shouldBe` replicate 28 False
 
   describe "Common.Origin" $ do
     it "cada procedencia tiene su valor de cabecera, y son distintos entre sí" $
