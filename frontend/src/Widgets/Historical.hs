@@ -54,7 +54,7 @@ import           Common.Types              (HistoricalStat (..),
                                             StatEntity (..))
 import           Data.Text                 (Text)
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..))
+import           Widgets.Card              (CardExtras (..), tableRowsStyle)
 import           Widgets.Historical.Helper (onlyEntity, pointsLabel,
                                             positionLabel, winsLabel)
 
@@ -95,7 +95,7 @@ driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
     renderState _ _ Failed  = never <$ errorStatus
     renderState marked grouped (Loaded stats) = case onlyEntity DriverStat stats of
       []   -> never <$ emptyStatus
-      rows -> elClass "table" "historical historical--drivers" $ do
+      rows -> elAttr "table" ("class" =: "historical historical--drivers" <> tableRowsStyle (length rows + 1)) $ do
         el "thead" $ el "tr" $
           mapM_ (el "th" . text) ["Pos", "Clave", "Piloto", "Puntos", "Victorias"]
         el "tbody" $ leftmost <$> mapM (row marked grouped) rows
@@ -133,7 +133,7 @@ constructorStatsWidget session = divClass "widget widget--constructor-stats" $ d
     renderState Failed  = errorStatus
     renderState (Loaded stats) = case onlyEntity ConstructorStat stats of
       []   -> emptyStatus
-      rows -> elClass "table" "historical historical--constructors" $ do
+      rows -> elAttr "table" ("class" =: "historical historical--constructors" <> tableRowsStyle (length rows + 1)) $ do
         el "thead" $ el "tr" $
           mapM_ (el "th" . text) ["Pos", "Constructor", "Puntos", "Victorias"]
         el "tbody" $ mapM_ row rows

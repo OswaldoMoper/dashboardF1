@@ -63,7 +63,7 @@ import qualified GHCJS.DOM.Types           as DOM (Element (..),
                                                    uncheckedCastTo)
 import qualified Language.Javascript.JSaddle as JS
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..))
+import           Widgets.Card              (CardExtras (..), tableRowsStyle)
 import           Widgets.Live              (LiveView (..), liveBadge)
 import           Widgets.Live.Helper       (indicatorOf, sessionOf)
 import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
@@ -95,13 +95,19 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
   sessions <- holdUniqDyn (cardSessions extras)
   added <- addedTables (snd <$> sessions)
   let from = fromSessions <$> sessions <*> added
-  rec (box, taps) <- elClass' "div" "live-timing__box" $
+  rec (box, taps) <- elDynAttr' "div" (boxAttrs <$> state) $
         switchHold never =<< dyn (renderState <$> chosen <*> marked <*> grouped <*> from <*> side <*> state)
       changed <- watchBox (_element_raw box)
       fits    <- performEvent (DOM.liftJSM (sideFits (_element_raw box)) <$ changed)
       side    <- holdUniqDyn =<< holdDyn False fits
   pure (out, taps)
   where
+    -- Las filas de la tabla: la cabecera, las de los pilotos y las rayas con texto.
+    boxAttrs (Loaded rows breaks _) =
+      "class" =: "live-timing__box"
+        <> tableRowsStyle (1 + length rows + length [() | Just (BreakKnockedOut _) <- breaks])
+    boxAttrs _ = "class" =: "live-timing__box"
+
     fromSessions (Just viewed, ks@(_ : _)) tables =
       Just (viewed, [(k, rows) | k <- ks, Just rows <- [Map.lookup k tables]])
     fromSessions _ _ = Nothing

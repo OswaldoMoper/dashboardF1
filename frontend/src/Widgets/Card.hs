@@ -1,14 +1,23 @@
+{-# LANGUAGE OverloadedStrings #-}
 -- | Lo que quien monta una tarjeta le pone dentro, sin que la tarjeta sepa qué es: lo que
 -- va junto a su título, lo que va bajo su cabecera, los pilotos que destacan sus filas y
 -- las sesiones que se suman a la que se ve. Lo usan los grupos ('Widgets.Groups').
 module Widgets.Card
   ( CardExtras (..)
+  , tableRowsStyle
   ) where
 
 import           Common.Comparison (GroupPick)
 import           Common.Session (SessionKey)
+import           Data.Map       (Map)
 import           Data.Text      (Text)
-import           Reflex.Dom     (Dynamic)
+import qualified Data.Text      as T
+import           Reflex.Dom     (Dynamic, (=:))
+
+-- | El @style@ con @--filas@, las filas de la tabla contando la cabecera, que el CSS
+-- necesita para repartir el alto que sobra en la tarjeta (2026-11-24 (n)).
+tableRowsStyle :: Int -> Map Text Text
+tableRowsStyle n = "style" =: ("--filas: " <> T.pack (show n))
 
 data CardExtras t m a = CardExtras
   { cardBeside    :: m ()
