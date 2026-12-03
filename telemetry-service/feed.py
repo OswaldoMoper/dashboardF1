@@ -6,6 +6,9 @@ foto, que llega ya capturada (``main._live_snapshot``). No importa FastF1.
 
 from __future__ import annotations
 
+import base64
+import json
+import zlib
 from typing import Any, Dict, List, Optional, Tuple
 
 from convert import _num, _text, _whole
@@ -609,3 +612,39 @@ def _feed_live(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         "rows": _feed_rows(snapshot),
         "stints": _feed_stints(snapshot),
     }
+
+
+def _decode_z(raw: Any) -> Optional[Any]:
+    """Decodifica una carga ``.z`` del feed (base64 de un deflate crudo con JSON dentro).
+    ``None`` ante cualquier fallo.
+    """
+    try:
+        return json.loads(zlib.decompress(base64.b64decode(raw), -zlib.MAX_WBITS))
+    except Exception:
+        return None
+
+
+def _feed_positions(decoded: Any) -> Dict[str, Dict[str, Any]]:
+    """``{coche: {"utc", "status", "x", "y", "z"}}`` con la última lectura de cada coche en
+    ``decoded["Position"]``; ``utc`` son los 19 primeros caracteres de la marca de tiempo.
+    Lo que no tenga la forma esperada se ignora.
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    readings = decoded.get("Position") if isinstance(decoded, dict) else None
+    for reading in readings if isinstance(readings, list) else []:
+        if not isinstance(reading, dict):
+            continue
+        entries = reading.get("Entries")
+        if not isinstance(entries, dict):
+            continue
+        utc = _text(reading.get("Timestamp"))[:19]
+        for car, entry in entries.items():
+            if isinstance(entry, dict):
+                out[str(car)] = {
+                    "utc": utc,
+                    "status": _text(entry.get("Status")),
+                    "x": entry.get("X"),
+                    "y": entry.get("Y"),
+                    "z": entry.get("Z"),
+                }
+    return out

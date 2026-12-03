@@ -11,8 +11,10 @@ from hypothesis import strategies as st
 
 from feed import (
     _LIVE_TOPICS,
+    _decode_z,
     _feed_flags,
     _feed_notices,
+    _feed_positions,
     _feed_race_control,
     _feed_rows,
     _feed_sector_bests,
@@ -440,3 +442,40 @@ def test_una_captura_que_no_es_dict_se_salta():
 
 def test_la_sesion_lleva_siradio():
     assert _feed_session(foto_radio([CAPTURA_RADIO]))["siRadio"] == [RADIO_ESPERADA]
+
+
+# Línea 13 de la grabación de la clasificación de Qatar: carga `Position.z`.
+POSICIONES_Z = (
+    "7ZQ/T8MwEMW/i+e0uj/2nZ2dGSQ6QBFDhTpEiBa1Yary3UmoXZzlmJGyRImUn9753vO7uIfjueu748G1Lxe36T7253738elaR0CyQlyBbjC0LC2EdeKEKHHrGnd36E/d/uzai8Pp8djv+q/x090fNqfd2/v4y5NrV8wSGvc8vgWh8W3rWlWRoXFsUSR0pQQgFgpGKhgUxShXSj1SrSWmlseiFVNNIZhi5LOYBCgYT5i1D9KQT6aJtGBhwshcI+Uhg8Y55i0MMA8piblgfsLMlWAqGImfqUVTDUJRE603SabZiJyxILOIkJoGSDHAJ6mHZMs3hpBDIqq3aNGIeTPHIKlgfLNbJ8w6G0XImCrMVuJN3zAVNfJcY8EMV/JFDXWmFqx7w8jltlWbnFIipm9MfMsk1Qao6ZtO2fgZMsrsvkW7SGLMasFDPWQ01RLnTCr9+ibDMDR/1Z2skROMKVvqbqm7pe6WuvvXdfc6fAM="
+)
+
+
+def test_decode_z_posiciones_reales():
+    decoded = _decode_z(POSICIONES_Z)
+    assert len(decoded["Position"]) == 2
+    primera = decoded["Position"][0]
+    assert primera["Timestamp"] == "2026-11-07T15:36:05.9391168Z"
+    assert primera["Entries"]["1"] == {"Status": "OnTrack", "X": -3365, "Y": -5625, "Z": 7766}
+    assert primera["Entries"]["3"] == {"Status": "OnTrack", "X": -3262, "Y": -6008, "Z": 7760}
+
+
+def test_decode_z_basura_es_none():
+    assert _decode_z("no es base64") is None
+
+
+def test_feed_positions_gana_la_ultima_lectura():
+    decoded = {
+        "Position": [
+            {
+                "Timestamp": "2026-11-07T15:36:05.1Z",
+                "Entries": {"1": {"Status": "OnTrack", "X": 1, "Y": 2, "Z": 3}},
+            },
+            {
+                "Timestamp": "2026-11-07T15:36:06.2Z",
+                "Entries": {"1": {"Status": "OffTrack", "X": 4, "Y": 5, "Z": 6}},
+            },
+        ]
+    }
+    assert _feed_positions(decoded) == {
+        "1": {"utc": "2026-11-07T15:36:06", "status": "OffTrack", "x": 4, "y": 5, "z": 6}
+    }
