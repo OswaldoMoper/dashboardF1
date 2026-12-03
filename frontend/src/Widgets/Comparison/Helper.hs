@@ -15,6 +15,8 @@ module Widgets.Comparison.Helper
   , liveFor
   , gridFor
   , liveEntriesFor
+  , keepExceptions
+  , setException
   , markedRule
   , shownState
   , shownGap
@@ -155,16 +157,33 @@ gridFor :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> [DriverEntry] -> [Drive
 gridFor (Just (_, rows)) _ = liveDrivers rows
 gridFor Nothing grid       = grid
 
--- | La comparación del directo de los dos coches elegidos, cada uno con su vuelta: la
--- regla o su excepción ('Common.Comparison.lapFor').
+-- | La comparación del directo de los coches elegidos, cada uno con su vuelta: la regla
+-- o su excepción ('Common.Comparison.lapFor'). Con menos de dos coches o sin directo,
+-- 'Nothing'.
 liveEntriesFor
-  :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> (Maybe Text, Maybe Text) -> LapChoice
-  -> (Maybe LapChoice, Maybe LapChoice) -> Maybe [LiveEntry]
-liveEntriesFor (Just (s, rows)) (Just r, Just o) rule (a, b) =
-  Just (liveComparison s rows [(r, lapFor offered rule a), (o, lapFor offered rule b)])
+  :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> [Text] -> LapChoice -> [Maybe LapChoice]
+  -> Maybe [LiveEntry]
+liveEntriesFor (Just (s, rows)) cars rule excs
+  | length cars >= 2 =
+      Just (liveComparison s rows (zip cars (map (lapFor offered rule) (excs ++ repeat Nothing))))
   where
     offered = lapChoicesOffered s
 liveEntriesFor _ _ _ _ = Nothing
+
+-- | Las excepciones que siguen valiendo al cambiar los coches (antes, después): la de la
+-- posición i se queda solo si el coche i es el mismo. El resultado mide lo que la lista nueva.
+keepExceptions :: [Text] -> [Text] -> [Maybe LapChoice] -> [Maybe LapChoice]
+keepExceptions before after excs =
+  take (length after)
+    (zipWith3 keep (map Just before ++ repeat Nothing) (map Just after) (excs ++ repeat Nothing))
+  where
+    keep b a e = if b == a then e else Nothing
+
+-- | Pone la excepción (i, elegida) rellenando con 'Nothing'; la que coincide con la regla
+-- marcada no es excepción.
+setException :: LapChoice -> (Int, LapChoice) -> [Maybe LapChoice] -> [Maybe LapChoice]
+setException rule (i, c) excs =
+  take i (excs ++ repeat Nothing) ++ [if c == rule then Nothing else Just c] ++ drop (i + 1) excs
 
 -- | La regla marcada en la cabecera: con FastF1, la más rápida; en directo, la regla si
 -- se ofrece ('Common.Comparison.lapFor').

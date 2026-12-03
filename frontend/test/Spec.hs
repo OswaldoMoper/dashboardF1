@@ -385,17 +385,38 @@ cardSpec = do
 
   describe "liveEntriesFor" $ do
     let live = Just (liveSession raceTable, liveRows raceTable)
-        rules = (Nothing, Nothing)
+        rules = [Nothing, Nothing]
     it "en directo y con los dos coches, uno por coche y en su orden" $
-      map (ceCar . leEntry) <$> C.liveEntriesFor live (Just "4", Just "16") FastestLap rules
+      map (ceCar . leEntry) <$> C.liveEntriesFor live ["4", "16"] FastestLap rules
         `shouldBe` Just ["4", "16"]
 
-    it "sin directo o sin uno de los dos coches, nada" $
-      [ C.liveEntriesFor Nothing (Just "4", Just "16") FastestLap rules
-      , C.liveEntriesFor live (Just "4", Nothing) FastestLap rules
-      , C.liveEntriesFor live (Nothing, Just "16") FastestLap rules
+    it "con tres coches, los tres en su orden; el que no está en las filas, sin vuelta" $
+      fmap (map (\le -> (ceCar (leEntry le), leShown le)))
+        (C.liveEntriesFor live ["16", "4", "1"] FastestLap [])
+        `shouldBe` Just [("16", "sin vuelta"), ("4", "sin vuelta"), ("1", "sin vuelta")]
+
+    it "sin directo o con menos de dos coches, nada" $
+      [ C.liveEntriesFor Nothing ["4", "16"] FastestLap rules
+      , C.liveEntriesFor live ["4"] FastestLap rules
+      , C.liveEntriesFor live [] FastestLap rules
       ]
         `shouldBe` [Nothing, Nothing, Nothing]
+
+  describe "keepExceptions" $ do
+    it "conserva la excepción solo si el coche de esa posición no cambia" $
+      C.keepExceptions ["4", "16", "1"] ["4", "44", "1"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Nothing, Just LastLap]
+
+    it "con la lista nueva más corta, se corta" $
+      C.keepExceptions ["4", "16", "1"] ["4", "16"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Just LastLap]
+
+  describe "setException" $ do
+    it "pone la excepción en su posición rellenando con Nothing" $
+      C.setException FastestLap (2, LastLap) [] `shouldBe` [Nothing, Nothing, Just LastLap]
+
+    it "la que coincide con la regla marcada no es excepción" $
+      C.setException FastestLap (0, FastestLap) [Just LastLap] `shouldBe` [Nothing]
 
   describe "markedRule" $ do
     it "con FastF1, la más rápida, sea cual sea la regla" $

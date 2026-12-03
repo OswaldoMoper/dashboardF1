@@ -140,8 +140,8 @@ import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
-import           Data.Maybe                    (fromMaybe, isJust, isNothing,
-                                                listToMaybe)
+import           Data.Maybe                    (catMaybes, fromMaybe, isJust,
+                                                isNothing, listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
 import           Data.Time.Clock.POSIX         (utcTimeToPOSIXSeconds)
@@ -310,7 +310,7 @@ comparisonWidget blend session live revealed start put extras = mdo
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)
-      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
+      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> (pairList <$> cars) <*> rule <*> (pairExc <$> excs))
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
       excs        <- foldDyn ($) (Nothing, Nothing) $ leftmost
                        [ const (Nothing, Nothing) <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
@@ -366,6 +366,8 @@ comparisonWidget blend session live revealed start put extras = mdo
     controlState _ _ _ _                 = pure never
     got (Got x) = Just x
     got _       = Nothing
+    pairList (r, o) = catMaybes [r, o]
+    pairExc (a, b)  = [a, b]
     -- Un piloto que cambia pierde su excepción.
     clearChanged (r0, o0) (r1, o1) (a, b) = (if r0 == r1 then a else Nothing, if o0 == o1 then b else Nothing)
     -- La que coincide con la regla no es excepción.
