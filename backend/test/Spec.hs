@@ -6693,6 +6693,9 @@ main = hspec $ do
         { rcCategory = "Flag", rcFlag = "BLACK AND WHITE", rcScope = "Driver", rcCar = "51" })
         `shouldBe` KindStewards
 
+    it "messageKind: la blanca y negra que llega solo como texto va a comisarios" $
+      messageKind (aviso 1 "BLACK AND WHITE FLAG FOR CAR 30 (LAW) (15:53:37)") `shouldBe` KindStewards
+
     it "messageKind: la CLEAR de un sector sigue en banderas de sector" $
       messageKind ((aviso 1 "CLEAR IN TRACK SECTOR 21")
         { rcCategory = "Flag", rcFlag = "CLEAR", rcScope = "Sector", rcSector = Just 21 })

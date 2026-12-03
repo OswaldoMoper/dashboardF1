@@ -102,13 +102,15 @@ kindLabel = \case
 
 -- | El tipo de un aviso. Cada regla gana a las de debajo: una vuelta borrada por los
 -- comisarios es 'KindDeleted', y una azul en un sector es 'KindBlue'. Una vuelta
--- devuelta (@REINSTATED@) es 'KindDeleted'; la bandera blanca y negra, 'KindStewards'.
+-- devuelta (@REINSTATED@) es 'KindDeleted'; la bandera blanca y negra, 'KindStewards',
+-- venga en el campo de bandera o solo como texto que empieza por @BLACK AND WHITE FLAG@.
 messageKind :: RaceControl -> MessageKind
 messageKind m
   | any (`T.isInfixOf` rcMessage m) ["DELETED", "REINSTATED"] = KindDeleted
   | rcFlag m == "BLUE"                                       = KindBlue
   | rcCategory m == "Flag" && isJust (rcSector m)            = KindSectorFlag
-  | rcFlag m == "BLACK AND WHITE"                            = KindStewards
+  | rcFlag m == "BLACK AND WHITE"
+      || "BLACK AND WHITE FLAG" `T.isPrefixOf` rcMessage m   = KindStewards
   | any (`T.isInfixOf` rcMessage m) stewardsWords            = KindStewards
   | otherwise                                                = KindRace
   where
