@@ -1,4 +1,4 @@
--- | Los tres layouts fijos de la página (Race Overview, Qualy y Strategy), con sus
+-- | Los cuatro layouts fijos de la página (Race Overview, Qualy, Strategy y Carrera), con sus
 -- rectángulos en 1/120 del lienzo. Viven en @common@ para que @backend-test@ pruebe
 -- estos y no una copia.
 module Common.FixedLayouts
@@ -6,6 +6,7 @@ module Common.FixedLayouts
   , raceOverview
   , qualy
   , strategy
+  , race
   ) where
 
 import           Common.Types (Layout (..), LayoutId (..), WidgetConfig (..),
@@ -95,5 +96,27 @@ strategy = Layout
   , widgets  =
       [ cfg (WidgetId "strategy-live-timing") LiveTiming   ( 0, 0, 60, 120)
       , cfg (WidgetId "tyre-strategy")        TyreStrategy (60, 0, 60, 120)
+      ]
+  }
+
+-- | Layout «Carrera» (2026-11-30 (h)): live timing a la izquierda y, a la derecha, el control
+-- de carrera arriba y el tiempo debajo.
+--
+-- > 0            60           120
+-- > ┌────────────┬────────────┐  0
+-- > │            │ race-contr │
+-- > │            ├────────────┤ 40
+-- > │ live-timing│            │
+-- > │            │  weather   │
+-- > │            │            │
+-- > └────────────┴────────────┘ 120
+race :: Layout
+race = Layout
+  { layoutId = LayoutId "race"
+  , layoutGroups = []
+  , widgets  =
+      [ cfg (WidgetId "race-live-timing") LiveTiming     ( 0,  0, 60, 120)
+      , cfg (WidgetId "race-control")     RaceControlLog (60,  0, 60,  40)
+      , cfg (WidgetId "weather")          TrackWeather   (60, 40, 60,  80)
       ]
   }

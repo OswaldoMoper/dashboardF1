@@ -34,10 +34,15 @@ import           Common.Types                (ComparisonEntry (..),
                                               TelemetryGap (..), UpNext (..),
                                               WidgetConfig (..), WidgetId (..),
                                               WidgetType (..), emptyLiveRow)
+import           Common.RaceControl          (MessageKind (..), RaceControl (..))
 import           Common.TyreStrategy         (SetRow, setRows)
+import           Common.Weather              (Gauge (..), Plot (..),
+                                              Weather (..), WeatherReading (..),
+                                              plots)
 import           Data.List                   (nub)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (isJust)
+import qualified Data.Set                    as Set
 import qualified Data.Text                   as T
 import           Test.Hspec
 import           Test.QuickCheck
@@ -45,17 +50,23 @@ import           Test.QuickCheck
 import qualified Client.Helper               as CH
 import qualified Pages.Dashboard.Helper      as D
 import qualified Widgets.Comparison.Helper   as C
+import qualified Widgets.Fetched.Helper      as F
 import qualified Widgets.Historical.Helper   as H
 import           Widgets.Live.Helper         (indicatorOf, liveAside,
                                               missingTitle, sessionOf, stateOf)
 import qualified Widgets.LiveTiming.Helper   as LT
+import qualified Widgets.RaceControl.Helper  as RC
 import qualified Widgets.TyreStrategy.Helper as TS
+import qualified Widgets.Weather.Helper      as W
 
 main :: IO ()
 main = hspec $ do
   comparisonSpec
   liveTimingSpec
   tyreStrategySpec
+  raceControlSpec
+  fetchedSpec
+  weatherSpec
   liveSpec
   historicalSpec
   dashboardSpec
@@ -538,6 +549,121 @@ tyreStrategySpec = describe "Widgets.TyreStrategy.Helper.tyreStateOf" $ do
       let p = pollWith (fromFeed raceTable <$ shownFlag shown) failed
        in TS.tyreStateOf False (p True) === TS.tyreStateOf False (p False)
 
+raceControlSpec :: Spec
+raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
+  let msg at text = RaceControl at "Other" text "" "Track" Nothing "" Nothing "" ""
+      sector at   = (msg at "YELLOW IN TRACK SECTOR 4") {rcCategory = "Flag", rcFlag = "YELLOW", rcSector = Just 4}
+      every       = Set.fromList [minBound .. maxBound]
+
+  it "raceControlViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
+    RC.raceControlViewOf every Nothing F.Pending `shouldBe` RC.Loading
+    RC.raceControlViewOf every Nothing F.Failed `shouldBe` RC.Broken
+
+  it "raceControlViewOf: ninguno en la sesión, o ninguno hasta el corte, es NoMessages" $ do
+    RC.raceControlViewOf every Nothing (F.Got []) `shouldBe` RC.NoMessages
+    RC.raceControlViewOf every (Just 9) (F.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
+
+  it "raceControlViewOf: los hay pero ninguno de los tipos elegidos es AllHidden, no NoMessages" $
+    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing (F.Got [sector 10])
+      `shouldBe` RC.AllHidden
+
+  it "raceControlViewOf: lo más nuevo arriba, hasta el corte incluido" $
+    RC.raceControlViewOf every (Just 20) (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
+      `shouldBe` RC.Messages [msg 20 "B", msg 10 "A"]
+
+fetchedSpec :: Spec
+fetchedSpec = describe "Widgets.Fetched.Helper" $ do
+  it "fetchStep: otra sesión vuelve a Pending; un fallo con algo llegado lo conserva" $ do
+    F.fetchStep F.Restart (F.Got [1 :: Int]) `shouldBe` F.Pending
+    F.fetchStep (F.Arrived Nothing) (F.Got [1 :: Int]) `shouldBe` F.Got [1]
+    F.fetchStep (F.Arrived Nothing) (F.Pending :: F.Fetched [Int]) `shouldBe` F.Failed
+    F.fetchStep (F.Arrived (Just [])) (F.Got [1 :: Int]) `shouldBe` F.Got []
+
+  it "delayCutoff: sin retraso no corta; con él, la hora menos el retraso" $ do
+    F.delayCutoff 0 1000 `shouldBe` Nothing
+    F.delayCutoff 41 1000 `shouldBe` Just 959
+
+  it "sessionLabel: el gran premio y la sesión; sin sesión, nada" $
+    F.sessionLabel Nothing `shouldBe` ""
+
+weatherSpec :: Spec
+weatherSpec = describe "Widgets.Weather.Helper" $ do
+  let reading = WeatherReading (Just 24) (Just 30) (Just 40) (Just 1000) (Just 1) (Just 90) (Just False)
+      at t    = Weather {weAt = t, weReading = reading}
+      temperature = Plot "Temperatura" "°C" [GaugeAir, GaugeTrack]
+      humidity    = Plot "Humedad" "%" [GaugeHumidity]
+
+  it "weatherViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
+    W.weatherViewOf Nothing F.Pending `shouldBe` W.Loading
+    W.weatherViewOf Nothing F.Failed `shouldBe` W.Broken
+
+  it "weatherViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoReadings" $ do
+    W.weatherViewOf Nothing (F.Got []) `shouldBe` W.NoReadings
+    W.weatherViewOf (Just 9) (F.Got [at 10]) `shouldBe` W.NoReadings
+
+  it "weatherViewOf: hasta el corte incluido, de la más vieja a la más nueva y sin las falsas" $
+    W.weatherViewOf (Just 30) (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
+      `shouldBe` W.Readings [(at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20 `withTrack` Nothing, at 30 `withTrack` Just 30]
+
+  it "readingsOf: las que se enseñan; cargando, con fallo o sin ninguna, nada" $ do
+    W.readingsOf (W.Readings [at 10, at 20]) `shouldBe` [at 10, at 20]
+    map W.readingsOf [W.Loading, W.Broken, W.NoReadings] `shouldBe` [[], [], []]
+
+  it "newestAt: la hora más nueva que llegó; sin ninguna, nada" $ do
+    W.newestAt (F.Got [at 20, at 40, at 30]) `shouldBe` Just 40
+    W.newestAt (F.Got []) `shouldBe` Nothing
+    W.newestAt F.Pending `shouldBe` Nothing
+
+  it "timeSpan: la primera y la última hora" $ do
+    W.timeSpan [at 20, at 40, at 30] `shouldBe` (20, 40)
+    W.timeSpan [] `shouldBe` (0, 0)
+
+  it "plotHeight: 120 la temperatura, 64 las demás" $
+    map W.plotHeight plots `shouldBe` [120, 64, 64, 64]
+
+  it "xAt: la primera hora tras el margen izquierdo, la última antes del derecho; con una sola, a la izquierda" $ do
+    W.xAt 164 (0, 100) 0 `shouldBe` W.padLeft
+    W.xAt 164 (0, 100) 100 `shouldBe` 164 - W.padRight
+    W.xAt 164 (0, 100) 50 `shouldBe` 104
+    W.xAt 164 (5, 5) 5 `shouldBe` W.padLeft
+
+  it "xAt: dentro de los márgenes y creciente con la hora" $ property $ \(Positive a, Positive b) ->
+    let ts = [0, a, a + b]
+        xs = map (W.xAt 500 (0, a + b)) ts
+    in and (zipWith (<=) xs (drop 1 xs)) && all (\x -> x >= W.padLeft && x <= 500 - W.padRight) xs
+
+  it "yAt: el alto del rango a 8 px de arriba, el bajo a 8 px de abajo" $ do
+    W.yAt 64 (10, 20) 20 `shouldBe` 8
+    W.yAt 64 (10, 20) 10 `shouldBe` 56
+    W.yAt 64 (10, 20) 15 `shouldBe` 32
+
+  it "linePoints: en escalón, en px de la caja" $
+    W.linePoints (164, 116) (0, 100) (10, 20) [(0, 10), (100, 20)]
+      `shouldBe` "54.0,108.0 154.0,108.0 154.0,8.0"
+
+  it "lineLabel: el nombre en la de varias líneas, la unidad en la de una; con un decimal" $ do
+    W.lineLabel temperature GaugeAir 23.84 `shouldBe` "Aire 23.8"
+    W.lineLabel humidity GaugeHumidity 39.5 `shouldBe` "% 39.5"
+
+  it "rangeLabel: la cifra sin decimales y su unidad" $
+    W.rangeLabel "°C" 51.2 `shouldBe` "51 °C"
+
+  it "axisTicks: cinco horas repartidas; con una sola hora, una" $ do
+    W.axisTicks (0, 400) `shouldBe` [0, 100, 200, 300, 400]
+    W.axisTicks (5, 5) `shouldBe` [5]
+
+  it "tickAnchor: la última hora termina el texto; el resto, centrado" $ do
+    W.tickAnchor (0, 400) 400 `shouldBe` "end"
+    W.tickAnchor (0, 400) 0 `shouldBe` "middle"
+    W.tickAnchor (0, 400) 200 `shouldBe` "middle"
+    W.tickAnchor (5, 5) 5 `shouldBe` "middle"
+
+  it "tickLabel: HH:MM con el desfase" $ do
+    W.tickLabel 0 3600 `shouldBe` "01:00"
+    W.tickLabel (-21600) 0 `shouldBe` "18:00"
+  where
+    withTrack w x = w {weReading = (weReading w) {wrTrackTemp = x}}
+
 liveSpec :: Spec
 liveSpec = describe "Widgets.Live.Helper" $ do
   describe "sessionOf" $ do
@@ -680,6 +806,7 @@ baseSession =
     , siName       = "Race"
     , siMeeting    = "Spanish Grand Prix"
     , siCircuit    = Nothing
+    , siGmtOffset  = Nothing
     , siState      = Nothing
     , siLaps       = Nothing
     , siClock      = Nothing

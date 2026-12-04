@@ -98,6 +98,8 @@ rowTitle = \case
   TyreStrategy     -> Just "Tyre Strategy"
   HistoricalStats  -> Just "Pilotos"
   ConstructorStats -> Nothing
+  RaceControlLog   -> Just "Control de carrera"
+  TrackWeather     -> Nothing
   Custom           -> Nothing
 
 -- | Dónde está el botón que abrió algo, y cuánto mide la ventana, en px.

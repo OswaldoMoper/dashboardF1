@@ -7,8 +7,8 @@
 -- La pantalla no monta widgets hardcodeados: se **deriva de un 'Layout'**
 -- ('Common.Types'). 'renderWidget' despacha por
 -- 'widgetType' a los widgets existentes ('liveTimingWidget' \/ 'comparisonWidget' \/ …) y
--- da un placeholder para los tipos aún no implementados. Tres botones conmutan entre
--- tres 'Layout' fijos ('raceOverview' \/ 'qualy' \/ 'strategy') sosteniendo un
+-- da un placeholder para los tipos aún no implementados. Cuatro botones conmutan entre
+-- cuatro 'Layout' fijos ('raceOverview' \/ 'qualy' \/ 'strategy' \/ 'race') sosteniendo un
 -- @Dynamic t Layout@; todos se montan una vez, cada uno en su capa, y los inactivos se ocultan
 -- ('layer'). Único consumidor de
 -- 'Layout'\/'WidgetConfig'\/'WidgetType'\/'WidgetParams'\/'WidgetId'.
@@ -35,7 +35,8 @@ import           Common.Carry                 (Board (..), Grip (..),
                                                 Hand (..), Scene (..), boardOf,
                                                 scene, stepBoard)
 import           Common.ComparisonCard         (CardControl, defaultControl)
-import           Common.FixedLayouts           (qualy, raceOverview, strategy)
+import           Common.FixedLayouts           (qualy, race, raceOverview,
+                                                strategy)
 import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
 import           Common.Layout                 (slotStyle)
@@ -50,9 +51,10 @@ import           Common.Session                (SeasonRace (..),
                                                 SeasonSession (..),
                                                 SessionKey (..),
                                                 SessionPick (..),
+                                                fetchedSession,
                                                 latestStartedKey, queryWith,
-                                                renderSessionKey,
-                                                rollingKey, selectorLabel,
+                                                renderSessionKey, rollingKey,
+                                                selectorLabel,
                                                 selectorRaces, sessionCodeText,
                                                 sessionFromUrl)
 import           Common.Shown                  (Kept (..), Poll (..),
@@ -75,7 +77,6 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 pieceSeparator, pieceWord,
                                                 sessionTitle, shownClock,
                                                 shownNext, tickClock)
-import           Control.Exception             (SomeException, try)
 import           Control.Monad                 (forM_, when)
 import           Control.Monad.IO.Class        (liftIO)
 import           Data.IORef                    (IORef, newIORef, readIORef,
@@ -105,20 +106,19 @@ import qualified GHCJS.DOM.Location            as Location (getHref,
                                                             getPathname,
                                                             getSearch)
 import qualified GHCJS.DOM.MouseEvent          as Mouse (getAltKey, getButton)
-import qualified GHCJS.DOM.Storage             as Storage (getItem, setItem)
 import qualified GHCJS.DOM.Types               as DOM (Element (..),
                                                        HTMLElement (..),
                                                        History, JSVal,
                                                        MouseEvent (..),
                                                        uncheckedCastTo)
 import qualified GHCJS.DOM.Window              as Window (getHistory,
-                                                          getLocalStorage,
                                                           getLocation)
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
 import           Pages.Dashboard.Helper        (slotAttrs)
 import           Reflex.Dom
+import           Stored                        (readStored, writeStored)
 import           Widgets.Card                  (CardExtras (..))
 import           Widgets.Comparison            (comparisonWidget)
 import           Widgets.Groups                (GroupContext (..), cardExtras,
@@ -131,7 +131,9 @@ import           Widgets.Live                  (LiveView (..), chosenPoll,
 import           Widgets.Live.Helper           (liveAside, missingTitle,
                                                 sessionOf)
 import           Widgets.LiveTiming            (liveTimingWidget)
+import           Widgets.RaceControl           (raceControlWidget)
 import           Widgets.TyreStrategy          (tyreStrategyWidget)
+import           Widgets.Weather               (weatherBand, weatherWidget)
 
 -- | Pantalla del dashboard: la cabecera —título y conmutación de layouts—, la
 -- __banda de sesión__ y el __lienzo__ con los dos layouts, cada widget en su
@@ -161,6 +163,11 @@ import           Widgets.TyreStrategy          (tyreStrategyWidget)
 -- __La sesión sale de la dirección__ (@?sesion=@): al abrir, cada vez que el navegador
 -- vuelve atrás o adelante ('addressChanges') y al elegirla en la banda, que la escribe en
 -- el historial ('pushAddress'); un paso que no la cambia no la vuelve a pedir.
+--
+-- __La temporada (@\/api\/season@) y la sesión que rueda se leen aquí__, una vez para el
+-- selector y para «Control de carrera», «Tiempo» y el tiempo de la banda: esos tres piden
+-- 'Common.Session.fetchedSession' y, elegida la que rueda, se ven como el directo, con su
+-- diferido.
 dashboardPage :: MonadWidget t m => m ()
 dashboardPage = divClass "page page--dashboard" $ mdo
   toggleClick <- headerToggle
@@ -178,9 +185,14 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     performEvent_ (liftJSM (setAddress History.replaceState (delayQuery initial)) <$ pb)
   poll        <- livePoll
   chosenP     <- chosenPoll session
-  restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy]
+  restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy, race]
   let unfit l = lookup l restored == Just Unfit
-  (layoutDyn, live, edit, picked, blend) <- divClass "top-bar" $ do
+  asked       <- fetchJson (seasonPath <$ pb)
+  season      <- holdDyn [] (fromMaybe [] <$> asked)
+  start       <- liftIO getCurrentTime
+  minute      <- tickLossyFromPostBuildTime 60
+  now         <- holdDyn (seconds start) (seconds . _tickInfo_lastUTC <$> minute)
+  (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ do
     (active, delay, blendNow, editing) <-
       dashboardHeader initial (blendOnOpen savedBlend) (isJust <$> session) openDyn unfit shownAtFactory anyMoved
         shownGroupCount
@@ -188,11 +200,15 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
     delayed <- delayedLive never delay poll
     chosenV <- delayedLive (() <$ updated session) (constDyn 0) chosenP
-    let shown = shownView session delayed chosenV
-    p <- sessionBand openDyn session (lvPoll delayed) (lvPoll shown) (lvAge shown)
-    pure (active, shown, editing, p, blendNow)
+    liveKey <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> lvPoll delayed))
+    fetched <- holdUniqDyn (fetchedSession <$> session <*> liveKey)
+    let shown       = shownView session delayed chosenV
+        fetchedLive = shownView fetched delayed chosenV
+    p <- sessionBand openDyn session now season liveKey (lvPoll delayed) (lvPoll shown) (lvAge shown)
+           fetched fetchedLive
+    pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
   layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
-    mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live layoutDyn edit l r) restored
+    mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit l r) restored
   let ofActive none pick =
         (\l vs -> fromMaybe none (lookup (layoutId l) vs))
           <$> layoutDyn <*> traverse (\(i, out) -> (,) i <$> pick out) layers
@@ -201,6 +217,9 @@ dashboardPage = divClass "page page--dashboard" $ mdo
       anyMoved = or <$> traverse (layerMoved . snd) layers
   pure ()
   where
+    seconds :: UTCTime -> Int
+    seconds = floor . utcTimeToPOSIXSeconds
+
     -- __El lienzo dice si la cabecera está plegada y si se está editando__, para
     -- quien necesite saberlo desde la hoja de estilos. Lo plegado hoy no lo lee
     -- nadie: lo leía la muesca de la esquina, y la banda se la quitó de encima al
@@ -361,14 +380,21 @@ delayField initial chosen = elDynClass "label" (fieldClass <$> chosen) $ mdo
 -- está vacío, para que sin él la banda no cambie.
 --
 -- __El título es el selector__ ('sessionPicker'): devuelve cada sesión que se elige en él.
+-- Le pasa la hora (segundos desde 1970, al minuto), la temporada y la que rueda.
 --
 -- Con una sesión elegida y el directo rodando, el aviso «● EN DIRECTO: … [Volver]» ocupa el
 -- sitio de la cuenta atrás (2026-11-13 (l); 'Widgets.Live.Helper.liveAside'), leído de
 -- @live@, el directo con su diferido. «Volver» se devuelve como «Ahora» ('Nothing').
+--
+-- Tras el estado, el tiempo de la pista ('Widgets.Weather.weatherBand') de la sesión que
+-- pide «Tiempo» (@fetched@, 'Common.Session.fetchedSession') con su directo y su diferido
+-- (@fetchedLive@).
 sessionBand :: MonadWidget t m
-            => Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
-            -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int) -> m (Event t (Maybe SessionKey))
-sessionBand openDyn session live poll lag = mdo
+            => Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int -> Dynamic t [SeasonRace]
+            -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
+            -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int)
+            -> Dynamic t (Maybe SessionKey) -> LiveView t -> m (Event t (Maybe SessionKey))
+sessionBand openDyn session instant season liveKey live poll lag fetched fetchedLive = mdo
   tick    <- tickLossyFromPostBuildTime 1
   day     <- localTimeOfDay tick
   let arrived = sessionOf <$> ffilter (isJust . landed) (updated poll)
@@ -390,9 +416,10 @@ sessionBand openDyn session live poll lag = mdo
       restartText = (\d -> fmap (countdownText d)) <$> day <*> restart
   asCard  <- toggle True lookClick
   (lookClick, picked) <- elDynClass "div" (bandClass <$> openDyn <*> asCard) $ do
-    p <- sessionPicker session live title
+    p <- sessionPicker session instant season liveKey title
     elDynAttr "span" (missingAttrs <$> missing) $ dynText missing
     sessionState reading track restartText (keptStale <$> kept) age
+    weatherBand fetched fetchedLive
     elDynAttr "span" (shownUnless "session-band__next" . isJust <$> aside) $
       dynText (bandRight <$> day <*> next <*> laps <*> clock)
     back <- elDynAttr "span" (shownUnless "session-band__live" . isNothing <$> aside) $ do
@@ -435,22 +462,16 @@ sessionBand openDyn session live poll lag = mdo
       | otherwise = "Ver como tarjeta"
 
 -- | El selector de sesión: el título de la banda como botón y, al pulsarlo, la lista por
--- gran premio de la temporada (@\/api\/season@, pedida una vez al montarse), con «Ahora»
+-- gran premio de la temporada @season@ a la hora @instant@ (segundos desde 1970), con «Ahora»
 -- arriba (2026-11-17 (o)). Devuelve cada elección: 'Nothing' es «Ahora», sin sesión elegida.
 -- La lista se cierra al elegir, con Escape y al pulsar fuera de ella.
 --
--- La sesión que rueda en @live@, el directo con su diferido ('Common.Session.rollingKey'),
+-- La sesión que rueda, @liveKey@ ('Common.Session.rollingKey' del directo con su diferido),
 -- lleva «●», y elegirla es elegir «Ahora». La lista solo se vuelve a montar cuando cambia.
 sessionPicker :: MonadWidget t m
-              => Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t Text
-              -> m (Event t (Maybe SessionKey))
-sessionPicker session live title = elClass "div" "session-band__picker" $ mdo
-  pb      <- getPostBuild
-  asked   <- fetchJson (seasonPath <$ pb)
-  season  <- holdDyn [] (fromMaybe [] <$> asked)
-  start   <- liftIO getCurrentTime
-  minute  <- tickLossyFromPostBuildTime 60
-  now     <- holdDyn (seconds start) (seconds . _tickInfo_lastUTC <$> minute)
+              => Dynamic t (Maybe SessionKey) -> Dynamic t Int -> Dynamic t [SeasonRace]
+              -> Dynamic t (Maybe SessionKey) -> Dynamic t Text -> m (Event t (Maybe SessionKey))
+sessionPicker session instant season liveKey title = elClass "div" "session-band__picker" $ mdo
   (btn, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "session-band__pick") $
                 dynText ((<> " ▾") <$> (selectorLabel <$> title <*> session <*> season))
   outside <- clicksOutside ".session-band__picker"
@@ -462,17 +483,13 @@ sessionPicker session live title = elClass "div" "session-band__picker" $ mdo
     elClass "p" "session-band__season" $ dynText (heading <$> season)
     (ahora, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "session-band__now") $
                     text "Ahora (lo último y el directo)"
-    liveKey <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> live))
-    races   <- holdUniqDyn (selectorRaces <$> now <*> session <*> liveKey <*> season)
+    races   <- holdUniqDyn (selectorRaces <$> instant <*> session <*> liveKey <*> season)
     rows <- switchHold never =<< dyn (raceList <$> races)
     elClass "p" "session-band__legend" $
       text "rojo lleno = la elegida · ● = en directo · gris = aún no se ha corrido"
     pure (leftmost [Nothing <$ domEvent Click ahora, rows])
   pure picked
   where
-    seconds :: UTCTime -> Int
-    seconds = floor . utcTimeToPOSIXSeconds
-
     panelAttrs o = "class" =: "session-band__panel" <> (if o then mempty else "hidden" =: "")
 
     heading races = case concatMap raceSessions races of
@@ -681,9 +698,10 @@ sessionClock tick served = do
 -- Fuera de la edición, lo que se turna en Lap Comparison se guarda al momento, salvo si
 -- lo guardado no encajó: eso espera al siguiente «Terminar».
 layer :: MonadWidget t m
-      => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> Dynamic t Layout -> Edit t -> Layout -> Restored
+      => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
+      -> Dynamic t Layout -> Edit t -> Layout -> Restored
       -> m (LayerState t)
-layer blend session live layoutDyn edit l restored = mdo
+layer blend session live polled layoutDyn edit l restored = mdo
   active <- holdUniqDyn (((== layoutId l) . layoutId) <$> layoutDyn)
   let revealed = () <$ ffilter id (updated active)
       held     = isJust . boardCarry <$> board
@@ -719,7 +737,7 @@ layer blend session live layoutDyn edit l restored = mdo
         , gcRounds  = rounds
         }
   (layerEl, (presses, turns, groupEdits)) <- elDynClass' "div" (layerClass <$> active) $ do
-    outs <- mapM (\w -> slot blend session live revealed (controlOf w startControls) (putControl w) ctx shown w) (widgets l)
+    outs <- mapM (\w -> slot blend session live polled revealed (controlOf w startControls) (putControl w) ctx shown w) (widgets l)
     targetOutline shown
     pure ( leftmost [p | (p, _, _) <- outs]
          , mconcat [t | (_, t, _) <- outs]
@@ -787,24 +805,6 @@ readSaved l = restoreLayout (widgets l) <$> readStored (savedKey (layoutId l))
 -- | Guarda en el navegador lo que se ve de un layout. Si no deja escribir, no pasa nada.
 writeSaved :: Layout -> Shown -> JSM ()
 writeSaved l = writeStored (savedKey (layoutId l)) . saveLayout
-
--- | Lo guardado en el navegador con esa clave. Si no deja leer, como si no hubiera nada.
-readStored :: Text -> JSM (Maybe Text)
-readStored key = either unreadable id <$> try (do
-  storage <- Window.getLocalStorage =<< DOM.currentWindowUnchecked
-  Storage.getItem storage key)
-  where
-    unreadable :: SomeException -> Maybe Text
-    unreadable _ = Nothing
-
--- | Guarda en el navegador ese valor con esa clave. Si no deja escribir, no pasa nada.
-writeStored :: Text -> Text -> JSM ()
-writeStored key content = either unwritable pure =<< try (do
-  storage <- Window.getLocalStorage =<< DOM.currentWindowUnchecked
-  Storage.setItem storage key content)
-  where
-    unwritable :: SomeException -> JSM ()
-    unwritable _ = pure ()
 
 -- | Dónde y por dónde aprieta el botón izquierdo sobre la tarjeta en edición, en px
 -- de la ventana: por el título o por la esquina ◢. Los controles del título
@@ -885,15 +885,16 @@ targetOutline shown =
 --
 -- Devuelve también cada cambio de grupos que se pide desde su fila, con su id.
 slot :: MonadWidget t m
-     => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> Event t () -> CardControl -> Event t CardControl
+     => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
+     -> Event t () -> CardControl -> Event t CardControl
      -> GroupContext t -> Dynamic t Scene -> WidgetConfig
      -> m (Event t (WidgetId, Grip, (Double, Double)), Event t (Map WidgetId CardControl), Event t (WidgetId, GroupEdit))
-slot blend session live revealed control put ctx shown wc = do
+slot blend session live polled revealed control put ctx shown wc = do
   attrs  <- holdUniqDyn (slotAttrs wc <$> shown)
   let extras = maybe (CardExtras blank (pure never) (constDyn []) (constDyn (Nothing, [])) (constDyn [])) (\title -> cardExtras title (widgetId wc) ctx)
                  (rowTitle (widgetType wc))
   (e, (turns, edits)) <- elDynAttr' "div" attrs $ do
-    t <- renderWidget blend session live revealed control put extras wc
+    t <- renderWidget blend session live polled revealed control put extras wc
     divClass "widget-slot__grip" $ text "◢"
     pure t
   grabs  <- slotPresses (DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e))
@@ -929,19 +930,21 @@ layoutSwitcher unfit atFactoryNow movedNow groupsNow = divClass "layout-switcher
   let entering = () <$ ffilter id (updated editing)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
-  open  <- holdDyn True (False <$ leftmost [overviewClose, qualyClose, strategyClose])
-  hover <- holdDyn False (leftmost [overviewHover, qualyHover, strategyHover])
+  open  <- holdDyn True (False <$ leftmost [overviewClose, qualyClose, strategyClose, raceClose])
+  hover <- holdDyn False (leftmost [overviewHover, qualyHover, strategyHover, raceHover])
   let shown = (&&) <$> noted <*> ((||) <$> open <*> hover)
-      names = [name | (l, name) <- [(raceOverview, "Race Overview"), (qualy, "Qualy"), (strategy, "Strategy")], unfit l]
-      holder = listToMaybe (filter unfit [raceOverview, qualy, strategy])
+      names = [name | (l, name) <- [(raceOverview, "Race Overview"), (qualy, "Qualy"), (strategy, "Strategy"), (race, "Carrera")], unfit l]
+      holder = listToMaybe (filter unfit [raceOverview, qualy, strategy, race])
       item l = layoutButton noted shown (unfit l) (holder == Just l) (unfitNote names)
   (overviewClick, overviewHover, overviewClose) <- item raceOverview "Race Overview"
   (qualyClick, qualyHover, qualyClose)          <- item qualy "Qualy"
   (strategyClick, strategyHover, strategyClose) <- item strategy "Strategy"
+  (raceClick, raceHover, raceClose)             <- item race "Carrera"
   active <- holdDyn raceOverview $ leftmost
     [ raceOverview <$ overviewClick
     , qualy        <$ qualyClick
     , strategy     <$ strategyClick
+    , race         <$ raceClick
     ]
   (editing, finish) <- editToggle cancel
   magnet <- magnetToggle editing cancel
@@ -1067,7 +1070,7 @@ editToggle cancel = mdo
       | otherwise = "✎ Editar layout"
 
 -- | Despacha una 'WidgetConfig' a su widget según 'widgetType'. Total sobre los
--- __siete__ constructores de 'WidgetType'; los aún no implementados caen en un
+-- __ocho__ constructores de 'WidgetType'; los aún no implementados caen en un
 -- placeholder (no @error@ parcial). 'params' no se consume todavía.
 --
 -- 'HistoricalStats' y 'ConstructorStats' son dos ramas desde 2026-08-26, una por
@@ -1076,7 +1079,7 @@ editToggle cancel = mdo
 -- __solo bajo GHCJS__ (@-Wall@ del paquete @frontend@).
 --
 -- __El refresco del directo, el aviso de que la capa se enseña, lo de Lap Comparison
--- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las siete ramas y
+-- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las ocho ramas y
 -- cada uno lo usa una__, por la misma razón por la que el rectángulo no lo lleva el
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
@@ -1085,15 +1088,21 @@ editToggle cancel = mdo
 -- @extras@ es lo que los grupos le ponen a la tarjeta ('Widgets.Groups.cardExtras'): los
 -- puntos, la fila bajo la cabecera y lo que destaca; lo que pide la fila se devuelve junto a
 -- lo demás. Constructores no lo monta.
+--
+-- «Control de carrera» y «Tiempo» no reciben @session@ ni @live@ sino el par que les da la
+-- página: la sesión de 'Common.Session.fetchedSession' y lo que se ve con ella.
 renderWidget :: MonadWidget t m
-             => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> Event t () -> CardControl -> Event t CardControl
+             => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
+             -> Event t () -> CardControl -> Event t CardControl
              -> CardExtras t m (Event t GroupEdit) -> WidgetConfig -> m (Event t CardControl, Event t GroupEdit)
-renderWidget blend session live revealed control put extras wc = case widgetType wc of
+renderWidget blend session live (fetched, fetchedLive) revealed control put extras wc = case widgetType wc of
   LiveTiming       -> (,) never <$> liveTimingWidget session live extras
   LapComparison    -> comparisonWidget blend session live revealed control put extras
   TyreStrategy     -> (,) never <$> tyreStrategyWidget session live extras
   HistoricalStats  -> (,) never <$> driverStatsWidget session extras
   ConstructorStats -> (never, never) <$ constructorStatsWidget session
+  RaceControlLog   -> (,) never <$> raceControlWidget fetched fetchedLive extras
+  TrackWeather     -> (never, never) <$ weatherWidget fetched fetchedLive
   Custom           -> (never, never) <$ placeholderWidget "Custom"
 
 -- | Widget aún no disponible: recuadro con etiqueta del tipo.

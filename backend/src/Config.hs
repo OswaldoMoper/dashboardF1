@@ -29,6 +29,7 @@ data Config = Config
   , cfgPublicApiTimeout :: Int   -- ^ PUBLIC_API_TIMEOUT: segundos de espera por intento en OpenF1/Jolpica (default 5)
   , cfgOpenF1Log        :: Bool     -- ^ OPENF1_LOG: con cualquier valor no vacío, una línea por cada petición a OpenF1 y no solo por sus fallos
   , cfgOpenF1Brake      :: MVar [UTCTime] -- ^ las horas de las últimas salidas a OpenF1, la más reciente primero ('Handler.OpenF1.Helper.brakeWait')
+  , cfgWeatherDir       :: FilePath -- ^ WEATHER_DIR: dónde se guarda el tiempo del directo, un fichero por sesión (default @.weather-history@, relativo a donde corre el backend)
   }
 
 -- | Lo que la línea de arranque del backend dice tras su instante, y antes del puerto.
@@ -47,6 +48,7 @@ loadConfig = do
   mtout  <- lookupEnv "TELEMETRY_TIMEOUT"
   mptout <- lookupEnv "PUBLIC_API_TIMEOUT"
   mlog   <- lookupEnv "OPENF1_LOG"
+  mwdir  <- lookupEnv "WEATHER_DIR"
   brake  <- newMVar []
   pure
     Config
@@ -65,7 +67,14 @@ loadConfig = do
       , cfgPublicApiTimeout = fromMaybe 5 (mptout >>= readMaybe)
       , cfgOpenF1Log = openF1Log mlog
       , cfgOpenF1Brake = brake
+      , cfgWeatherDir = weatherDir mwdir
       }
+
+-- | El directorio del tiempo a partir de @WEATHER_DIR@. Vacía cuenta como no definida,
+-- igual que en 'telemetrySocket'.
+weatherDir :: Maybe String -> FilePath
+weatherDir (Just dir) | not (null dir) = dir
+weatherDir _                           = ".weather-history"
 
 -- | El socket del microservicio a partir de @TELEMETRY_SOCKET@. Vacía cuenta como no
 -- definida, y entonces el backend habla por TCP.

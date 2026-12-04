@@ -43,3 +43,11 @@ def _text(value: Any) -> str:
         return ""
     text = str(value)
     return "" if text == "None" else text
+
+
+def _whole(value: Any) -> Optional[int]:
+    """Un entero del feed o de FastF1 (``Lap``, ``Sector``), o ``None`` si falta o no lo es."""
+    number = _num(value)
+    if number is None or not number.is_integer():
+        return None
+    return int(number)

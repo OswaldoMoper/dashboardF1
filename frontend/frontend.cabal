@@ -23,9 +23,13 @@ executable frontend
         Client.Helper
         Pages.Dashboard
         Pages.Dashboard.Helper
+        Stored
         Widgets.Card
+        Widgets.Checks
         Widgets.Comparison
         Widgets.Comparison.Helper
+        Widgets.Fetched
+        Widgets.Fetched.Helper
         Widgets.Groups
         Widgets.Historical
         Widgets.Historical.Helper
@@ -33,8 +37,12 @@ executable frontend
         Widgets.Live.Helper
         Widgets.LiveTiming
         Widgets.LiveTiming.Helper
+        Widgets.RaceControl
+        Widgets.RaceControl.Helper
         Widgets.TyreStrategy
         Widgets.TyreStrategy.Helper
+        Widgets.Weather
+        Widgets.Weather.Helper
     build-depends:
         base        >= 4.14 && < 5
       , aeson
@@ -68,10 +76,13 @@ test-suite frontend-test
         Client.Helper
         Pages.Dashboard.Helper
         Widgets.Comparison.Helper
+        Widgets.Fetched.Helper
         Widgets.Historical.Helper
         Widgets.Live.Helper
         Widgets.LiveTiming.Helper
+        Widgets.RaceControl.Helper
         Widgets.TyreStrategy.Helper
+        Widgets.Weather.Helper
     build-depends:
         base        >= 4.14 && < 5
       , QuickCheck

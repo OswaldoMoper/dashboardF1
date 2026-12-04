@@ -30,7 +30,7 @@ slotAttrs wc s = case sceneHeld s of
 
 -- | Clase del slot: el bloque, y el modificador solo cuando hay algo que
 -- modificar — mismo criterio que el @rowClass@ de 'Widgets.LiveTiming'
--- (2026-08-27). De los siete slots de los layouts fijos lo llevan tres.
+-- (2026-08-27). De los diez slots de los layouts fijos lo llevan cuatro.
 --
 -- __El modificador no pinta nada hoy:__ la hoja dejó de dibujar la muesca cuando
 -- la banda de sesión bajó las tarjetas fuera del alcance del botón. Se emite igual,
