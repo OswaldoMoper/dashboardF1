@@ -703,14 +703,14 @@ body {
 /* ── Tablas ─────────────────────────────────────────────────────────────── */
 
 /* El alto que sobra en Live Timing, Pilotos y Constructores se reparte por igual
-   entre el borde de arriba, el hueco título–tabla y cada fila, cabecera incluida, y
-   cada uno crece como mucho `--aire-tope` (la fila de 27 px llega a ~40); lo que
-   sobra después queda abajo (2026-11-24 (n)). Lo reparte la rejilla, sin medir: cada
-   aire es una pista `minmax(0, tope)` y la tabla ocupa una pista `auto` más una por
-   fila, así que `--filas` (en el `style` de la tabla, o de su caja en Live Timing)
-   tiene que ser el número de filas de la tabla con la cabecera. Sin tabla (cargando,
-   error, vacío), la tarjeta sigue en bloque. La cabecera pasa a grupo de filas porque
-   el navegador solo reparte el alto de la tabla entre esos grupos. */
+   entre el borde de arriba, el hueco título–tabla, cada fila, cabecera incluida, y el
+   borde de abajo, y cada uno crece como mucho `--aire-tope` (la fila de 27 px llega a
+   ~40); lo que sobra después queda abajo (2026-11-24 (n)). Lo reparte la rejilla, sin
+   medir: cada aire es una pista `minmax(0, tope)` y la tabla ocupa una pista `auto`
+   más una por fila, así que `--filas` (en el `style` de la tabla, o de su caja en Live
+   Timing) tiene que ser el número de filas de la tabla con la cabecera. Sin tabla
+   (cargando, error, vacío), la tarjeta sigue en bloque. La cabecera pasa a grupo de
+   filas porque el navegador solo reparte el alto de la tabla entre esos grupos. */
 .widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical),
 .widget--live-timing:has(> .live-timing__box > table.live-timing) {
   --aire-tope: 13.5px;
@@ -743,6 +743,24 @@ body {
 .widget > table.historical > thead,
 .widget--live-timing > .live-timing__box > table.live-timing > thead {
   display: table-row-group;
+}
+
+/* El aire del borde de abajo: el `::after` no tiene fila y cae en la primera libre, la
+   que sigue a la tabla, porque el `::before` ocupa las cuatro de encima. Así no necesita
+   `--filas`, que está en la tabla y no sube a la tarjeta. Otro hijo de la tarjeta sin
+   fila fija caería en esa misma pista. */
+.widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical)::before,
+.widget--live-timing:has(> .live-timing__box > table.live-timing)::before {
+  content: "";
+  grid-row: 1 / 5;
+  grid-column: 1;
+  pointer-events: none;
+}
+
+.widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical)::after,
+.widget--live-timing:has(> .live-timing__box > table.live-timing)::after {
+  content: "";
+  grid-column: 1;
 }
 
 /* La celda de la sigla que se pulsa para destacar (2026-11-24 (l)). */
