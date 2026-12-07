@@ -724,16 +724,19 @@ body {
 .widget:has(> table.historical) > .widget__head,
 .widget--live-timing:has(> .live-timing__box > table.live-timing) > .widget__head {
   grid-row: 2;
+  grid-column: 1;
 }
 
 .widget:has(> table.historical) > .group-row,
 .widget--live-timing:has(> .live-timing__box > table.live-timing) > .group-row {
   grid-row: 4;
+  grid-column: 1;
 }
 
 .widget > table.historical,
 .widget--live-timing > .live-timing__box {
   grid-row: 5 / span calc(var(--filas, 0) + 1);
+  grid-column: 1;
 }
 
 .widget--live-timing > .live-timing__box > table.live-timing {
@@ -747,8 +750,10 @@ body {
 
 /* El aire del borde de abajo: el `::after` no tiene fila y cae en la primera libre, la
    que sigue a la tabla, porque el `::before` ocupa las cuatro de encima. Así no necesita
-   `--filas`, que está en la tabla y no sube a la tarjeta. Otro hijo de la tarjeta sin
-   fila fija caería en esa misma pista. */
+   `--filas`, que está en la tabla y no sube a la tarjeta. Por eso la cabecera, la fila
+   de grupos y la tabla llevan columna fija: sin ella, la auto-colocación las saca de las
+   celdas del `::before` a una segunda columna. Otro hijo de la tarjeta sin fila fija
+   caería en la pista del `::after`. */
 .widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical)::before,
 .widget--live-timing:has(> .live-timing__box > table.live-timing)::before {
   content: "";
