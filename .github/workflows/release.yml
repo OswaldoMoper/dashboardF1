@@ -1,0 +1,28 @@
+name: release
+on:
+  push:
+    tags: ['dashboardF1-*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: crea la release con sus notas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.ref_name }}
+        run: |
+          notas=".github/notas/$ETIQUETA.md"
+          [ -f "$notas" ] || { echo "::error::faltan las notas de $ETIQUETA: $notas"; exit 1; }
+          titulo=$(head -n 1 "$notas")
+          [ -n "$(printf '%s' "$titulo" | tr -d '[:space:]')" ] || { echo "::error::la primera línea de $notas, el título, está vacía"; exit 1; }
+          [ -z "$(sed -n 2p "$notas")" ] || { echo "::error::la segunda línea de $notas tiene que ir vacía"; exit 1; }
+          tail -n +3 "$notas" > "$RUNNER_TEMP/cuerpo.md"
+          [ -n "$(tr -d '[:space:]' < "$RUNNER_TEMP/cuerpo.md")" ] || { echo "::error::$notas no tiene cuerpo desde la tercera línea"; exit 1; }
+          if gh release view "$ETIQUETA" >/dev/null 2>&1; then
+            echo "::error::la release $ETIQUETA ya existe: no se toca"; exit 1
+          fi
+          gh release create "$ETIQUETA" --verify-tag --latest --title "$titulo" --notes-file "$RUNNER_TEMP/cuerpo.md"
