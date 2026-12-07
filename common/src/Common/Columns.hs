@@ -11,11 +11,20 @@ module Common.Columns
   , canClose
   , toggleColumn
   , shownColumns
+  , moveTo
+  , stepUp
+  , stepDown
+  , SectorColour (..)
+  , sectorCell
+  , sectorClass
   ) where
 
 import           Data.Set  (Set)
 import qualified Data.Set  as Set
 import           Data.Text (Text)
+import qualified Data.Text as T
+
+import           Common.Types (SectorMark (..))
 
 -- | Una columna de la tabla.
 data LiveColumn
@@ -73,6 +82,53 @@ toggleColumn c False closed
   | canClose closed c = Set.insert c closed
   | otherwise         = closed
 
--- | Las columnas que se pintan, en orden.
-shownColumns :: Set LiveColumn -> [LiveColumn]
-shownColumns closed = filter (`Set.notMember` closed) liveColumnsInOrder
+-- | Las columnas que se pintan: «Pos» y «Driver» delante, después las del orden
+-- dado (el del menú) sin las cerradas.
+shownColumns :: [LiveColumn] -> Set LiveColumn -> [LiveColumn]
+shownColumns order closed =
+  [ColPos, ColDriver] ++ filter (`Set.notMember` closed) order
+
+-- | Lleva un elemento a la posición dada (0 es la primera); fuera de rango, al borde.
+-- Si el elemento no está, la lista no cambia.
+moveTo :: Eq a => a -> Int -> [a] -> [a]
+moveTo x i xs
+  | x `notElem` xs = xs
+  | otherwise      = let rest = filter (/= x) xs
+                         k    = max 0 (min (length rest) i)
+                         (a, b) = splitAt k rest
+                      in a ++ [x] ++ b
+
+-- | Sube un elemento una posición; el primero no sube.
+stepUp :: Eq a => a -> [a] -> [a]
+stepUp x xs = case break (== x) xs of
+  (a@(_ : _), _ : b) -> init a ++ [x, last a] ++ b
+  _                  -> xs
+
+-- | Baja un elemento una posición; el último no baja.
+stepDown :: Eq a => a -> [a] -> [a]
+stepDown x xs = case break (== x) xs of
+  (a, _ : y : b) -> a ++ [y, x] ++ b
+  _              -> xs
+
+-- | El color de un sector: mejor de la sesión, mejor del piloto o sin marca.
+data SectorColour = SectorOverall | SectorPersonal | SectorPlain
+  deriving stock (Eq, Show)
+
+-- | El texto de un sector y su color. Sin valor se enseña el previo, sin color;
+-- sin ninguno de los dos, «-».
+sectorCell :: SectorMark -> (Text, Maybe SectorColour)
+sectorCell m
+  | not (T.null (smValue m)) = (smValue m, Just c)
+  | not (T.null (smPrevious m)) = (smPrevious m, Nothing)
+  | otherwise = ("-", Nothing)
+  where
+    c | smOverall m = SectorOverall
+      | smPersonal m = SectorPersonal
+      | otherwise = SectorPlain
+
+-- | La clase CSS de un sector; vacía sin color.
+sectorClass :: Maybe SectorColour -> Text
+sectorClass (Just SectorOverall)  = "live-timing__sector--fastest"
+sectorClass (Just SectorPersonal) = "live-timing__sector--personal"
+sectorClass (Just SectorPlain)    = "live-timing__sector--plain"
+sectorClass Nothing               = ""

@@ -6,6 +6,9 @@ foto, que llega ya capturada (``main._live_snapshot``). No importa FastF1.
 
 from __future__ import annotations
 
+import base64
+import json
+import zlib
 from typing import Any, Dict, List, Optional, Tuple
 
 from convert import _num, _text, _whole
@@ -43,6 +46,7 @@ _LIVE_TOPICS = [
     "SessionStatus",
     "SessionData",
     "WeatherData",
+    "TeamRadio",
 ]
 
 
@@ -145,6 +149,52 @@ def _feed_last_sectors(line: Dict[str, Any]) -> List[str]:
     return out
 
 
+def _by_index(entries: Any) -> Any:
+    """Una lista o un dict por índice como dict ``{"0": …}``; otra cosa, ``None``."""
+    if isinstance(entries, list):
+        return {str(i): entry for i, entry in enumerate(entries)}
+    return entries if isinstance(entries, dict) else None
+
+
+def _feed_sector_marks(line: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Los tres sectores de la vuelta en curso con sus marcas, para ``ltSectorMarks``.
+
+    Cada uno lleva ``smValue``, ``smPrevious``, ``smOverall`` y ``smPersonal``; el
+    sector que falta sale con los cuatro vacíos o ``False``. Sin ``Sectors``, la lista
+    vacía.
+    """
+    sectors = _by_index(line.get("Sectors"))
+    if sectors is None:
+        return []
+    out = []
+    for i in range(3):
+        sector = sectors.get(str(i))
+        sector = sector if isinstance(sector, dict) else {}
+        out.append(
+            {
+                "smValue": _text(sector.get("Value")),
+                "smPrevious": _text(sector.get("PreviousValue")),
+                "smOverall": bool(sector.get("OverallFastest")),
+                "smPersonal": bool(sector.get("PersonalFastest")),
+            }
+        )
+    return out
+
+
+def _feed_sector_bests(stats_line: Any) -> List[str]:
+    """Los tres mejores sectores de un coche en ``TimingStats``, como texto.
+
+    ``"-"`` en el que no trae valor; la lista vacía si no hay línea o no trae
+    ``BestSectors``.
+    """
+    if not isinstance(stats_line, dict):
+        return []
+    bests = _by_index(stats_line.get("BestSectors"))
+    if bests is None:
+        return []
+    return [_feed_text(bests.get(str(i))) for i in range(3)]
+
+
 def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     """El snapshot del feed como las filas de ``Common.Types.LiveTimingRow``.
 
@@ -168,6 +218,9 @@ def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     timing = snapshot.get("TimingData") or {}
     lines = timing.get("Lines") or {}
     part = timing.get("SessionPart")
+    stats = snapshot.get("TimingStats")
+    stats_lines = stats.get("Lines") if isinstance(stats, dict) else None
+    stats_lines = stats_lines if isinstance(stats_lines, dict) else {}
     session = snapshot.get("SessionInfo")
     kind = _text(session.get("Type")) if isinstance(session, dict) else ""
     stopped_ends = kind not in ("Practice", "Qualifying")
@@ -193,6 +246,8 @@ def _feed_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "ltInterval": "-" if leader else interval,
                 "ltLastLap": _feed_text(line.get("LastLapTime")),
                 "ltLastSectors": _feed_last_sectors(line),
+                "ltSectorMarks": _feed_sector_marks(line),
+                "ltSectorBests": _feed_sector_bests(stats_lines.get(number)),
                 "ltStatus": (
                     "Dnf"
                     if line.get("Retired") or (stopped_ends and line.get("Stopped"))
@@ -411,6 +466,56 @@ def _feed_weather(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return weather_sample(data) if isinstance(data, dict) else None
 
 
+def _feed_team_radio(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Las capturas de radio de equipo, en el orden en que llegan, como
+    ``{"utc", "car", "url"}``.
+
+    Como ``_feed_race_control``, **la lista trae también las de la sesión
+    anterior**: qué ventana cuenta lo decide el backend. ``utc`` son los 19
+    primeros caracteres de ``Utc``; ``url`` sale ``""`` si falta
+    ``SessionInfo.Path`` o el ``Path`` de la captura.
+    """
+    radio = snapshot.get("TeamRadio")
+    captures = radio.get("Captures") if isinstance(radio, dict) else None
+    if isinstance(captures, dict):
+        captures = list(captures.values())
+    if not isinstance(captures, list):
+        return []
+    info = snapshot.get("SessionInfo")
+    base = _text(info.get("Path")) if isinstance(info, dict) else ""
+    return [_radio_capture(base, capture) for capture in captures if isinstance(capture, dict)]
+
+
+def _radio_capture(base: str, capture: Dict[str, Any]) -> Dict[str, Any]:
+    """Una captura de radio como ``{"utc", "car", "url"}``; ``url`` sale ``""`` si falta
+    ``base`` o el ``Path`` de la captura."""
+    path = _text(capture.get("Path"))
+    return {
+        "utc": _text(capture.get("Utc"))[:19],
+        "car": _text(capture.get("RacingNumber")),
+        "url": "https://livetiming.formula1.com/static/" + base + path if base and path else "",
+    }
+
+
+def past_team_radio(api_path: str, entries: Any) -> List[Dict[str, Any]]:
+    """Las capturas de radio de una sesión pasada, con la forma de ``_feed_team_radio``,
+    a partir de la página ``team_radio`` tal como la devuelve ``fetch_page``
+    (``[[marca, {"Captures": …}], …]``). ``None`` o lo que no sea lista da ``[]``; una
+    entrada sin ``Captures`` se salta."""
+    if not isinstance(entries, list):
+        return []
+    result: List[Dict[str, Any]] = []
+    for entry in entries:
+        payload = entry[1] if isinstance(entry, (list, tuple)) and len(entry) > 1 else None
+        captures = payload.get("Captures") if isinstance(payload, dict) else None
+        if isinstance(captures, dict):
+            captures = list(captures.values())
+        if not isinstance(captures, list):
+            continue
+        result.extend(_radio_capture(api_path, c) for c in captures if isinstance(c, dict))
+    return result
+
+
 def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Qué sesión anuncia el feed, con las claves de ``Handler.Feed.Helper``.
 
@@ -464,6 +569,7 @@ def _feed_session(snapshot: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "siFlags": _feed_flags(snapshot),
         "siNotices": _feed_notices(snapshot),
         "siRaceControl": _feed_race_control(snapshot),
+        "siRadio": _feed_team_radio(snapshot),
         "siStatusSeries": _feed_status_series(snapshot),
         "siWeather": _feed_weather(snapshot),
     }
@@ -524,3 +630,39 @@ def _feed_live(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         "rows": _feed_rows(snapshot),
         "stints": _feed_stints(snapshot),
     }
+
+
+def _decode_z(raw: Any) -> Optional[Any]:
+    """Decodifica una carga ``.z`` del feed (base64 de un deflate crudo con JSON dentro).
+    ``None`` ante cualquier fallo.
+    """
+    try:
+        return json.loads(zlib.decompress(base64.b64decode(raw), -zlib.MAX_WBITS))
+    except Exception:
+        return None
+
+
+def _feed_positions(decoded: Any) -> Dict[str, Dict[str, Any]]:
+    """``{coche: {"utc", "status", "x", "y", "z"}}`` con la última lectura de cada coche en
+    ``decoded["Position"]``; ``utc`` son los 19 primeros caracteres de la marca de tiempo.
+    Lo que no tenga la forma esperada se ignora.
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    readings = decoded.get("Position") if isinstance(decoded, dict) else None
+    for reading in readings if isinstance(readings, list) else []:
+        if not isinstance(reading, dict):
+            continue
+        entries = reading.get("Entries")
+        if not isinstance(entries, dict):
+            continue
+        utc = _text(reading.get("Timestamp"))[:19]
+        for car, entry in entries.items():
+            if isinstance(entry, dict):
+                out[str(car)] = {
+                    "utc": utc,
+                    "status": _text(entry.get("Status")),
+                    "x": entry.get("X"),
+                    "y": entry.get("Y"),
+                    "z": entry.get("Z"),
+                }
+    return out

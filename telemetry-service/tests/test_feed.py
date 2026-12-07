@@ -11,13 +11,19 @@ from hypothesis import strategies as st
 
 from feed import (
     _LIVE_TOPICS,
+    _decode_z,
     _feed_flags,
     _feed_notices,
+    _feed_positions,
     _feed_race_control,
     _feed_rows,
+    _feed_sector_bests,
+    _feed_sector_marks,
     _feed_session,
+    _feed_team_radio,
     _feed_status_series,
     _feed_weather,
+    past_team_radio,
 )
 
 # Las claves de `Common.Types.LiveTimingRow`.
@@ -30,6 +36,8 @@ CLAVES = {
     "ltInterval",
     "ltLastLap",
     "ltLastSectors",
+    "ltSectorMarks",
+    "ltSectorBests",
     "ltStatus",
     "ltBestLap",
     "ltPartBestLap",
@@ -345,3 +353,145 @@ def test_sin_tiempo_en_la_foto_la_sesion_lo_lleva_nulo(tema):
         snapshot["WeatherData"] = tema
     assert _feed_weather(snapshot) is None
     assert _feed_session(snapshot)["siWeather"] is None
+
+
+def _marca(valor, anterior, general, personal):
+    return {"smValue": valor, "smPrevious": anterior, "smOverall": general, "smPersonal": personal}
+
+
+_MARCAS = [_marca("25.198", "", False, True), _marca("", "43.233", False, False), _marca("", "", False, False)]
+
+
+def test_marcas_de_sector_desde_lista():
+    linea = {"Sectors": [{"Value": "25.198", "PersonalFastest": True}, {"Value": "", "PreviousValue": "43.233"}, {}]}
+    assert _feed_sector_marks(linea) == _MARCAS
+
+
+def test_marcas_de_sector_desde_dict_por_indice():
+    linea = {"Sectors": {"0": {"Value": "25.198", "PersonalFastest": True}, "1": {"Value": "", "PreviousValue": "43.233"}}}
+    assert _feed_sector_marks(linea) == _MARCAS
+
+
+def test_marcas_de_sector_sin_sectors_es_vacio():
+    assert _feed_sector_marks({}) == []
+
+
+def test_mejores_sectores_desde_lista():
+    linea = {"BestSectors": [{"Value": "25.198"}, {"Value": ""}, {"Value": "52.592"}]}
+    assert _feed_sector_bests(linea) == ["25.198", "-", "52.592"]
+
+
+def test_mejores_sectores_desde_dict_por_indice():
+    assert _feed_sector_bests({"BestSectors": {"1": {"Value": "43.233"}}}) == ["-", "43.233", "-"]
+
+
+def test_fila_con_timing_stats_lleva_las_dos_claves():
+    foto = {
+        "TimingData": {"Lines": {"1": {"Position": "1", "Sectors": [{"Value": "25.198"}]}}},
+        "TimingStats": {"Lines": {"1": {"BestSectors": [{"Value": "25.198"}]}}},
+    }
+    fila = _feed_rows(foto)[0]
+    assert fila["ltSectorMarks"][0]["smValue"] == "25.198"
+    assert fila["ltSectorBests"] == ["25.198", "-", "-"]
+
+
+# ── La radio de equipo (TeamRadio) ────────────────────────────────────────────
+
+CAPTURA_RADIO = {
+    "Utc": "2026-11-07T17:55:48.5300321Z",
+    "RacingNumber": "23",
+    "Path": "TeamRadio/ALB_23_20261107_145514.mp3",
+}
+RUTA_SESION = "2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/"
+RADIO_ESPERADA = {
+    "utc": "2026-11-07T17:55:48",
+    "car": "23",
+    "url": "https://livetiming.formula1.com/static/" + RUTA_SESION + "TeamRadio/ALB_23_20261107_145514.mp3",
+}
+
+
+def foto_radio(capturas):
+    return {"SessionInfo": {"Path": RUTA_SESION}, "TeamRadio": {"Captures": capturas}}
+
+
+def test_el_topic_teamradio_se_pide():
+    assert "TeamRadio" in _LIVE_TOPICS
+
+
+def test_la_captura_real_sale_con_su_hora_su_coche_y_su_url():
+    assert _feed_team_radio(foto_radio([CAPTURA_RADIO])) == [RADIO_ESPERADA]
+
+
+def test_las_capturas_como_dict_por_indice_dan_la_misma_lista():
+    assert _feed_team_radio(foto_radio({"0": CAPTURA_RADIO, "1": CAPTURA_RADIO})) == [RADIO_ESPERADA, RADIO_ESPERADA]
+
+
+def test_sin_teamradio_la_lista_va_vacia_y_la_sesion_lleva_siradio():
+    snapshot = {"SessionInfo": {"Type": "Race", "SessionStatus": "Started"}}
+    assert _feed_team_radio(snapshot) == []
+    assert _feed_session(snapshot)["siRadio"] == []
+
+
+def test_sin_ruta_de_sesion_la_url_va_vacia():
+    snapshot = {"TeamRadio": {"Captures": [CAPTURA_RADIO]}}
+    assert _feed_team_radio(snapshot)[0]["url"] == ""
+
+
+def test_una_captura_que_no_es_dict_se_salta():
+    assert _feed_team_radio(foto_radio(["x", CAPTURA_RADIO])) == [RADIO_ESPERADA]
+
+
+def test_la_sesion_lleva_siradio():
+    assert _feed_session(foto_radio([CAPTURA_RADIO]))["siRadio"] == [RADIO_ESPERADA]
+
+
+# Línea 13 de la grabación de la clasificación de Qatar: carga `Position.z`.
+POSICIONES_Z = (
+    "7ZQ/T8MwEMW/i+e0uj/2nZ2dGSQ6QBFDhTpEiBa1Yary3UmoXZzlmJGyRImUn9753vO7uIfjueu748G1Lxe36T7253738elaR0CyQlyBbjC0LC2EdeKEKHHrGnd36E/d/uzai8Pp8djv+q/x090fNqfd2/v4y5NrV8wSGvc8vgWh8W3rWlWRoXFsUSR0pQQgFgpGKhgUxShXSj1SrSWmlseiFVNNIZhi5LOYBCgYT5i1D9KQT6aJtGBhwshcI+Uhg8Y55i0MMA8piblgfsLMlWAqGImfqUVTDUJRE603SabZiJyxILOIkJoGSDHAJ6mHZMs3hpBDIqq3aNGIeTPHIKlgfLNbJ8w6G0XImCrMVuJN3zAVNfJcY8EMV/JFDXWmFqx7w8jltlWbnFIipm9MfMsk1Qao6ZtO2fgZMsrsvkW7SGLMasFDPWQ01RLnTCr9+ibDMDR/1Z2skROMKVvqbqm7pe6WuvvXdfc6fAM="
+)
+
+
+def test_decode_z_posiciones_reales():
+    decoded = _decode_z(POSICIONES_Z)
+    assert len(decoded["Position"]) == 2
+    primera = decoded["Position"][0]
+    assert primera["Timestamp"] == "2026-11-07T15:36:05.9391168Z"
+    assert primera["Entries"]["1"] == {"Status": "OnTrack", "X": -3365, "Y": -5625, "Z": 7766}
+    assert primera["Entries"]["3"] == {"Status": "OnTrack", "X": -3262, "Y": -6008, "Z": 7760}
+
+
+def test_decode_z_basura_es_none():
+    assert _decode_z("no es base64") is None
+
+
+def test_feed_positions_gana_la_ultima_lectura():
+    decoded = {
+        "Position": [
+            {
+                "Timestamp": "2026-11-07T15:36:05.1Z",
+                "Entries": {"1": {"Status": "OnTrack", "X": 1, "Y": 2, "Z": 3}},
+            },
+            {
+                "Timestamp": "2026-11-07T15:36:06.2Z",
+                "Entries": {"1": {"Status": "OffTrack", "X": 4, "Y": 5, "Z": 6}},
+            },
+        ]
+    }
+    assert _feed_positions(decoded) == {
+        "1": {"utc": "2026-11-07T15:36:06", "status": "OffTrack", "x": 4, "y": 5, "z": 6}
+    }
+
+
+def test_el_archivo_de_radio_da_la_misma_salida_que_el_feed():
+    entradas = [["00:01:00.000", {"Captures": [CAPTURA_RADIO]}], ["00:02:00.000", {"Captures": [CAPTURA_RADIO]}]]
+    assert past_team_radio(RUTA_SESION, entradas) == [RADIO_ESPERADA, RADIO_ESPERADA]
+
+
+def test_el_archivo_de_radio_sin_pagina_o_sin_lista_da_vacio():
+    assert past_team_radio(RUTA_SESION, None) == []
+    assert past_team_radio(RUTA_SESION, {"Captures": [CAPTURA_RADIO]}) == []
+
+
+def test_una_entrada_del_archivo_sin_captures_se_salta():
+    entradas = [["00:01:00.000", {}], ["00:02:00.000", {"Captures": [CAPTURA_RADIO]}]]
+    assert past_team_radio(RUTA_SESION, entradas) == [RADIO_ESPERADA]

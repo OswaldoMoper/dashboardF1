@@ -702,6 +702,77 @@ body {
 
 /* ── Tablas ─────────────────────────────────────────────────────────────── */
 
+/* El alto que sobra en Live Timing, Pilotos y Constructores se reparte por igual
+   entre el borde de arriba, el hueco título–tabla, cada fila, cabecera incluida, y el
+   borde de abajo, y cada uno crece como mucho `--aire-tope` (la fila de 27 px llega a
+   ~40); lo que sobra después queda abajo (2026-11-24 (n)). Lo reparte la rejilla, sin
+   medir: cada aire es una pista `minmax(0, tope)` y la tabla ocupa una pista `auto`
+   más una por fila, así que `--filas` (en el `style` de la tabla, o de su caja en Live
+   Timing) tiene que ser el número de filas de la tabla con la cabecera. Sin tabla
+   (cargando, error, vacío), la tarjeta sigue en bloque. La cabecera pasa a grupo de
+   filas porque el navegador solo reparte el alto de la tabla entre esos grupos. */
+.widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical),
+.widget--live-timing:has(> .live-timing__box > table.live-timing) {
+  --aire-tope: 13.5px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, var(--aire-tope)) auto minmax(0, var(--aire-tope)) auto auto;
+  grid-auto-rows: minmax(0, var(--aire-tope));
+  align-content: start;
+}
+
+.widget:has(> table.historical) > .widget__head,
+.widget--live-timing:has(> .live-timing__box > table.live-timing) > .widget__head {
+  grid-row: 2;
+  grid-column: 1;
+}
+
+.widget:has(> table.historical) > .group-row,
+.widget--live-timing:has(> .live-timing__box > table.live-timing) > .group-row {
+  grid-row: 4;
+  grid-column: 1;
+}
+
+.widget > table.historical,
+.widget--live-timing > .live-timing__box {
+  grid-row: 5 / span calc(var(--filas, 0) + 1);
+  grid-column: 1;
+}
+
+.widget--live-timing > .live-timing__box > table.live-timing {
+  height: 100%;
+}
+
+.widget > table.historical > thead,
+.widget--live-timing > .live-timing__box > table.live-timing > thead {
+  display: table-row-group;
+}
+
+/* El aire del borde de abajo: el `::after` no tiene fila y cae en la primera libre, la
+   que sigue a la tabla, porque el `::before` ocupa las cuatro de encima. Así no necesita
+   `--filas`, que está en la tabla y no sube a la tarjeta. Por eso la cabecera, la fila
+   de grupos y la tabla llevan columna fija: sin ella, la auto-colocación las saca de las
+   celdas del `::before` a una segunda columna. Otro hijo de la tarjeta sin fila fija
+   caería en la pista del `::after`. */
+.widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical)::before,
+.widget--live-timing:has(> .live-timing__box > table.live-timing)::before {
+  content: "";
+  grid-row: 1 / 5;
+  grid-column: 1;
+  pointer-events: none;
+}
+
+.widget:is(.widget--constructor-stats, .widget--driver-stats):has(> table.historical)::after,
+.widget--live-timing:has(> .live-timing__box > table.live-timing)::after {
+  content: "";
+  grid-column: 1;
+}
+
+/* La celda de la sigla que se pulsa para destacar (2026-11-24 (l)). */
+.shortcut-tap {
+  cursor: pointer;
+}
+
 .live-timing,
 .historical,
 .race-control {
@@ -936,6 +1007,60 @@ body {
 
 .live-timing__column input,
 .checks__item input {
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+
+/* Cada línea de «Columnas ▾» lleva ⠿ delante de la casilla y se arrastra por ella: la
+   que se lleva va levantada con sombra, su sitio queda tenue y una raya marca dónde
+   cae (2026-11-25 (m)). */
+.live-timing__column-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.live-timing__grip {
+  color: var(--c-muted);
+  cursor: grab;
+  user-select: none;
+}
+
+.live-timing__grip:focus-visible {
+  outline: 1px solid var(--c-text);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+.live-timing__column--held {
+  opacity: 0.35;
+}
+
+.live-timing__drop {
+  position: absolute;
+  left: var(--sp-1);
+  right: var(--sp-1);
+  height: 2px;
+  background: var(--c-text);
+  pointer-events: none;
+}
+
+.live-timing__lifted {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-1);
+  margin-left: calc(var(--sp-1) * -1);
+  background: var(--c-surface-3);
+  border-radius: var(--r-sm);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 50%);
+  cursor: grabbing;
+  pointer-events: none;
+}
+
+.live-timing__lifted input {
   margin: 0;
   accent-color: var(--c-accent);
 }
@@ -2425,13 +2550,6 @@ body {
 .comparison__key-curve {
   margin-left: var(--sp-4);
   cursor: pointer;
-}
-
-/* El piloto de un grupo que no cabe, al final de la leyenda. */
-.comparison__left-out {
-  margin-left: var(--sp-2);
-  color: var(--c-muted);
-  font-style: italic;
 }
 
 /* La cifra de una vuelta de otra sesión que se sale del eje, en el borde por donde sale; por

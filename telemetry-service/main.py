@@ -75,7 +75,7 @@ from fastf1.ergast import Ergast
 from fastf1.exceptions import DataNotLoadedError
 
 from convert import _num, _text
-from feed import _LIVE_TOPICS, _feed_live
+from feed import _LIVE_TOPICS, _feed_live, past_team_radio
 from race_control import past_race_control
 from weather import past_weather, session_t0
 from results import session_results, session_summary
@@ -1255,6 +1255,33 @@ def race_control(session_key: str) -> Dict[str, Any]:
     if session_data is not None and not result["statuses"]:
         _say(f"avisos de {session_key}: la página session_data llegó y no salió ningún estado")
     return result
+
+
+@app.get("/fastf1/radio/{session_key}")
+def radio(session_key: str) -> List[Dict[str, Any]]:
+    """Las capturas de radio de equipo de una sesión pasada, ``{"utc", "car", "url"}``,
+    con la forma de ``feed.past_team_radio``.
+
+    No carga la sesión: basta su ``api_path``. Coge ``_load_lock`` como cualquier carga.
+    Una sesión sin la página da ``[]``, **no un error**; una clave mal formada es ``400`` y
+    una sesión que FastF1 no resuelve, ``404``.
+    """
+    with _load_lock:
+        _fresh_connections()
+        year, rnd, identifier = _session_parts(_race_key(session_key))
+        try:
+            session = fastf1.get_session(year, rnd, identifier)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"sesión no resoluble ({year}, {rnd}, {identifier}): {exc}",
+            )
+        try:
+            with fastf1.Cache.disabled(disable_http_cache=False, disable_func_cache=True):
+                entries = fetch_page(session.api_path, "team_radio")
+        except Exception:
+            entries = None
+    return past_team_radio(session.api_path, entries)
 
 
 # ── El tiempo ─────────────────────────────────────────────────────────────────

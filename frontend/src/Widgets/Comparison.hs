@@ -69,7 +69,8 @@ import           Common.Chart                  (SectorPace (..),
 import           Common.Comparison             (Axis, Baseline (..),
                                                 ChartType (..), Curve (..),
                                                 LapChoice (..), LapPick (..),
-                                                Layer (..), LiveCard (..),
+                                                GroupPick (..), Layer (..),
+                                                LiveCard (..),
                                                 LiveEntry (..), Pair (..),
                                                 WithGroups (..), addCar,
                                                 addedCars, addedLaps,
@@ -140,8 +141,8 @@ import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
-import           Data.Maybe                    (fromMaybe, isJust, isNothing,
-                                                listToMaybe)
+import           Data.Maybe                    (catMaybes, fromMaybe, isJust,
+                                                isNothing, listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
 import           Data.Time.Clock.POSIX         (utcTimeToPOSIXSeconds)
@@ -166,7 +167,7 @@ import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 canvasDrawn, carAt, driverLabel,
                                                 dueGap, edgeNotes, gridFor,
                                                 groupLaps, indexedGrid,
-                                                leftOutLabel, liveEntriesFor,
+                                                leftOutNotice, liveEntriesFor,
                                                 liveFor, liveInput, markedRule,
                                                 noLapNote, notRunOf, positionOf,
                                                 refreshOf, rowHeightNow,
@@ -255,18 +256,20 @@ comparisonWidget blend session live revealed start put extras = mdo
               pure (r', p)
             clicks <- divClass "comparison__plot" $
               switchHold never =<< dyn
-                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut))
-                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut))
+                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> outLines))
+                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> outLines))
                     <$> ((\c s -> RowMode c s band) <$> chosen <*> shown) <*> layout
                     <*> (otherSide <$> side) <*> v <*> liveEntries <*> otherLaps <*> blend <*> st )
             pure (r, clicks)
           dyn_ (notRunView <$> notRun)
-          lg <- legendRow blend ty axis notRun front ((,,,) <$> groupsNow <*> shownItems <*> otherLaps <*> viewed) st
+          lg <- legendRow blend ty axis notRun front ((,) <$> shownItems <*> otherLaps) st
           pure (inside, lg)
       band    <- foldDyn ($) (ccBand start) (leftmost [const . ccBand <$> put, not <$ rowClicks])
       front   <- holdDyn Nothing (Just <$> frontPick)
       cars    <- holdUniqDyn (firstTwo <$> chosenCars)
-      groupPicks <- holdUniqDyn (cardPicks extras)
+      shortcut <- holdUniqDyn ((\h g -> filter (`notElem` g) h) <$> cardHighlight extras <*> cardGrouped extras)
+      -- El atajo suma como un grupo más, detrás de los grupos de la tarjeta (2026-11-24 (l)).
+      groupPicks <- holdUniqDyn ((\ps m -> ps <> [GroupPick m Nothing | not (null m)]) <$> cardPicks extras <*> shortcut)
       viewed  <- holdUniqDyn (fst <$> cardSessions extras)
       lapsWanted <- holdUniqDyn (addedLaps <$> groupsNow)
       fastLaps <- fmap join . holdDyn (constDyn []) =<< dyn (fetchLaps <$> lapsWanted)
@@ -276,7 +279,8 @@ comparisonWidget blend session live revealed start put extras = mdo
       let groupsNow = withGroups <$> grid <*> chosenCars <*> groupPicks
           -- Las vueltas de otras sesiones, solo con FastF1: el directo sigue con dos.
           otherLaps = (\l ls -> if isJust l then [] else ls) <$> liveEntries <*> fastLaps
-          shownItems = shownItemsOf <$> viewed <*> groupsNow <*> otherLaps <*> st
+          shownItems = shownItemsOf <$> viewed <*> shortcut <*> groupsNow <*> otherLaps <*> st
+          outLines   = leftOutNotice <$> viewed <*> shortcut <*> groupsNow
           lapRows    = rowItems <$> ty <*> (isJust <$> chartFirst) <*> shownItems
           askFor    = driversListParam . wgCars
           offline   = isNothing <$> current liveData
@@ -306,11 +310,11 @@ comparisonWidget blend session live revealed start put extras = mdo
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
           marked       = markedRule <$> shownSession <*> rule
-          picks        = lapPicks <$> shownSession <*> rule <*> excs
+          picks        = lapPicks <$> shownSession <*> rule <*> ((\(a, b) -> [a, b]) <$> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)
-      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
+      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> (pairList <$> cars) <*> rule <*> (pairExc <$> excs))
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
       excs        <- foldDyn ($) (Nothing, Nothing) $ leftmost
                        [ const (Nothing, Nothing) <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
@@ -366,6 +370,8 @@ comparisonWidget blend session live revealed start put extras = mdo
     controlState _ _ _ _                 = pure never
     got (Got x) = Just x
     got _       = Nothing
+    pairList (r, o) = catMaybes [r, o]
+    pairExc (a, b)  = [a, b]
     -- Un piloto que cambia pierde su excepción.
     clearChanged (r0, o0) (r1, o1) (a, b) = (if r0 == r1 then a else Nothing, if o0 == o1 then b else Nothing)
     -- La que coincide con la regla no es excepción.
@@ -443,10 +449,12 @@ browserZone :: MonadWidget t m => m Int
 browserZone = round <$> DOM.liftJSM (JS.eval ("new Date().getTimezoneOffset()" :: Text) >>= JS.valToNumber)
 
 -- | El aviso de la cuenta o de la procedencia, arriba del lienzo ('Common.Account.cardNotice'),
--- y debajo, en el mismo recuadro, la línea del archivo cortado ('Common.Account.cutNotice').
-noticeView :: MonadWidget t m => Maybe Notice -> Maybe Text -> m ()
-noticeView Nothing Nothing = blank
-noticeView notice cut =
+-- y debajo, en el mismo recuadro, una línea por cada piloto que no cabe
+-- ('Widgets.Comparison.Helper.leftOutNotice', 2026-11-25 (l)) y la del archivo cortado
+-- ('Common.Account.cutNotice'). Sin ninguna, nada.
+noticeView :: MonadWidget t m => Maybe Notice -> Maybe Text -> [Text] -> m ()
+noticeView Nothing Nothing [] = blank
+noticeView notice cut out =
   elClass "div" "status status--stale comparison__notice" $ do
     forM_ notice $ \n -> do
       el "div" $ text (noticeText n)
@@ -457,15 +465,16 @@ noticeView notice cut =
         (b, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "comparison__copy") $ text "Copiar"
         performEvent_ (DOM.liftJSM (() <$ JS.eval (copyScript loginCommand)) <$ domEvent Click b)
         text "."
+    forM_ out $ el "div" . text
     forM_ cut $ elClass "div" "comparison__cut" . text
 
 -- | Lo que va en lugar de la gráfica, fuera del lienzo: el aviso de la tarjeta
 -- ('noticeView') encima del estado; si ninguno de los elegidos tiene vuelta y hay aviso
 -- de la cuenta ('Common.Account.noLapsNotice'), solo ese, sin el estado (2026-11-25 (k)).
-insteadView :: MonadWidget t m => m () -> Bool -> Maybe Notice -> Maybe Notice -> Maybe Text -> m ()
-insteadView status none noLaps notice cut = case noLaps of
-  Just n | none -> noticeView (Just n) cut
-  _             -> noticeView notice cut >> status
+insteadView :: MonadWidget t m => m () -> Bool -> Maybe Notice -> Maybe Notice -> Maybe Text -> [Text] -> m ()
+insteadView status none noLaps notice cut out = case noLaps of
+  Just n | none -> noticeView (Just n) cut out
+  _             -> noticeView notice cut out >> status
 
 -- | Copia un texto sin comillas ni barras al portapapeles. Fuera de un contexto seguro
 -- (la página abierta por la IP de la red y no por @localhost@) el navegador no da
@@ -500,24 +509,24 @@ overlayFor _ Nothing r s            = banner (r, s)
 legendRow
   :: MonadWidget t m
   => Dynamic t Blend -> Dynamic t ChartType -> Dynamic t Axis -> Dynamic t Bool -> Dynamic t (Maybe Text)
-  -> Dynamic t (WithGroups, [Item], [(SessionKey, ComparisonEntry)], Maybe SessionKey) -> Dynamic t CState
+  -> Dynamic t ([Item], [(SessionKey, ComparisonEntry)]) -> Dynamic t CState
   -> m (Dynamic t Baseline, Event t Text)
-legendRow blend ty axis notRun front groups st = do
+legendRow blend ty axis notRun front rows st = do
   (b, picked) <- elDynAttr "div" (hiddenIf <$> notRun <*> (attrs <$> st)) $ do
     b' <- elClass "span" "comparison__against" $ do
       elClass "span" "comparison__against-label" $ text "Δ contra "
       baselineSelect
     p <- elClass "span" "comparison__keys" $
-      switchHold never =<< dyn (legendState <$> blend <*> ty <*> b' <*> front <*> groups <*> st)
+      switchHold never =<< dyn (legendState <$> blend <*> ty <*> b' <*> front <*> rows <*> st)
     pure (b', p)
   dyn_ (note <$> ty <*> axis <*> notRun <*> st)
   pure (b, picked)
   where
     attrs (Loaded _) = "class" =: "comparison__legend"
     attrs _          = ("class" =: "comparison__legend") <> ("hidden" =: "")
-    legendState bl t b f (g, items, laps, viewed) (Loaded c)
+    legendState bl t b f (items, laps) (Loaded c)
       | chartTypeTraces t = never <$ traceLegend bl b c
-      | otherwise         = legend bl b f g items laps viewed c
+      | otherwise         = legend bl b f items laps c
     legendState _ _ _ _ _ _ = pure never
     note t a False (Loaded _)
       | chartTypeTraces t = elClass "p" "comparison__note" $ text (axisNotice a)
@@ -1434,17 +1443,16 @@ frontierCell names values (x, name, value) =
 -- de su piloto, ese coche contra ella ('Common.Comparison.curvesWith'), en el orden de las
 -- filas (@items@). La del frente dice que por encima del cero va por detrás, porque la
 -- serie es comparado − base; las tenues, solo su nombre y su muestra tenue, y la de otra
--- sesión, su muestra a puntos. Lo que añade un grupo dice «, del grupo», y al final van,
--- en gris, lo de los grupos que no cabe (2026-11-21 (ae)). Cada curva se pulsa para
--- llevarla al frente, y eso es lo que devuelve: su clave ('Common.Comparison.curveKey').
+-- sesión, su muestra a puntos. Lo que añade un grupo dice «, del grupo», y lo del atajo,
+-- «, destacado» (2026-11-25 (l)). Cada curva se pulsa para llevarla al frente, y eso es lo que devuelve: su clave ('Common.Comparison.curveKey').
 --
 -- Sin series no hay curva que explicar, y queda solo la base; si va contra la
 -- referencia y es ella la que no tiene vuelta no hay gráfica, y no se pinta nada.
 legend
   :: MonadWidget t m
-  => Blend -> Baseline -> Maybe Text -> WithGroups -> [Item] -> [(SessionKey, ComparisonEntry)] -> Maybe SessionKey
+  => Blend -> Baseline -> Maybe Text -> [Item] -> [(SessionKey, ComparisonEntry)]
   -> LapComparison -> m (Event t Text)
-legend bl b front g items laps viewed c = case curvesWith b front c laps of
+legend bl b front items laps c = case curvesWith b front c laps of
   cvs@(_ : _) | Nothing <- missingReference b c -> do
     forM_ [cvEntry cv | cv <- cvs, cvLayer cv == Behind] $ \e -> do
       elClass "span" "comparison__key comparison__key--ref" $ text "- - -"
@@ -1457,8 +1465,6 @@ legend bl b front g items laps viewed c = case curvesWith b front c laps of
         curveSwatch bl ink cv
         text (" " <> itLegend it <> if front' then ": por encima, va por detrás" else "")
       pure (itKey it <$ domEvent Click e)
-    forM_ (wgLeftOut g) $ \a ->
-      elClass "span" "comparison__left-out" $ text ("· " <> leftOutLabel viewed a <> ", del grupo, no cabe")
     pure (leftmost picks)
   _ -> pure never
   where

@@ -15,6 +15,8 @@ module Widgets.Comparison.Helper
   , liveFor
   , gridFor
   , liveEntriesFor
+  , keepExceptions
+  , setException
   , markedRule
   , shownState
   , shownGap
@@ -40,6 +42,7 @@ module Widgets.Comparison.Helper
   , rowItems
   , edgeNotes
   , leftOutLabel
+  , leftOutNotice
   ) where
 
 import           Common.Account        (retryDue)
@@ -52,7 +55,7 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         chartTypeTraces, frontSeries,
                                         lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
-                                        liveNoLapFor, missingReference,
+                                        liveNoLapFor, maxCars, missingReference,
                                         noLapFor, pairWith)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
@@ -155,16 +158,33 @@ gridFor :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> [DriverEntry] -> [Drive
 gridFor (Just (_, rows)) _ = liveDrivers rows
 gridFor Nothing grid       = grid
 
--- | La comparación del directo de los dos coches elegidos, cada uno con su vuelta: la
--- regla o su excepción ('Common.Comparison.lapFor').
+-- | La comparación del directo de los coches elegidos, cada uno con su vuelta: la regla
+-- o su excepción ('Common.Comparison.lapFor'). Con menos de dos coches o sin directo,
+-- 'Nothing'.
 liveEntriesFor
-  :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> (Maybe Text, Maybe Text) -> LapChoice
-  -> (Maybe LapChoice, Maybe LapChoice) -> Maybe [LiveEntry]
-liveEntriesFor (Just (s, rows)) (Just r, Just o) rule (a, b) =
-  Just (liveComparison s rows [(r, lapFor offered rule a), (o, lapFor offered rule b)])
+  :: Maybe (Maybe SessionInfo, [LiveTimingRow]) -> [Text] -> LapChoice -> [Maybe LapChoice]
+  -> Maybe [LiveEntry]
+liveEntriesFor (Just (s, rows)) cars rule excs
+  | length cars >= 2 =
+      Just (liveComparison s rows (zip cars (map (lapFor offered rule) (excs ++ repeat Nothing))))
   where
     offered = lapChoicesOffered s
 liveEntriesFor _ _ _ _ = Nothing
+
+-- | Las excepciones que siguen valiendo al cambiar los coches (antes, después): la de la
+-- posición i se queda solo si el coche i es el mismo. El resultado mide lo que la lista nueva.
+keepExceptions :: [Text] -> [Text] -> [Maybe LapChoice] -> [Maybe LapChoice]
+keepExceptions before after excs =
+  take (length after)
+    (zipWith3 keep (map Just before ++ repeat Nothing) (map Just after) (excs ++ repeat Nothing))
+  where
+    keep b a e = if b == a then e else Nothing
+
+-- | Pone la excepción (i, elegida) rellenando con 'Nothing'; la que coincide con la regla
+-- marcada no es excepción.
+setException :: LapChoice -> (Int, LapChoice) -> [Maybe LapChoice] -> [Maybe LapChoice]
+setException rule (i, c) excs =
+  take i (excs ++ repeat Nothing) ++ [if c == rule then Nothing else Just c] ++ drop (i + 1) excs
 
 -- | La regla marcada en la cabecera: con FastF1, la más rápida; en directo, la regla si
 -- se ofrece ('Common.Comparison.lapFor').
@@ -341,18 +361,33 @@ data Item = Item
 
 -- | Las filas de lo que se pinta en el orden en que se enseñan: los coches de la tarjeta y
 -- detrás lo que añaden los grupos, en su orden ('Common.Comparison.wgAdded'): un coche,
--- «VER, del grupo»; la vuelta de otra sesión, «LEC · P3, del grupo», si llegó (@laps@). La
--- etiqueta de la sesión es la de los grupos, vista desde @viewed@. Sin comparación, ninguna.
-shownItemsOf :: Maybe SessionKey -> WithGroups -> [(SessionKey, ComparisonEntry)] -> CState -> [Item]
-shownItemsOf viewed g laps (Loaded c) = map own [e | e <- lcEntries c, ceCar e `notElem` addedCars g] <> concatMap slot (wgAdded g)
+-- «VER, del grupo», o «VER, destacado» si sus siglas están en @marked@ (las del atajo que no
+-- destaca ningún grupo, 2026-11-25 (l)); la vuelta de otra sesión, «LEC · P3, del grupo», si
+-- llegó (@laps@). La etiqueta de la sesión es la de los grupos, vista desde @viewed@. Sin
+-- comparación, ninguna.
+shownItemsOf :: Maybe SessionKey -> [Text] -> WithGroups -> [(SessionKey, ComparisonEntry)] -> CState -> [Item]
+shownItemsOf viewed marked g laps (Loaded c) = map own [e | e <- lcEntries c, ceCar e `notElem` addedCars g] <> concatMap slot (wgAdded g)
   where
     own e = Item (ceDriver e) (ceDriver e) (ceDriver e) False (ceCar e) e
-    slot (AddedCar n _) = [Item (ceDriver e) (ceDriver e <> ", del grupo") (ceDriver e) True n e | e <- lcEntries c, ceCar e == n]
+    slot a@(AddedCar n _) = [Item (ceDriver e) (ceDriver e <> ", " <> addedSource marked a) (ceDriver e) True n e | e <- lcEntries c, ceCar e == n]
     slot (AddedLap k code) =
       [ Item (code <> " · " <> renderSessionKey k) (name <> ", del grupo") name True "" e
       | (k', e) <- laps, k' == k, ceDriver e == code
       , let name = code <> " · " <> sessionLabel viewed k ]
-shownItemsOf _ _ _ _ = []
+shownItemsOf _ _ _ _ _ = []
+
+-- | Por dónde entra un hueco: «destacado» si es el coche de unas siglas de @marked@ (el
+-- atajo), y si no, «del grupo».
+addedSource :: [Text] -> Added -> Text
+addedSource marked (AddedCar _ code) | code `elem` marked = "destacado"
+addedSource _ _                      = "del grupo"
+
+-- | Las líneas del recuadro de aviso para lo que no cabe (2026-11-25 (l)), una por hueco y en
+-- su orden: «VER, destacado, no cabe: ya hay 5 curvas.» o «HAM, del grupo, …».
+leftOutNotice :: Maybe SessionKey -> [Text] -> WithGroups -> [Text]
+leftOutNotice viewed marked g =
+  [ leftOutLabel viewed a <> ", " <> addedSource marked a <> ", no cabe: ya hay " <> T.pack (show maxCars) <> " curvas."
+  | a <- wgLeftOut g ]
 
 -- | Las filas de tiempo según el tipo: una por curva (2026-11-21 (ad)). Los tipos con
 -- trazas pintan la referencia y el primero de los demás (2026-11-23 (c)), así que solo esas
@@ -374,7 +409,7 @@ edgeNotes curves =
   where
     (lo, hi) = axisRange (axisValues curves)
 
--- | Cómo se nombra en la leyenda lo de un grupo que no cabe: sus siglas, o con la sesión.
+-- | Cómo se nombra lo que no cabe: sus siglas, o con la sesión.
 leftOutLabel :: Maybe SessionKey -> Added -> Text
 leftOutLabel _ (AddedCar _ code)      = code
 leftOutLabel viewed (AddedLap k code) = code <> " · " <> sessionLabel viewed k

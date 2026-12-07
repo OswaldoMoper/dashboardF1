@@ -233,13 +233,13 @@ canvasSpec = do
           e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
           g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
-          items = C.shownItemsOf (Just q) g [(p1, e "1" "VER")] (C.Loaded c)
+          items = C.shownItemsOf (Just q) [] g [(p1, e "1" "VER")] (C.Loaded c)
       map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
         `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
                    , ("VER", "VER, del grupo", "VER", True, "3")
                    , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
-      C.shownItemsOf (Just q) g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
-      C.shownItemsOf (Just q) g [] C.Loading `shouldBe` []
+      C.shownItemsOf (Just q) [] g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
+      C.shownItemsOf (Just q) [] g [] C.Loading `shouldBe` []
       map (C.leftOutLabel (Just q)) (AddedLap (SessionKey 2025 22 Practice1) "LEC" : wgLeftOut g) `shouldBe` ["LEC · P1 2025", "HAM"]
 
   describe "rowItems" $ do
@@ -385,17 +385,38 @@ cardSpec = do
 
   describe "liveEntriesFor" $ do
     let live = Just (liveSession raceTable, liveRows raceTable)
-        rules = (Nothing, Nothing)
+        rules = [Nothing, Nothing]
     it "en directo y con los dos coches, uno por coche y en su orden" $
-      map (ceCar . leEntry) <$> C.liveEntriesFor live (Just "4", Just "16") FastestLap rules
+      map (ceCar . leEntry) <$> C.liveEntriesFor live ["4", "16"] FastestLap rules
         `shouldBe` Just ["4", "16"]
 
-    it "sin directo o sin uno de los dos coches, nada" $
-      [ C.liveEntriesFor Nothing (Just "4", Just "16") FastestLap rules
-      , C.liveEntriesFor live (Just "4", Nothing) FastestLap rules
-      , C.liveEntriesFor live (Nothing, Just "16") FastestLap rules
+    it "con tres coches, los tres en su orden; el que no está en las filas, sin vuelta" $
+      fmap (map (\le -> (ceCar (leEntry le), leShown le)))
+        (C.liveEntriesFor live ["16", "4", "1"] FastestLap [])
+        `shouldBe` Just [("16", "sin vuelta"), ("4", "sin vuelta"), ("1", "sin vuelta")]
+
+    it "sin directo o con menos de dos coches, nada" $
+      [ C.liveEntriesFor Nothing ["4", "16"] FastestLap rules
+      , C.liveEntriesFor live ["4"] FastestLap rules
+      , C.liveEntriesFor live [] FastestLap rules
       ]
         `shouldBe` [Nothing, Nothing, Nothing]
+
+  describe "keepExceptions" $ do
+    it "conserva la excepción solo si el coche de esa posición no cambia" $
+      C.keepExceptions ["4", "16", "1"] ["4", "44", "1"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Nothing, Just LastLap]
+
+    it "con la lista nueva más corta, se corta" $
+      C.keepExceptions ["4", "16", "1"] ["4", "16"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Just LastLap]
+
+  describe "setException" $ do
+    it "pone la excepción en su posición rellenando con Nothing" $
+      C.setException FastestLap (2, LastLap) [] `shouldBe` [Nothing, Nothing, Just LastLap]
+
+    it "la que coincide con la regla marcada no es excepción" $
+      C.setException FastestLap (0, FastestLap) [Just LastLap] `shouldBe` [Nothing]
 
   describe "markedRule" $ do
     it "con FastF1, la más rápida, sea cual sea la regla" $
@@ -796,6 +817,7 @@ raceTable =
                     , emptyLiveRow {ltPosition = 2, ltCar = "4", ltDriver = "NOR"} ]
     , liveStints  = []
     , liveNext    = NextUnknown
+    , liveEndedAgo = Nothing
     }
 
 -- | Una carrera sin estado ni nada más que su nombre: de ella salen las demás.

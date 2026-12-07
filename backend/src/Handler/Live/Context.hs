@@ -252,7 +252,7 @@ pastFromFastF1 env key = do
   (stints, whole) <- uncurry pastStints <$> pastStintsOf Manager.fetchFastF1Stints cfg key Nothing
   let drivers = mapMaybe rawDriverOf1 grid
       rows = assembleRows drivers (orderedPositions results) [] (mapMaybe fastf1Lap laps) results
-      table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown
+      table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown Nothing
   pure (table, whole && not (null rows))
 
 -- | Una sesión pasada de OpenF1: su @session_key@ ('matchSession', con el calendario de
@@ -280,7 +280,7 @@ pastFromOpenF1 env key = do
           answers <- pastStintsOf Manager.fetchFastF1Stints cfg key (Just session)
           let info = openf1Session now (lsSession found) (fromMaybe "" grandPrix)
               stints = fst (uncurry pastStints answers)
-          pure (Just ( LiveTable (Just info) rows (assembleStints drivers stints) NextUnknown
+          pure (Just ( LiveTable (Just info) rows (assembleStints drivers stints) NextUnknown Nothing
                      , uncurry (pastKeep drivers) answers ))
 
 -- | Lo que contestan sobre los stints de una sesión pasada ('Nothing', no contestó o no se
@@ -738,7 +738,7 @@ askOpenF1 env = do
       let keptSession = (\(_, _, table) -> liveSession table) =<< kept
           heard = inheritFinalised keptSession <$> session
       stints <- latestStints env now drivers heard
-      serveFresh env now OpenF1 (LiveTable heard rows stints NextUnknown)
+      serveFresh env now OpenF1 (LiveTable heard rows stints NextUnknown Nothing)
     Right _                      -> fromCache env
     Left e                       -> noteFailure "las filas" e >> fromCache env
 
@@ -784,7 +784,7 @@ fromCache env = do
 
 -- | El dato de ejemplo, sin fuente ni sesión porque no salió de ninguna.
 sample :: LiveResult
-sample = Provenanced Sample Nothing Nothing (LiveTable Nothing dummy [] NextUnknown)
+sample = Provenanced Sample Nothing Nothing (LiveTable Nothing dummy [] NextUnknown Nothing)
 
 -- | Fetch de los 5 endpoints de OpenF1 y ensamblado puro a @[LiveTimingRow]@, con la
 -- parrilla que se pidió para ello.

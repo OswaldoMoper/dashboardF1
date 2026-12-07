@@ -412,6 +412,8 @@ feedRows = map toRow . sortOn frPosition
         , ltLastSectors = fromMaybe [] (sectorsAddingUp (frLastLap r) (frLastSectors r))
         , ltBestSectors = []
         , ltPartBestSectors = map (const []) (frPartBests r)
+        , ltSectorMarks = frSectorMarks r
+        , ltSectorBests = frSectorBests r
         }
 
 -- | Los tres sectores de una vuelta, solo si suman su tiempo al milésimo (con uno de
@@ -606,14 +608,14 @@ countdownTo now label at
   | otherwise = Nothing
 
 -- | Con bandera a cuadros entre partes, cuándo sale la siguiente; con la roja, cuándo
--- se reanuda. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
+-- se reanuda o, si la parte no se reanuda, cuándo sale la siguiente. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
 -- ('lastTrackFlag') o, sin él, a la hora de inicio, porque la roja del topic llega sin
 -- aviso de pista; y manda el último.
 restartCountdown :: UTCTime -> FeedSession -> SessionInfo -> SessionState -> Maybe Countdown
 restartCountdown now fs info state = do
   wanted <- case state of
     SessionChequered -> Just isPart
-    SessionRedFlag   -> Just (== AnnouncedResume)
+    SessionRedFlag   -> Just (\w -> w == AnnouncedResume || isPart w)
     _                -> Nothing
   since <- fmap fst (lastTrackFlag fs) <|> sessionStart fs
   (what, at) <- listToMaybe
@@ -1250,7 +1252,7 @@ feedVerdict :: UTCTime -> FeedLive -> FeedVerdict
 feedVerdict now live
   | null (flRows live) = FeedEmpty
   | keepsGoing         =
-      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown)
+      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing)
   | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session))
   where
     session   = feedSession now <$> flSession live
@@ -1633,6 +1635,8 @@ assembleRows drivers positions intervals laps results =
           , ltLastSectors = []
           , ltBestSectors = []
           , ltPartBestSectors = []
+          , ltSectorMarks = []
+          , ltSectorBests = []
           }
 
 -- | Una sesión de la lista de un año de OpenF1 (@\/sessions?year=@): su clave, si se

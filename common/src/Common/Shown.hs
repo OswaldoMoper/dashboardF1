@@ -75,8 +75,17 @@ module Common.Shown
   , delayOnOpen
   , delayQuery
   , delayKey
+  , DelayMode (..)
+  , DelayChoice (..)
+  , choiceDelay
+  , delayModeKey
+  , storedMode
+  , modeFromStored
+  , choiceOnOpen
   , delayWait
   , delayWaitLabel
+  , noticesHeldLabel
+  , readingsHeldLabel
   , delayNote
   ) where
 
@@ -524,6 +533,57 @@ delayQuery n = queryParamSet "retraso" (Just (formatClock ClockCompact n))
 delayKey :: Text
 delayKey = "dashboardF1.retraso"
 
+-- | Directo, el refresco tal cual; Diferido, con el número recordado.
+data DelayMode = DelayLive | DelayDeferred
+  deriving (Eq, Show)
+
+-- | El modo y el número del diferido, que se recuerda aunque se esté en Directo.
+data DelayChoice = DelayChoice
+  { dcMode    :: DelayMode
+  , dcSeconds :: Int
+  } deriving (Eq, Show)
+
+-- | El retraso que se aplica: 0 en Directo, el número recordado en Diferido.
+choiceDelay :: DelayChoice -> Int
+choiceDelay c = case dcMode c of
+  DelayLive     -> 0
+  DelayDeferred -> dcSeconds c
+
+-- | Dónde guarda el navegador el modo (Directo o Diferido). Es uno para todas las
+-- pestañas.
+delayModeKey :: Text
+delayModeKey = "dashboardF1.diferido"
+
+-- | El modo como se guarda: @directo@ o @diferido@.
+storedMode :: DelayMode -> Text
+storedMode DelayLive     = "directo"
+storedMode DelayDeferred = "diferido"
+
+-- | El modo que dice lo guardado; 'Nothing' si no es una de las dos cadenas de
+-- 'storedMode'.
+modeFromStored :: Maybe Text -> Maybe DelayMode
+modeFromStored (Just "directo")  = Just DelayLive
+modeFromStored (Just "diferido") = Just DelayDeferred
+modeFromStored _                 = Nothing
+
+-- | El modo y el número con los que abre la página, dados la dirección, el número
+-- guardado y el modo guardado. El número es el primero mayor que 0 entre el de la
+-- dirección y el guardado, o 'delayDefaultSeconds'. El modo: el de la dirección si
+-- trae uno que vale (0 es Directo, más de 0 Diferido); si no, el guardado; si no hay,
+-- Directo cuando el número guardado vale 0 y Diferido en otro caso.
+choiceOnOpen :: Text -> Maybe Text -> Maybe Text -> DelayChoice
+choiceOnOpen url savedNumber savedMode = DelayChoice mode number
+  where
+    fromUrl = delayFromUrl url
+    fromSaved = readDelay =<< savedNumber
+    number = fromMaybe delayDefaultSeconds
+      (find (> 0) (concatMap (maybe [] pure) [fromUrl, fromSaved]))
+    mode = case (fromUrl, modeFromStored savedMode) of
+      (Just n, _) -> if n > 0 then DelayDeferred else DelayLive
+      (_, Just m) -> m
+      _ | fromSaved == Just 0 -> DelayLive
+        | otherwise           -> DelayDeferred
+
 -- | Cuántos segundos faltan para que haya algo que enseñar con @n@ de retraso.
 -- 'Nothing' si ya lo hay o si no hay retraso; sin ninguna llegada, cuenta como si
 -- la primera fuera ahora.
@@ -543,6 +603,16 @@ delayWaitLabel :: Int -> Int -> Text
 delayWaitLabel n wait =
   "En espera · diferido " <> formatClock ClockCompact n <> " · empieza en "
     <> formatCountdown wait
+
+-- | El aviso de «Control de carrera» con la sesión empezada y lo primero aún retenido por el
+-- diferido; @s@ son los segundos que faltan.
+noticesHeldLabel :: Int -> Text
+noticesHeldLabel s = "Sin avisos todavía · el primero se ve en " <> formatCountdown s
+
+-- | El aviso de «Tiempo» con la sesión empezada y lo primero aún retenido por el diferido;
+-- @s@ son los segundos que faltan.
+readingsHeldLabel :: Int -> Text
+readingsHeldLabel s = "Sin lecturas todavía · la primera se ve en " <> formatCountdown s
 
 -- | El tooltip del indicador con el retraso añadido al final; sin retraso, igual.
 delayNote :: Int -> Text -> Text

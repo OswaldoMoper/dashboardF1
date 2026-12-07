@@ -17,6 +17,7 @@ module Common.Group
   , autoName
   , uniqueName
   , comparisonLimit
+  , PickSource (..)
   , ComparisonPick (..)
   , comparisonPick
     -- * Editar los grupos
@@ -220,26 +221,40 @@ uniqueName taken name =
 comparisonLimit :: Int
 comparisonLimit = 5
 
--- | Las curvas de una Lap Comparison con sus grupos.
+-- | Por dónde entra en la comparación un piloto que no es de la tarjeta.
+data PickSource
+  = ByGroup
+    -- ^ Lo destaca un grupo: «del grupo».
+  | ByShortcut
+    -- ^ Lo destaca el atajo ('Common.Highlight'): «destacado».
+  deriving stock (Eq, Show)
+
+-- | Las curvas de una Lap Comparison con sus grupos y el atajo.
 data ComparisonPick = ComparisonPick
   { pickShown   :: [Text]
     -- ^ Las de la tarjeta, en su orden (la primera es la referencia), y después las
-    -- de los grupos que caben.
+    -- de los grupos y las del atajo que caben.
   , pickGrouped :: [Text]
     -- ^ Las que entran por un grupo: las que se marcan «del grupo».
-  , pickLeftOut :: [Text]
-    -- ^ Las de los grupos que no caben, para avisarlo.
+  , pickMarked  :: [Text]
+    -- ^ Las que entran por el atajo: las que se marcan «destacado».
+  , pickLeftOut :: [(Text, PickSource)]
+    -- ^ Las que no caben, cada una con por dónde quería entrar, para avisarlo.
   }
   deriving stock (Eq, Show)
 
--- | Lo elegido en la tarjeta, @own@, con lo que destacan sus grupos. Un piloto de un grupo
--- que ya está en la tarjeta no añade nada (2026-11-20 (u)); los de la tarjeta no se caen
--- nunca, y los de los grupos llenan lo que quede hasta 'comparisonLimit' en el orden de los
--- grupos (2026-11-20 (p)).
-comparisonPick :: [Text] -> [CardGroup] -> ComparisonPick
-comparisonPick own gs = ComparisonPick (own ++ fits) fits out
+-- | Lo elegido en la tarjeta, @own@, con lo que destacan sus grupos y después el atajo,
+-- @marked@ (2026-11-24 (l)). Un piloto que ya está en la tarjeta no añade nada
+-- (2026-11-20 (u)), y uno del atajo que ya destaca un grupo cuenta como del grupo; los de la
+-- tarjeta no se caen nunca, y los demás llenan lo que quede hasta 'comparisonLimit' en ese
+-- orden (2026-11-20 (p)).
+comparisonPick :: [Text] -> [CardGroup] -> [Text] -> ComparisonPick
+comparisonPick own gs marked =
+  ComparisonPick (own ++ map fst fits) [d | (d, ByGroup) <- fits] [d | (d, ByShortcut) <- fits] out
   where
-    extras      = filter (`notElem` own) (highlightedDrivers gs)
+    grouped     = filter (`notElem` own) (highlightedDrivers gs)
+    extras      = [(d, ByGroup) | d <- grouped]
+                    ++ [(d, ByShortcut) | d <- nub marked, d `notElem` own, d `notElem` grouped]
     (fits, out) = splitAt (max 0 (comparisonLimit - length own)) extras
 
 -- | Lo que se elige en el formulario de un grupo («Nuevo grupo…» o editarlo).

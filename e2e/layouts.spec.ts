@@ -1174,6 +1174,6 @@ test.describe('Lap Comparison con 3 a 5 pilotos', () => {
     }
     await expect(c.locator('.comparison__lap .comparison__driver')).toHaveText(['LEC', 'NOR', 'RUS', 'PIA', 'VER']);
     expect(asked.at(-1)).toBe('16,1,63,81,3');
-    await expect(c.locator('.comparison__left-out')).toHaveText('· HAM, del grupo, no cabe');
+    await expect(c.locator('.comparison__notice')).toHaveText('HAM, del grupo, no cabe: ya hay 5 curvas.');
   });
 });
