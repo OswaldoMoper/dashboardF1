@@ -256,8 +256,8 @@ comparisonWidget blend session live revealed start put extras = mdo
               pure (r', p)
             clicks <- divClass "comparison__plot" $
               switchHold never =<< dyn
-                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> outLines))
-                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> outLines))
+                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> curveOut))
+                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> pure []))
                     <$> ((\c s -> RowMode c s band) <$> chosen <*> shown) <*> layout
                     <*> (otherSide <$> side) <*> v <*> liveEntries <*> otherLaps <*> blend <*> st )
             pure (r, clicks)
@@ -281,6 +281,7 @@ comparisonWidget blend session live revealed start put extras = mdo
           otherLaps = (\l ls -> if isJust l then [] else ls) <$> liveEntries <*> fastLaps
           shownItems = shownItemsOf <$> viewed <*> shortcut <*> groupsNow <*> otherLaps <*> st
           outLines   = leftOutNotice <$> viewed <*> shortcut <*> groupsNow
+          curveOut   = (\vw o -> if chartTypeTraces (vType vw) then [] else o) <$> v <*> outLines
           lapRows    = rowItems <$> ty <*> (isJust <$> chartFirst) <*> shownItems
           askFor    = driversListParam . wgCars
           offline   = isNothing <$> current liveData
@@ -451,7 +452,8 @@ browserZone = round <$> DOM.liftJSM (JS.eval ("new Date().getTimezoneOffset()" :
 -- | El aviso de la cuenta o de la procedencia, arriba del lienzo ('Common.Account.cardNotice'),
 -- y debajo, en el mismo recuadro, una línea por cada piloto que no cabe
 -- ('Widgets.Comparison.Helper.leftOutNotice', 2026-11-25 (l)) y la del archivo cortado
--- ('Common.Account.cutNotice'). Sin ninguna, nada.
+-- ('Common.Account.cutNotice'). Sin ninguna, nada. La línea del que no cabe, solo con
+-- curvas (no con trazas, carga, error ni referencia sin vuelta).
 noticeView :: MonadWidget t m => Maybe Notice -> Maybe Text -> [Text] -> m ()
 noticeView Nothing Nothing [] = blank
 noticeView notice cut out =
