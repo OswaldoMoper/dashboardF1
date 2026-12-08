@@ -141,7 +141,7 @@ import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
-import           Data.Maybe                    (catMaybes, fromMaybe, isJust,
+import           Data.Maybe                    (fromMaybe, isJust,
                                                 isNothing, listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
@@ -167,11 +167,13 @@ import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 canvasDrawn, carAt, driverLabel,
                                                 dueGap, edgeNotes, gridFor,
                                                 groupLaps, indexedGrid,
-                                                leftOutNotice, liveEntriesFor,
-                                                liveFor, liveInput, markedRule,
+                                                keepExceptions, leftOutNotice,
+                                                liveEntriesFor, liveFor,
+                                                liveInput, markedRule,
                                                 noLapNote, notRunOf, positionOf,
                                                 refreshOf, rowHeightNow,
                                                 rowItems, seriesOf,
+                                                setException,
                                                 shownComparison, shownGap,
                                                 shownItemsOf, shownState, step)
 import           Widgets.Live                  (LiveView (..), liveBadge)
@@ -267,7 +269,7 @@ comparisonWidget blend session live revealed start put extras = mdo
           pure (inside, lg)
       band    <- foldDyn ($) (ccBand start) (leftmost [const . ccBand <$> put, not <$ rowClicks])
       front   <- holdDyn Nothing (Just <$> frontPick)
-      cars    <- holdUniqDyn (firstTwo <$> chosenCars)
+      cars    <- holdUniqDyn (take maxCars <$> chosenCars)
       shortcut <- holdUniqDyn ((\h g -> filter (`notElem` g) h) <$> cardHighlight extras <*> cardGrouped extras)
       -- El atajo suma como un grupo más, detrás de los grupos de la tarjeta (2026-11-24 (l)).
       groupPicks <- holdUniqDyn ((\ps m -> ps <> [GroupPick m Nothing | not (null m)]) <$> cardPicks extras <*> shortcut)
@@ -278,7 +280,7 @@ comparisonWidget blend session live revealed start put extras = mdo
       wanted  <- holdUniqDyn ((\t n -> if chartTypeTraces t then n else 0) <$> ty <*> samples)
       drivers <- holdDyn Nothing (leftmost [Nothing <$ newSession, Just <$> leftmost [carsAsk, livePicked]])
       let groupsNow = withGroups <$> grid <*> chosenCars <*> groupPicks
-          -- Las vueltas de otras sesiones, solo con FastF1: el directo sigue con dos.
+          -- Las vueltas de otras sesiones, solo con FastF1.
           otherLaps = (\l ls -> if isJust l then [] else ls) <$> liveEntries <*> fastLaps
           shownItems = shownItemsOf <$> viewed <*> shortcut <*> groupsNow <*> otherLaps <*> st
           outLines   = leftOutNotice <$> viewed <*> shortcut <*> groupsNow
@@ -312,16 +314,16 @@ comparisonWidget blend session live revealed start put extras = mdo
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
           marked       = markedRule <$> shownSession <*> rule
-          picks        = lapPicks <$> shownSession <*> rule <*> ((\(a, b) -> [a, b]) <$> excs)
+          picks        = lapPicks <$> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)
-      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> (pairList <$> cars) <*> rule <*> (pairExc <$> excs))
+      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
-      excs        <- foldDyn ($) (Nothing, Nothing) $ leftmost
-                       [ const (Nothing, Nothing) <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
-                       , attachWith clearChanged (current cars) (updated cars)
-                       , attachWith setPick (current marked) pickE
+      excs        <- foldDyn ($) [] $ leftmost
+                       [ const [] <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
+                       , attachWith keepExceptions (current cars) (updated cars)
+                       , attachWith setException (current marked) pickE
                        ]
       resp    <- stillFor (current session) <$> fetchJsonSourcedWith request
       let fast = fmap srcValue <$> resp
@@ -365,21 +367,13 @@ comparisonWidget blend session live revealed start put extras = mdo
   pure (updated (control <$> side <*> band <*> chosen <*> rule <*> shownCharts), out)
   where
     control s b m l cs = CardControl {ccSide = s, ccBand = b, ccMode = m, ccLap = l, ccCharts = cs}
-    -- El directo sigue con dos: la referencia y el primero de los demás.
-    firstTwo cs = (listToMaybe cs, listToMaybe (drop 1 cs))
+    -- Una excepción por coche elegido: las que faltan, la regla.
+    onePerCar cs es = take (length cs) (es ++ repeat Nothing)
     controlState :: MonadWidget t m => Maybe [LiveEntry] -> [LapPick] -> [Item] -> CState -> m (Event t (Int, LapChoice))
     controlState les ps items (Loaded _) = lapHeader les ps items
     controlState _ _ _ _                 = pure never
     got (Got x) = Just x
     got _       = Nothing
-    pairList (r, o) = catMaybes [r, o]
-    pairExc (a, b)  = [a, b]
-    -- Un piloto que cambia pierde su excepción.
-    clearChanged (r0, o0) (r1, o1) (a, b) = (if r0 == r1 then a else Nothing, if o0 == o1 then b else Nothing)
-    -- La que coincide con la regla no es excepción.
-    setPick r (i, c) (a, b) =
-      let e = if c == r then Nothing else Just c
-       in if i == 0 then (e, b) else (a, e)
 
 -- | La vuelta de los pilotos de cada sesión que suman los grupos, una petición por sesión y
 -- por siglas ('Common.Comparison.addedLaps'), en cuanto se monta; da las que llegan
