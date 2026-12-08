@@ -24,6 +24,8 @@ module Widgets.LiveTiming where
 import           Client                    (decodeXhr, getReq)
 import           Common.Columns            (LiveColumn (..), canClose,
                                             liveColumnClass, liveColumnLabel,
+                                            liveColumnsFromSaved,
+                                            liveColumnsToSaved,
                                             menuColumns, moveTo,
                                             shownColumns, stepDown, stepUp,
                                             toggleColumn)
@@ -78,8 +80,15 @@ import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
 -- no una debajo de otra. Devuelve también la sigla de cada pulsación en la celda del piloto
 -- (2026-11-24 (l)); la celda lleva cursor de mano solo si pulsarla cambia algo
 -- ('Common.Highlight.shortcutClickable').
-liveTimingWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a -> m (a, Event t Text)
-liveTimingWidget session live extras = divClass "widget widget--live-timing" $ do
+--
+-- Las columnas de «Columnas ▾» empiezan en @start@ y cada @put@ las sustituye, las dos en la
+-- forma de 'Common.Columns.liveColumnsToSaved' ('Nothing', las de fábrica); devuelve cada
+-- cambio en esa misma forma, también los que llegan por @put@.
+liveTimingWidget :: MonadWidget t m
+                 => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a
+                 -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
+                 -> m (a, Event t Text, Event t (Maybe ([Text], [Text])))
+liveTimingWidget session live extras start put = divClass "widget widget--live-timing" $ do
   cutOff <- holdUniqDyn ((cutOffLabel =<<) . sessionOf <$> lvPoll live)
   state <- holdUniqDyn (liveViewOf <$> (isJust <$> session) <*> lvDelay live <*> lvWait live <*> lvPoll live)
   chosen <- divClass "widget__head" $ do
@@ -87,7 +96,7 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
       text "Live Timing"
       elClass "span" "live-timing__cutoff" $ dynText (fromMaybe "" <$> cutOff)
     cardBeside extras
-    c <- columnsMenu (hasTable <$> state)
+    c <- columnsMenu (hasTable <$> state) (liveColumnsFromSaved start) (liveColumnsFromSaved <$> put)
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
     closeButton
     pure c
@@ -102,7 +111,7 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
       changed <- watchBox (_element_raw box)
       fits    <- performEvent (DOM.liftJSM (sideFits (_element_raw box)) <$ changed)
       side    <- holdUniqDyn =<< holdDyn False fits
-  pure (out, taps)
+  pure (out, taps, liveColumnsToSaved <$> updated chosen)
   where
     -- Las filas de la tabla: la cabecera, las de los pilotos y las rayas con texto.
     boxAttrs (Loaded rows breaks _) =
@@ -295,12 +304,15 @@ watchBox box = do
 -- al moverse (las coloca @order@ de CSS): el foco y las casillas siguen en la suya.
 --
 -- Una casilla se apaga cuando cerrarla dejaría sin ninguna de las que cuentan
--- ('Common.Columns.canClose'). Ni el orden ni lo cerrado se recuerdan al recargar.
+-- ('Common.Columns.canClose'). Empieza con el orden y las cerradas de @start@, y cada
+-- @put@ los sustituye.
 --
 -- Con @shown@ falso ocupa su sitio sin verse, para que la cabecera no salte, y se cierra
 -- si estaba abierto.
-columnsMenu :: MonadWidget t m => Dynamic t Bool -> m (Dynamic t ([LiveColumn], Set LiveColumn))
-columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
+columnsMenu :: MonadWidget t m
+            => Dynamic t Bool -> ([LiveColumn], Set LiveColumn) -> Event t ([LiveColumn], Set LiveColumn)
+            -> m (Dynamic t ([LiveColumn], Set LiveColumn))
+columnsMenu shown start put = elDynClass "div" (wrapClass <$> shown) $ mdo
   (btn, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "live-timing__columns-btn") $
     text "Columnas ▾"
   backdrop <- dyn (layer <$> open)
@@ -308,13 +320,16 @@ columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
   open     <- foldDyn ($) False $
     leftmost [not <$ domEvent Click btn, const False <$ outside, const False <$ ffilter not (updated shown)]
   (panel, ls) <- elDynAttr' "div" (panelAttrs <$> open) $ do
-    ls' <- mapM (columnLine order held closed) menuColumns
+    ls' <- mapM (columnLine order held closed (snd start) (snd <$> put)) menuColumns
     elDynAttr "div" (markAttrs <$> held) blank
     lifted <- holdUniqDyn ((,) <$> (fmap heldCol <$> held) <*> closed)
     elDynAttr "div" (liftedAttrs <$> held) $ dyn_ (liftedBody <$> lifted)
     pure ls'
   let rows = Map.fromList (zip menuColumns [e | (e, _, _, _) <- ls])
-  closed  <- foldDyn (\(c, on) -> toggleColumn c on) Set.empty (leftmost [t | (_, t, _, _) <- ls])
+  closed  <- foldDyn ($) (snd start) $ leftmost
+    [ const . snd <$> put
+    , leftmost [uncurry toggleColumn <$> t | (_, t, _, _) <- ls]
+    ]
   starts  <- performEvent $
     attachWith (\o p -> DOM.liftJSM (measureHeld (_element_raw panel) rows o p)) (current order)
       (leftmost [p | (_, _, p, _) <- ls])
@@ -326,8 +341,9 @@ columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
     , (\y -> fmap (\h -> h { heldY = y })) <$> fmapMaybe id hand
     , const Nothing <$ dropped
     ]
-  order   <- foldDyn ($) menuColumns $ leftmost
-    [ attachWithMaybe (\h _ -> (\x -> moveTo (heldCol x) (dropIndex x)) <$> h) (current held) dropped
+  order   <- foldDyn ($) (fst start) $ leftmost
+    [ const . fst <$> put
+    , attachWithMaybe (\h _ -> (\x -> moveTo (heldCol x) (dropIndex x)) <$> h) (current held) dropped
     , leftmost [s | (_, _, _, s) <- ls]
     ]
   pure ((,) <$> order <*> closed)
@@ -361,18 +377,21 @@ columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
 
 -- | Una línea de «Columnas ▾»: ⠿ y la casilla, colocada según @order@. Devuelve la línea,
 -- cada cambio de su casilla, cada vez que se coge su ⠿ con el botón izquierdo (con la
--- altura del puntero en px de la ventana) y cada movimiento con ↑ o ↓ desde ⠿.
+-- altura del puntero en px de la ventana) y cada movimiento con ↑ o ↓ desde ⠿. La casilla
+-- empieza según @startClosed@ y cada @putClosed@ la pone como diga.
 columnLine :: MonadWidget t m
-           => Dynamic t [LiveColumn] -> Dynamic t (Maybe Held) -> Dynamic t (Set LiveColumn) -> LiveColumn
+           => Dynamic t [LiveColumn] -> Dynamic t (Maybe Held) -> Dynamic t (Set LiveColumn)
+           -> Set LiveColumn -> Event t (Set LiveColumn) -> LiveColumn
            -> m (DOM.Element, Event t (LiveColumn, Bool), Event t (LiveColumn, Double), Event t ([LiveColumn] -> [LiveColumn]))
-columnLine order held closed c = do
+columnLine order held closed startClosed putClosed c = do
   (e, (grip, ticks)) <- elDynAttr' "div" (attrs <$> order <*> held) $ do
     (g, _) <- elAttr' "span" ("class" =: "live-timing__grip" <> "tabindex" =: "0") $ text "⠿"
     t <- elClass "label" "live-timing__column-label" $ do
       input <- inputElement $
         def
-          & inputElementConfig_initialChecked .~ True
-          & initialAttributes .~ ("type" =: "checkbox")
+          & inputElementConfig_initialChecked .~ Set.notMember c startClosed
+          & inputElementConfig_setChecked .~ (Set.notMember c <$> putClosed)
+          & initialAttributes .~ ("type" =: "checkbox" <> if stuck startClosed then "disabled" =: "disabled" else mempty)
           & inputElementConfig_elementConfig . elementConfig_modifyAttributes
               .~ (disabledFor <$> updated closed)
       text (liveColumnLabel c)
@@ -386,8 +405,9 @@ columnLine order held closed c = do
     attrs o h =
       "class" =: ("live-timing__column" <> if (heldCol <$> h) == Just c then " live-timing__column--held" else "")
         <> "style" =: ("order: " <> T.pack (show (fromMaybe 0 (elemIndex c o))))
+    stuck closedNow = Set.notMember c closedNow && not (canClose closedNow c)
     disabledFor closedNow =
-      "disabled" =: if Set.notMember c closedNow && not (canClose closedNow c) then Just "disabled" else Nothing
+      "disabled" =: if stuck closedNow then Just "disabled" else Nothing
     grab = do
       which <- Mouse.getButton =<< DOM.event
       if which /= 0

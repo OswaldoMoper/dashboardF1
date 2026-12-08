@@ -14,11 +14,16 @@ module Common.Columns
   , moveTo
   , stepUp
   , stepDown
+  , liveColumnKey
+  , columnsFromSaved
+  , liveColumnsToSaved
+  , liveColumnsFromSaved
   , SectorColour (..)
   , sectorCell
   , sectorClass
   ) where
 
+import           Data.List (nub)
 import           Data.Set  (Set)
 import qualified Data.Set  as Set
 import           Data.Text (Text)
@@ -109,6 +114,50 @@ stepDown :: Eq a => a -> [a] -> [a]
 stepDown x xs = case break (== x) xs of
   (a, _ : y : b) -> a ++ [y, x] ++ b
   _              -> xs
+
+-- | El nombre con el que se guarda cada columna; no cambia aunque cambie la cabecera.
+liveColumnKey :: LiveColumn -> Text
+liveColumnKey ColPos      = "pos"
+liveColumnKey ColDriver   = "driver"
+liveColumnKey ColTeam     = "team"
+liveColumnKey ColGap      = "gap"
+liveColumnKey ColInterval = "interval"
+liveColumnKey ColLastLap  = "last"
+liveColumnKey ColBestLap  = "best"
+liveColumnKey ColState    = "state"
+
+-- | El orden y las cerradas guardados, por nombre, leídos contra las columnas de fábrica
+-- en su orden: los nombres que no son de ninguna se ignoran (y los repetidos cuentan una
+-- vez); una de fábrica que falta en el orden guardado entra justo detrás de su vecina
+-- anterior de fábrica, o delante si no tiene, en el orden de fábrica. Las cerradas salen
+-- por nombre, en el orden guardado, sin aplicar ninguna regla de cuáles se pueden cerrar.
+columnsFromSaved :: Eq a => [a] -> (a -> Text) -> ([Text], [Text]) -> ([a], [Text])
+columnsFromSaved factory key (order, closed) = (foldl place kept missing, known closed)
+  where
+    known      = nub . filter (`elem` map key factory)
+    kept       = [c | k <- known order, c <- take 1 (filter ((== k) . key) factory)]
+    missing    = [(prev, c) | (prev, c) <- zip (Nothing : map Just factory) factory, c `notElem` kept]
+    place cs (Nothing, c) = c : cs
+    place cs (Just p, c)  = let (a, b) = break (== p) cs in a ++ take 1 b ++ [c] ++ drop 1 b
+
+-- | Las columnas de «Columnas ▾» como se guardan: el orden y las cerradas por nombre
+-- ('liveColumnKey'), las cerradas en el orden de fábrica. 'Nothing' si son las de
+-- fábrica: todas en su orden y ninguna cerrada.
+liveColumnsToSaved :: ([LiveColumn], Set LiveColumn) -> Maybe ([Text], [Text])
+liveColumnsToSaved (order, closed)
+  | order == menuColumns && Set.null closed = Nothing
+  | otherwise = Just (map liveColumnKey order, map liveColumnKey (Set.toList closed))
+
+-- | Las columnas de «Columnas ▾» desde lo guardado ('columnsFromSaved' sobre
+-- 'menuColumns'); 'Nothing', las de fábrica. Las cerradas se cierran una a una con
+-- 'toggleColumn', así que la que dejaría sin ninguna de las que cuentan queda abierta.
+liveColumnsFromSaved :: Maybe ([Text], [Text]) -> ([LiveColumn], Set LiveColumn)
+liveColumnsFromSaved Nothing = (menuColumns, Set.empty)
+liveColumnsFromSaved (Just saved) =
+  (order, foldl (flip (`toggleColumn` False)) Set.empty
+            [c | k <- closed, c <- take 1 (filter ((== k) . liveColumnKey) menuColumns)])
+  where
+    (order, closed) = columnsFromSaved menuColumns liveColumnKey saved
 
 -- | El color de un sector: mejor de la sesión, mejor del piloto o sin marca.
 data SectorColour = SectorOverall | SectorPersonal | SectorPlain
