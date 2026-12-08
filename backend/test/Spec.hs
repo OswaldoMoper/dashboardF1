@@ -184,6 +184,9 @@ import           Common.Origin               (Origin (..), Source (..),
                                               sourceFrom, sourceHeader,
                                               sourceLabel, sourceName,
                                               sourcedFrom, sourcedHeaders)
+import           Common.Pair                 (CardPair (..), Junction (..),
+                                              alignColumns, junctionOf,
+                                              keepPaired, moveJunction)
 import           Common.Pilots               (Inks (..), highlightEdge,
                                               highlightFill, inksOr, pilotInks,
                                               pilotTable, pilotTeams)
@@ -5078,6 +5081,104 @@ main = hspec $ do
 
     it "el atributo points, en px con dos decimales" $
       pointsAttr [(0, 0), (12.346, 6)] `shouldBe` "0.00,0.00 12.35,6.00"
+
+  describe "Common.Pair" $ do
+    let lapCard = rectNamed "lap" LapComparison (0, 0, 60, 90)
+        tyres   = rectNamed "tyres" TyreStrategy (60, 0, 60, 85)
+        lt      = CardPair (WidgetId "lap") (WidgetId "tyres")
+        dims w  = (wcX w, wcY w, wcW w, wcH w)
+
+    it "lado a lado con solape vertical: Beside" $
+      junctionOf lapCard tyres `shouldBe` Just Beside
+
+    it "una sobre otra con solape horizontal: Above" $
+      junctionOf (rect TyreStrategy (60, 0, 60, 60)) (rect TyreStrategy (60, 60, 60, 60))
+        `shouldBe` Just Above
+
+    it "separadas 5 u: Nothing" $
+      junctionOf lapCard (rect TyreStrategy (65, 0, 55, 85)) `shouldBe` Nothing
+
+    it "tocarse solo por una esquina: Nothing" $
+      junctionOf lapCard (rect TyreStrategy (60, 90, 60, 30)) `shouldBe` Nothing
+
+    it "mover la junta +10: anchos 70 y 50, altos 90 y 85 sin tocar" $
+      fmap (map dims) (moveJunction [lapCard, tyres] [lt] lt 10)
+        `shouldBe` Just [(0, 0, 70, 90), (70, 0, 50, 85)]
+
+    it "dejar Lap Comparison por debajo de 25 de ancho: Nothing" $
+      moveJunction [lapCard, tyres] [lt] lt (-40) `shouldBe` Nothing
+
+    it "keepPaired deshace la que deja de tocarse al estrecharla" $
+      keepPaired [lapCard { wcW = 50 }, tyres] [lt] `shouldBe` []
+
+    it "keepPaired conserva la que sigue tocándose" $
+      keepPaired [lapCard, tyres] [lt] `shouldBe` [lt]
+
+    describe "una columna de dos emparejada con otra tarjeta" $ do
+      let left   = rectNamed "left" TyreStrategy (0, 0, 60, 120)
+          top    = rectNamed "top" TyreStrategy (60, 0, 60, 60)
+          bottom = rectNamed "bottom" TyreStrategy (60, 60, 60, 60)
+          inner  = CardPair (WidgetId "top") (WidgetId "bottom")
+          lTop   = CardPair (WidgetId "left") (WidgetId "top")
+          lBot   = CardPair (WidgetId "bottom") (WidgetId "left")
+          pairs  = [lTop, inner, lBot]
+
+      it "mover la junta interna de la columna no toca la de la izquierda" $
+        fmap (map dims) (moveJunction [left, top, bottom] pairs inner 10)
+          `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 70), (60, 70, 60, 50)]
+
+      it "mover su costado mueve las dos de la columna, alineadas" $
+        fmap (map dims) (moveJunction [left, top, bottom] pairs lTop (-10))
+          `shouldBe` Just [(0, 0, 50, 120), (50, 0, 70, 60), (50, 60, 70, 60)]
+
+      it "sin el emparejado interno no hay columna: mover un costado encima la otra" $
+        moveJunction [left, top, bottom] [lTop, lBot] lTop 10 `shouldBe` Nothing
+
+      it "al emparejar, la de al lado toma el alto de la columna" $
+        fmap (map dims) (alignColumns [left { wcH = 110 }, top, bottom] pairs)
+          `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 60), (60, 60, 60, 60)]
+
+      it "al estirar la de abajo, la de al lado la sigue" $
+        fmap (map dims) (alignColumns [left, top, bottom { wcH = 70 }] pairs)
+          `shouldBe` Just [(0, 0, 60, 130), (60, 0, 60, 60), (60, 60, 60, 70)]
+
+      it "sin columna, alinear deja el layout tal cual" $
+        alignColumns [left { wcH = 110 }, top, bottom] [lTop, lBot]
+          `shouldBe` Just [left { wcH = 110 }, top, bottom]
+
+      it "alinear que encimaría una tercera: Nothing" $
+        alignColumns
+          [left, top, bottom { wcH = 70 }, rectNamed "c" TyreStrategy (0, 120, 60, 30)]
+          pairs
+          `shouldBe` Nothing
+
+      it "mover un costado que despega una tercera que la toca: Nothing" $
+        moveJunction [left, top, bottom] [lTop] lTop (-10) `shouldBe` Nothing
+
+      it "una tercera que sigue tocando, sin encimarse, no frena" $
+        fmap (map dims)
+          (moveJunction
+             [left, top, bottom, rectNamed "d" TyreStrategy (0, 120, 120, 20)]
+             pairs lTop 10)
+          `shouldBe` Just
+            [ (0, 0, 70, 120), (70, 0, 50, 60), (70, 60, 50, 60), (0, 120, 120, 20) ]
+
+      it "el par se normaliza: el orden de los ids no importa" $ do
+        CardPair (WidgetId "top") (WidgetId "bottom") `shouldBe` inner
+        moveJunction [left, top, bottom] pairs (CardPair (WidgetId "bottom") (WidgetId "top")) 10
+          `shouldBe` moveJunction [left, top, bottom] pairs inner 10
+
+      describe "una tarjeta ya bajo su mínimo" $ do
+        let top'    = top { wcH = 65 }
+            weather = rectNamed "bottom" TrackWeather (60, 65, 60, 55)
+            ws      = [left, top', weather]
+
+        it "crecer sin llegar al mínimo se acepta" $
+          fmap (map dims) (moveJunction ws pairs inner (-3))
+            `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 62), (60, 62, 60, 58)]
+
+        it "encoger más: Nothing" $
+          moveJunction ws pairs inner 1 `shouldBe` Nothing
 
   describe "Common.Group" $ do
     let grp i ds s = CardGroup (GroupId i) i ds s
