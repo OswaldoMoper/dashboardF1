@@ -22,8 +22,10 @@
 module Widgets.LiveTiming where
 
 import           Client                    (decodeXhr, getReq)
-import           Common.Columns            (LiveColumn (..), liveColumnClass,
-                                            liveColumnLabel, shownColumns)
+import           Common.Columns            (LiveColumn (..), SectorColour,
+                                            liveColumnClass, liveColumnLabel,
+                                            sectorCell, sectorClass,
+                                            shownColumns)
 import           Common.Group              (bestPerSession, fromTag)
 import           Common.Highlight          (shortcutClickable)
 import           Common.Pilots             (highlightEdge, highlightFill)
@@ -39,7 +41,7 @@ import           Control.Monad.IO.Class    (liftIO)
 import           Data.List                 (zip4)
 import           Data.Map                  (Map)
 import qualified Data.Map                  as Map
-import           Data.Maybe                (fromMaybe, isJust)
+import           Data.Maybe                (fromMaybe, isJust, listToMaybe)
 import           Data.Set                  (Set)
 import           Data.Text                 (Text)
 import qualified Data.Text                 as T
@@ -150,7 +152,8 @@ liveTimingWidget session live extras start put = divClass "widget widget--live-t
         _ -> blank
       elAttr "tr" ("class" =: rowClass r brk <> lit highlightFill) $
         fmap leftmost $ forM (zip [0 :: Int ..] cols) $ \(i, c) -> do
-          (cell, _) <- elAttr' "td" ("class" =: tapClass c (cellClass c (if isJust from then (False, False) else marks))
+          (cell, _) <- elAttr' "td" ("class" =: tapClass c (cellClass c (if isJust from then (False, False) else marks) r)
+                                      <> sectorTitle c r
                                       <> (if i == 0 then lit highlightEdge else mempty)) $
             case (c, from) of
               (ColBestLap, Just (viewed, tables)) -> bestCell viewed tables marks r
@@ -197,18 +200,40 @@ liveTimingWidget session live extras start put = divClass "widget widget--live-t
     cellText ColInterval _ = ltInterval
     cellText ColLastLap _  = ltLastLap
     cellText ColBestLap _  = ltBestLap
+    cellText ColS1 _       = fst . sectorAt 0
+    cellText ColS2 _       = fst . sectorAt 1
+    cellText ColS3 _       = fst . sectorAt 2
     cellText ColState over = \r ->
       if over && ltStatus r == Running then ">107 %" else statusLabel (ltStatus r)
 
     -- La más rápida de la sesión, en negrita; la de la parte en curso, en morado
-    -- ('Common.Types.bestLapMarks').
-    cellClass :: LiveColumn -> (Bool, Bool) -> Text
-    cellClass ColBestLap (session, part) =
+    -- ('Common.Types.bestLapMarks'); un sector, con el modificador de su color
+    -- ('Common.Columns.sectorClass').
+    cellClass :: LiveColumn -> (Bool, Bool) -> LiveTimingRow -> Text
+    cellClass ColBestLap (session, part) _ =
       T.unwords $
         [liveColumnClass ColBestLap]
           <> ["live-timing__best--session" | session]
           <> ["live-timing__best--part" | part]
-    cellClass c _ = liveColumnClass c
+    cellClass c _ r = case sectorIndex c of
+      Just n  -> T.unwords (filter (not . T.null) [liveColumnClass c, sectorClass (snd (sectorAt n r))])
+      Nothing -> liveColumnClass c
+
+    -- La mejor marca del piloto en el sector, como @title@; nada si no la hay.
+    sectorTitle :: LiveColumn -> LiveTimingRow -> Map Text Text
+    sectorTitle c r = case sectorIndex c >>= \n -> listToMaybe (drop n (ltSectorBests r)) of
+      Just best | not (T.null best) -> "title" =: ("Mejor: " <> best)
+      _                             -> mempty
+
+    -- El sector @n@ (desde 0) de la fila; sin marca, «-» sin color.
+    sectorAt :: Int -> LiveTimingRow -> (Text, Maybe SectorColour)
+    sectorAt n = maybe ("-", Nothing) sectorCell . listToMaybe . drop n . ltSectorMarks
+
+    sectorIndex :: LiveColumn -> Maybe Int
+    sectorIndex ColS1 = Just 0
+    sectorIndex ColS2 = Just 1
+    sectorIndex ColS3 = Just 2
+    sectorIndex _     = Nothing
 
     -- Modificador solo cuando hay algo que señalar: 16 de las 22 filas de una
     -- carrera son 'Running', y emitir un modificador que no modifica nada

@@ -821,7 +821,8 @@ body {
 .live-timing .live-timing__gap,
 .live-timing .live-timing__interval,
 .live-timing .live-timing__last,
-.live-timing .live-timing__best {
+.live-timing .live-timing__best,
+.live-timing .live-timing__sector {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -831,8 +832,23 @@ body {
 .live-timing th.live-timing__gap,
 .live-timing th.live-timing__interval,
 .live-timing th.live-timing__last,
-.live-timing th.live-timing__best {
+.live-timing th.live-timing__best,
+.live-timing th.live-timing__sector {
   font-family: var(--font-ui);
+}
+
+/* Sectores: el mejor de la sesión, en morado; el mejor del piloto, en verde; el resto,
+   en ámbar. Sin color, el previo o «-». */
+.live-timing__sector--fastest {
+  color: var(--c-fastest);
+}
+
+.live-timing__sector--personal {
+  color: var(--c-ok);
+}
+
+.live-timing__sector--plain {
+  color: var(--c-warn);
 }
 
 /* Best Lap: la más rápida de la sesión, en negrita gruesa; la de la parte en curso,

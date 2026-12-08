@@ -111,7 +111,8 @@ columnsInOrder = [minBound .. maxBound]
 
 -- | Una columna de Live Timing.
 data LiveColumn
-  = ColPos | ColDriver | ColTeam | ColGap | ColInterval | ColLastLap | ColBestLap | ColState
+  = ColPos | ColDriver | ColTeam | ColGap | ColInterval | ColLastLap | ColBestLap
+  | ColS1 | ColS2 | ColS3 | ColState
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 -- | Las columnas de Live Timing en el orden de la tabla.
@@ -127,6 +128,9 @@ liveColumnLabel ColGap      = "Gap"
 liveColumnLabel ColInterval = "Interval"
 liveColumnLabel ColLastLap  = "Last Lap"
 liveColumnLabel ColBestLap  = "Best Lap"
+liveColumnLabel ColS1       = "S1"
+liveColumnLabel ColS2       = "S2"
+liveColumnLabel ColS3       = "S3"
 liveColumnLabel ColState    = "Estado"
 
 -- | La clase de las celdas de cada columna: la hoja las estila por clase y no por
@@ -139,6 +143,9 @@ liveColumnClass ColGap      = "live-timing__gap"
 liveColumnClass ColInterval = "live-timing__interval"
 liveColumnClass ColLastLap  = "live-timing__last"
 liveColumnClass ColBestLap  = "live-timing__best"
+liveColumnClass ColS1       = "live-timing__sector"
+liveColumnClass ColS2       = "live-timing__sector"
+liveColumnClass ColS3       = "live-timing__sector"
 liveColumnClass ColState    = "live-timing__state"
 
 -- | Las columnas que salen en «Columnas ▾»: todas menos las fijas, en el orden de fábrica.
@@ -198,6 +205,9 @@ liveColumnKey ColGap      = "gap"
 liveColumnKey ColInterval = "interval"
 liveColumnKey ColLastLap  = "last"
 liveColumnKey ColBestLap  = "best"
+liveColumnKey ColS1       = "s1"
+liveColumnKey ColS2       = "s2"
+liveColumnKey ColS3       = "s3"
 liveColumnKey ColState    = "state"
 
 -- | El orden y las cerradas guardados, por nombre, leídos contra las columnas de fábrica

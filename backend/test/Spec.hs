@@ -4625,11 +4625,12 @@ main = hspec $ do
   -- Lap, Best Lap y Estado siempre queda una; Team, libre.
   describe "Common.Columns" $ do
     let countsForOne = [ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
-    it "las ocho columnas en orden, y en el menú todas menos Pos y Driver" $ do
+    it "las once columnas en orden, y en el menú todas menos Pos y Driver" $ do
       map liveColumnLabel liveColumnsInOrder
-        `shouldBe` ["Pos", "Driver", "Team", "Gap", "Interval", "Last Lap", "Best Lap", "Estado"]
-      menuColumns `shouldBe` [ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
-      length (nub (map liveColumnClass liveColumnsInOrder)) `shouldBe` 8
+        `shouldBe` ["Pos", "Driver", "Team", "Gap", "Interval", "Last Lap", "Best Lap", "S1", "S2", "S3", "Estado"]
+      menuColumns `shouldBe` [ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
+      -- Los tres sectores comparten clase.
+      length (nub (map liveColumnClass liveColumnsInOrder)) `shouldBe` 9
 
     it "Pos y Driver no se cierran nunca; Team, siempre" $ do
       map (canClose Set.empty) [ColPos, ColDriver, ColTeam] `shouldBe` [False, False, True]
@@ -4639,15 +4640,15 @@ main = hspec $ do
       let closed = Set.fromList (drop 1 countsForOne)
       canClose closed ColGap `shouldBe` False
       toggleColumn ColGap False closed `shouldBe` closed
-      shownColumns menuColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap]
+      shownColumns menuColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap, ColS1, ColS2, ColS3]
 
     it "abrir una columna la vuelve a pintar en su sitio" $
       shownColumns menuColumns (toggleColumn ColInterval True (Set.fromList [ColInterval, ColTeam]))
-        `shouldBe` [ColPos, ColDriver, ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
+        `shouldBe` [ColPos, ColDriver, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
 
     it "moveTo lleva una columna a su posición" $
       moveTo ColState 0 menuColumns
-        `shouldBe` [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
+        `shouldBe` [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
 
     it "stepUp no sube la primera" $
       stepUp ColTeam menuColumns `shouldBe` menuColumns
@@ -4657,22 +4658,22 @@ main = hspec $ do
 
     it "stepDown baja una posición" $
       stepDown ColTeam menuColumns
-        `shouldBe` [ColGap, ColTeam, ColInterval, ColLastLap, ColBestLap, ColState]
+        `shouldBe` [ColGap, ColTeam, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
 
     it "shownColumns respeta el orden dado y salta las cerradas" $
-      shownColumns [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
-                   (Set.fromList [ColTeam])
-        `shouldBe` [ColPos, ColDriver, ColState, ColGap, ColInterval, ColLastLap, ColBestLap]
+      shownColumns [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
+                   (Set.fromList [ColTeam, ColS2])
+        `shouldBe` [ColPos, ColDriver, ColState, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS3]
 
     prop "cierre lo que se cierre, en el orden que sea, siempre queda una de las que cuentan" $ \order ->
-      let cols = [toEnum (abs n `mod` 8) | n <- order :: [Int]]
+      let cols = [toEnum (abs n `mod` length liveColumnsInOrder) | n <- order :: [Int]]
           closed = foldl (\h c -> toggleColumn c False h) Set.empty cols
        in any (`Set.notMember` closed) countsForOne
             && Set.notMember ColPos closed && Set.notMember ColDriver closed
 
     it "liveColumnKey: un nombre por columna" $
       map liveColumnKey liveColumnsInOrder
-        `shouldBe` ["pos", "driver", "team", "gap", "interval", "last", "best", "state"]
+        `shouldBe` ["pos", "driver", "team", "gap", "interval", "last", "best", "s1", "s2", "s3", "state"]
 
     it "columnsFromSaved: la que falta va tras su vecina anterior de fábrica" $
       columnsFromSaved "abcd" T.singleton (["c", "a"], []) `shouldBe` ("cdab", [])
@@ -4693,8 +4694,16 @@ main = hspec $ do
       liveColumnsFromSaved Nothing `shouldBe` (menuColumns, Set.empty)
       let moved = (moveTo ColState 0 menuColumns, Set.fromList [ColTeam])
       liveColumnsToSaved moved
-        `shouldBe` Just (["state", "team", "gap", "interval", "last", "best"], ["team"])
+        `shouldBe` Just (["state", "team", "gap", "interval", "last", "best", "s1", "s2", "s3"], ["team"])
       liveColumnsFromSaved (liveColumnsToSaved moved) `shouldBe` moved
+
+    it "lo guardado sin sectores se lee con S1, S2 y S3 abiertas tras Best Lap" $ do
+      liveColumnsFromSaved (Just (["state", "team", "gap", "interval", "last", "best"], ["team"]))
+        `shouldBe` ( [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
+                   , Set.fromList [ColTeam] )
+      liveColumnsFromSaved (Just (["best", "team", "gap", "interval", "last", "state"], []))
+        `shouldBe` ( [ColBestLap, ColS1, ColS2, ColS3, ColTeam, ColGap, ColInterval, ColLastLap, ColState]
+                   , Set.empty )
 
     it "Pilotos: Piloto se cierra sin condición, de Puntos y Victorias queda una, y Pos y Clave son fijas" $ do
       canClose Set.empty DriverName `shouldBe` True
@@ -5964,7 +5973,7 @@ main = hspec $ do
       restoreLayout raceOverviewCards (Just (saveLayout withGroups)) `shouldBe` FromSaved withGroups
 
     let stateFirst = Map.singleton (WidgetId "live-timing")
-                       (["state", "team", "gap", "interval", "last", "best"], ["team"])
+                       (["state", "team", "gap", "interval", "last", "best", "s1", "s2", "s3"], ["team"])
         withColumns = (seen (raceSides, moved)) { shownTableColumns = stateFirst }
         fromSavedOf (FromSaved s) = Just s
         fromSavedOf _             = Nothing
