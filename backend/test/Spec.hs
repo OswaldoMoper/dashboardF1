@@ -77,7 +77,9 @@ import           Common.Chart                (SectorPace (..), SectorSpan (..),
                                               deltaRange, frontierCells,
                                               frontierCellsAt, sectorPace,
                                               sectorSpans, zeroLineY)
-import           Common.Columns              (LiveColumn (..), SectorColour (..),
+import           Common.Columns              (ConstructorColumn (..),
+                                              DriverColumn (..),
+                                              LiveColumn (..), SectorColour (..),
                                               canClose, columnsFromSaved,
                                               liveColumnClass, liveColumnKey,
                                               liveColumnLabel,
@@ -4694,6 +4696,22 @@ main = hspec $ do
         `shouldBe` Just (["state", "team", "gap", "interval", "last", "best"], ["team"])
       liveColumnsFromSaved (liveColumnsToSaved moved) `shouldBe` moved
 
+    it "Pilotos: Piloto se cierra sin condición, de Puntos y Victorias queda una, y Pos y Clave son fijas" $ do
+      canClose Set.empty DriverName `shouldBe` True
+      canClose (Set.fromList [DriverPoints]) DriverWins `shouldBe` False
+      map (canClose (Set.fromList [DriverName])) [DriverPos, DriverCode] `shouldBe` [False, False]
+      menuColumns `shouldBe` [DriverName, DriverPoints, DriverWins]
+
+    it "Constructores: de Puntos y Victorias queda una, y Pos y Constructor son fijas" $ do
+      canClose Set.empty ConstructorPoints `shouldBe` True
+      canClose (Set.fromList [ConstructorPoints]) ConstructorWins `shouldBe` False
+      map (canClose Set.empty) [ConstructorPos, ConstructorName] `shouldBe` [False, False]
+      menuColumns `shouldBe` [ConstructorPoints, ConstructorWins]
+
+    it "Pilotos con Victorias delante y Piloto cerrada: Pos, Clave, Victorias y Puntos" $
+      shownColumns (moveTo DriverWins 0 menuColumns) (toggleColumn DriverName False Set.empty)
+        `shouldBe` [DriverPos, DriverCode, DriverWins, DriverPoints]
+
     it "sectorCell: valor con su color, previo sin color, y «-» si no hay nada" $ do
       sectorCell (SectorMark "26.050" "" True True) `shouldBe` ("26.050", Just SectorOverall)
       sectorCell (SectorMark "26.050" "" False True) `shouldBe` ("26.050", Just SectorPersonal)
@@ -5883,7 +5901,7 @@ main = hspec $ do
         lapCard f  = Map.adjust f (WidgetId "lap-comparison")
         rightSides = lapCard (\c -> c { ccSide = SideRight }) raceSides
         -- Sin grupos, como todo lo guardado antes de que existieran.
-        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownLiveColumns = Map.empty }
+        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty }
         saveWith c ws = saveLayout (seen (c, ws))
         back ws c     = FromSaved (seen (c, ws))
         factoryAt c ws = atFactory Fixed.raceOverview (seen (c, ws))
@@ -5900,7 +5918,7 @@ main = hspec $ do
         joining wid gs = map (\w -> if widgetId w == WidgetId wid then w { widgetGroups = map GroupId gs } else w)
         grouped   = joining "live-timing" ["g1"] (joining "lap-comparison" ["g1", "g2"] moved)
         withGroups = Shown { shownControls = rightSides, shownGroups = [leclerc, contraP1], shownCards = grouped
-                           , shownLiveColumns = Map.empty }
+                           , shownTableColumns = Map.empty }
 
     it "sin nada guardado, el de fábrica y sin aviso" $
       restoreLayout raceOverviewCards Nothing `shouldBe` FromFactory
@@ -5935,10 +5953,10 @@ main = hspec $ do
 
     it "un layout con grupos no es el de fábrica, aunque las tarjetas estén en su sitio" $
       map (atFactory Fixed.raceOverview)
-          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownLiveColumns = Map.empty }
+          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
           , Shown { shownControls = raceSides, shownGroups = [], shownCards = joining "live-timing" ["g1"] raceOverviewCards
-                  , shownLiveColumns = Map.empty }
-          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownLiveColumns = Map.empty }
+                  , shownTableColumns = Map.empty }
+          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
           ]
         `shouldBe` [False, False, True]
 
@@ -5947,7 +5965,7 @@ main = hspec $ do
 
     let stateFirst = Map.singleton (WidgetId "live-timing")
                        (["state", "team", "gap", "interval", "last", "best"], ["team"])
-        withColumns = (seen (raceSides, moved)) { shownLiveColumns = stateFirst }
+        withColumns = (seen (raceSides, moved)) { shownTableColumns = stateFirst }
         fromSavedOf (FromSaved s) = Just s
         fromSavedOf _             = Nothing
 
@@ -5955,22 +5973,33 @@ main = hspec $ do
       saveLayout withColumns `shouldSatisfy` T.isInfixOf "savedColumns"
       restoreLayout raceOverviewCards (Just (saveLayout withColumns)) `shouldBe` FromSaved withColumns
 
+    it "las columnas de Pilotos y Constructores se guardan y vuelven, leídas contra las suyas" $ do
+      let tables = Map.fromList
+            [ (WidgetId "driver-stats", (["wins", "points", "name"], ["name"]))
+            , (WidgetId "constructor-stats", (["wins", "points"], [])) ]
+          withTables = (seen (raceSides, moved)) { shownTableColumns = tables }
+          liveNames = Map.fromList [(WidgetId "driver-stats", (["gap", "team"], ["gap"]))]
+      restoreLayout raceOverviewCards (Just (saveLayout withTables)) `shouldBe` FromSaved withTables
+      fmap shownTableColumns (fromSavedOf (restoreLayout raceOverviewCards
+          (Just (saveLayout ((seen (raceSides, moved)) { shownTableColumns = liveNames })))))
+        `shouldBe` Just Map.empty
+
     it "lo guardado sin columnas vuelve con las de fábrica" $ do
       save moved `shouldSatisfy` (not . T.isInfixOf "savedColumns")
-      fmap shownLiveColumns (fromSavedOf (restoreLayout raceOverviewCards (Just (save moved))))
+      fmap shownTableColumns (fromSavedOf (restoreLayout raceOverviewCards (Just (save moved))))
         `shouldBe` Just Map.empty
 
     it "las columnas guardadas se leen sin los nombres que no se conocen, y las de fábrica no cuentan" $ do
       let with cols = T.replace "\"savedType\":\"LiveTiming\""
                         ("\"savedType\":\"LiveTiming\",\"savedColumns\":" <> cols) (save moved)
-          columnsOf = fmap shownLiveColumns . fromSavedOf . restoreLayout raceOverviewCards . Just . with
+          columnsOf = fmap shownTableColumns . fromSavedOf . restoreLayout raceOverviewCards . Just . with
       columnsOf "[[\"state\",\"foo\",\"team\",\"gap\",\"interval\",\"last\",\"best\"],[\"team\",\"foo\"]]"
         `shouldBe` Just stateFirst
       columnsOf "[[\"team\",\"gap\",\"interval\",\"last\",\"best\",\"state\"],[]]" `shouldBe` Just Map.empty
 
     it "con una columna movida no es el de fábrica, ni lo mismo que al entrar" $ do
       let atStart = seen (raceSides, raceOverviewCards)
-          movedCol = atStart { shownLiveColumns = Map.singleton (WidgetId "live-timing")
+          movedCol = atStart { shownTableColumns = Map.singleton (WidgetId "live-timing")
                                  (["state", "team", "gap", "interval", "last", "best"], []) }
       map (atFactory Fixed.raceOverview) [atStart, movedCol] `shouldBe` [True, False]
       sameShown atStart movedCol `shouldBe` False
@@ -5989,7 +6018,7 @@ main = hspec $ do
       save moved `shouldSatisfy` T.isPrefixOf "["
       save moved `shouldSatisfy` (not . T.isInfixOf "savedGroups")
       decodeStrictText (saveLayout (Shown { shownControls = factoryControls qualyCards, shownGroups = [contraP1], shownCards = qualyCards
-                                           , shownLiveColumns = Map.empty }))
+                                           , shownTableColumns = Map.empty }))
         `shouldBe` (decodeStrictText
           "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}],\
           \\"savedLayoutGroups\":[{\"groupId\":\"g2\",\"groupName\":\"Contra P1\",\"groupDrivers\":[],\"groupSession\":\"FP1\"}]}"
@@ -9857,7 +9886,7 @@ savedDropRoundTrips
 savedDropRoundTrips factory start i corner magnet alt a b right =
   restoreLayout factory (Just (saveLayout shown)) == FromSaved shown
   where
-    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownLiveColumns = Map.empty }
+    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty }
     (_, dropped) = dragOn start i corner magnet alt a b
     sides        = Map.map (\c -> if right then c { ccSide = otherSide (ccSide c) } else c)
                      (factoryControls factory)

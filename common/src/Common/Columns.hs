@@ -1,9 +1,17 @@
--- | Las columnas de Live Timing y cuáles se pueden cerrar desde «Columnas ▾»
--- (2026-10-02): «Pos» y «Driver» nunca, y de Gap, Interval, Last Lap, Best Lap y
--- Estado siempre queda al menos una abierta; «Team» se cierra sin condición. Puro;
--- quien pinta es 'Widgets.LiveTiming'.
+-- | Las columnas de las tres tablas con «Columnas ▾» (Live Timing, Pilotos y
+-- Constructores) y cuáles se pueden cerrar desde él. Cada tabla es una instancia de
+-- 'TableColumn': sus columnas de fábrica, las fijas (delante, fuera del menú y sin
+-- cerrarse) y las que cuentan para «siempre queda al menos una abierta»; las demás se
+-- cierran sin condición. Live Timing (2026-10-02): «Pos» y «Driver» fijas, y de Gap,
+-- Interval, Last Lap, Best Lap y Estado siempre queda una. Pilotos: «Pos» y «Clave» fijas,
+-- y de Puntos y Victorias siempre queda una. Constructores: «Pos» y «Constructor» fijas, y
+-- de Puntos y Victorias siempre queda una. Puro; quien pinta es 'Widgets.Columns'.
 module Common.Columns
-  ( LiveColumn (..)
+  ( TableColumn (..)
+  , LiveColumn (..)
+  , DriverColumn (..)
+  , ConstructorColumn (..)
+  , columnsInOrder
   , liveColumnsInOrder
   , liveColumnLabel
   , liveColumnClass
@@ -16,6 +24,8 @@ module Common.Columns
   , stepDown
   , liveColumnKey
   , columnsFromSaved
+  , menuToSaved
+  , menuFromSaved
   , liveColumnsToSaved
   , liveColumnsFromSaved
   , SectorColour (..)
@@ -31,14 +41,82 @@ import qualified Data.Text as T
 
 import           Common.Types (SectorMark (..))
 
--- | Una columna de la tabla.
+-- | Una tabla con «Columnas ▾». Sus columnas de fábrica van de 'minBound' a 'maxBound';
+-- 'fixedColumns' van delante, en su orden, no salen en el menú ni se cierran, y de
+-- 'oneOpen' siempre queda al menos una abierta.
+class (Ord c, Enum c, Bounded c) => TableColumn c where
+  -- | La cabecera de la columna.
+  columnLabel  :: c -> Text
+  -- | El nombre con el que se guarda; no cambia aunque cambie la cabecera.
+  columnKey    :: c -> Text
+  -- | La clase de sus celdas: la hoja las estila por clase y no por posición, porque
+  -- cerrar o mover una columna movería las posiciones.
+  columnClass  :: c -> Text
+  fixedColumns :: [c]
+  oneOpen      :: [c]
+
+instance TableColumn LiveColumn where
+  columnLabel  = liveColumnLabel
+  columnKey    = liveColumnKey
+  columnClass  = liveColumnClass
+  fixedColumns = [ColPos, ColDriver]
+  oneOpen      = [ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
+
+-- | Una columna de la clasificación de pilotos.
+data DriverColumn = DriverPos | DriverCode | DriverName | DriverPoints | DriverWins
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+instance TableColumn DriverColumn where
+  columnLabel DriverPos    = "Pos"
+  columnLabel DriverCode   = "Clave"
+  columnLabel DriverName   = "Piloto"
+  columnLabel DriverPoints = "Puntos"
+  columnLabel DriverWins   = "Victorias"
+  columnKey DriverPos    = "pos"
+  columnKey DriverCode   = "code"
+  columnKey DriverName   = "name"
+  columnKey DriverPoints = "points"
+  columnKey DriverWins   = "wins"
+  columnClass DriverPos    = "historical__pos"
+  columnClass DriverCode   = "historical__code"
+  columnClass DriverName   = "historical__name"
+  columnClass DriverPoints = "historical__points"
+  columnClass DriverWins   = "historical__wins"
+  fixedColumns = [DriverPos, DriverCode]
+  oneOpen      = [DriverPoints, DriverWins]
+
+-- | Una columna de la clasificación de constructores.
+data ConstructorColumn = ConstructorPos | ConstructorName | ConstructorPoints | ConstructorWins
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+instance TableColumn ConstructorColumn where
+  columnLabel ConstructorPos    = "Pos"
+  columnLabel ConstructorName   = "Constructor"
+  columnLabel ConstructorPoints = "Puntos"
+  columnLabel ConstructorWins   = "Victorias"
+  columnKey ConstructorPos    = "pos"
+  columnKey ConstructorName   = "name"
+  columnKey ConstructorPoints = "points"
+  columnKey ConstructorWins   = "wins"
+  columnClass ConstructorPos    = "historical__pos"
+  columnClass ConstructorName   = "historical__name"
+  columnClass ConstructorPoints = "historical__points"
+  columnClass ConstructorWins   = "historical__wins"
+  fixedColumns = [ConstructorPos, ConstructorName]
+  oneOpen      = [ConstructorPoints, ConstructorWins]
+
+-- | Las columnas de una tabla en su orden de fábrica.
+columnsInOrder :: TableColumn c => [c]
+columnsInOrder = [minBound .. maxBound]
+
+-- | Una columna de Live Timing.
 data LiveColumn
   = ColPos | ColDriver | ColTeam | ColGap | ColInterval | ColLastLap | ColBestLap | ColState
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
--- | Las columnas en el orden de la tabla.
+-- | Las columnas de Live Timing en el orden de la tabla.
 liveColumnsInOrder :: [LiveColumn]
-liveColumnsInOrder = [minBound .. maxBound]
+liveColumnsInOrder = columnsInOrder
 
 -- | La cabecera de cada columna.
 liveColumnLabel :: LiveColumn -> Text
@@ -63,35 +141,31 @@ liveColumnClass ColLastLap  = "live-timing__last"
 liveColumnClass ColBestLap  = "live-timing__best"
 liveColumnClass ColState    = "live-timing__state"
 
--- | Las columnas que salen en «Columnas ▾»: todas menos «Pos» y «Driver».
-menuColumns :: [LiveColumn]
-menuColumns = filter (`notElem` [ColPos, ColDriver]) liveColumnsInOrder
+-- | Las columnas que salen en «Columnas ▾»: todas menos las fijas, en el orden de fábrica.
+menuColumns :: TableColumn c => [c]
+menuColumns = filter (`notElem` fixedColumns) columnsInOrder
 
--- | Las que cuentan para «siempre queda al menos una».
-countsForOne :: [LiveColumn]
-countsForOne = [ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
-
--- | Si una columna abierta se puede cerrar con las cerradas que hay: no si es «Pos»
--- o «Driver», ni si es la última abierta de las que cuentan.
-canClose :: Set LiveColumn -> LiveColumn -> Bool
+-- | Si una columna abierta se puede cerrar con las cerradas que hay: no si es fija, ni
+-- si es la última abierta de 'oneOpen'.
+canClose :: TableColumn c => Set c -> c -> Bool
 canClose closed c
   | c `notElem` menuColumns = False
-  | c `elem` countsForOne   = any (\o -> o /= c && Set.notMember o closed) countsForOne
+  | c `elem` oneOpen        = any (\o -> o /= c && Set.notMember o closed) oneOpen
   | otherwise               = True
 
 -- | Abre (con 'True') o cierra una columna; cerrar lo que 'canClose' no deja no
 -- cambia nada.
-toggleColumn :: LiveColumn -> Bool -> Set LiveColumn -> Set LiveColumn
+toggleColumn :: TableColumn c => c -> Bool -> Set c -> Set c
 toggleColumn c True closed = Set.delete c closed
 toggleColumn c False closed
   | canClose closed c = Set.insert c closed
   | otherwise         = closed
 
--- | Las columnas que se pintan: «Pos» y «Driver» delante, después las del orden
--- dado (el del menú) sin las cerradas.
-shownColumns :: [LiveColumn] -> Set LiveColumn -> [LiveColumn]
+-- | Las columnas que se pintan: las fijas delante, después las del orden dado (el del
+-- menú) sin las cerradas.
+shownColumns :: TableColumn c => [c] -> Set c -> [c]
 shownColumns order closed =
-  [ColPos, ColDriver] ++ filter (`Set.notMember` closed) order
+  fixedColumns ++ filter (`Set.notMember` closed) order
 
 -- | Lleva un elemento a la posición dada (0 es la primera); fuera de rango, al borde.
 -- Si el elemento no está, la lista no cambia.
@@ -141,23 +215,31 @@ columnsFromSaved factory key (order, closed) = (foldl place kept missing, known 
     place cs (Just p, c)  = let (a, b) = break (== p) cs in a ++ take 1 b ++ [c] ++ drop 1 b
 
 -- | Las columnas de «Columnas ▾» como se guardan: el orden y las cerradas por nombre
--- ('liveColumnKey'), las cerradas en el orden de fábrica. 'Nothing' si son las de
--- fábrica: todas en su orden y ninguna cerrada.
-liveColumnsToSaved :: ([LiveColumn], Set LiveColumn) -> Maybe ([Text], [Text])
-liveColumnsToSaved (order, closed)
+-- ('columnKey'), las cerradas en el orden de fábrica. 'Nothing' si son las de fábrica:
+-- todas en su orden y ninguna cerrada.
+menuToSaved :: TableColumn c => ([c], Set c) -> Maybe ([Text], [Text])
+menuToSaved (order, closed)
   | order == menuColumns && Set.null closed = Nothing
-  | otherwise = Just (map liveColumnKey order, map liveColumnKey (Set.toList closed))
+  | otherwise = Just (map columnKey order, map columnKey (Set.toList closed))
 
 -- | Las columnas de «Columnas ▾» desde lo guardado ('columnsFromSaved' sobre
 -- 'menuColumns'); 'Nothing', las de fábrica. Las cerradas se cierran una a una con
 -- 'toggleColumn', así que la que dejaría sin ninguna de las que cuentan queda abierta.
-liveColumnsFromSaved :: Maybe ([Text], [Text]) -> ([LiveColumn], Set LiveColumn)
-liveColumnsFromSaved Nothing = (menuColumns, Set.empty)
-liveColumnsFromSaved (Just saved) =
+menuFromSaved :: TableColumn c => Maybe ([Text], [Text]) -> ([c], Set c)
+menuFromSaved Nothing = (menuColumns, Set.empty)
+menuFromSaved (Just saved) =
   (order, foldl (flip (`toggleColumn` False)) Set.empty
-            [c | k <- closed, c <- take 1 (filter ((== k) . liveColumnKey) menuColumns)])
+            [c | k <- closed, c <- take 1 (filter ((== k) . columnKey) menuColumns)])
   where
-    (order, closed) = columnsFromSaved menuColumns liveColumnKey saved
+    (order, closed) = columnsFromSaved menuColumns columnKey saved
+
+-- | 'menuToSaved' de Live Timing.
+liveColumnsToSaved :: ([LiveColumn], Set LiveColumn) -> Maybe ([Text], [Text])
+liveColumnsToSaved = menuToSaved
+
+-- | 'menuFromSaved' de Live Timing.
+liveColumnsFromSaved :: Maybe ([Text], [Text]) -> ([LiveColumn], Set LiveColumn)
+liveColumnsFromSaved = menuFromSaved
 
 -- | El color de un sector: mejor de la sesión, mejor del piloto o sin marca.
 data SectorColour = SectorOverall | SectorPersonal | SectorPlain

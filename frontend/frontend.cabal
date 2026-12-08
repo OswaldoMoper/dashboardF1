@@ -26,6 +26,7 @@ executable frontend
         Stored
         Widgets.Card
         Widgets.Checks
+        Widgets.Columns
         Widgets.Comparison
         Widgets.Comparison.Helper
         Widgets.Fetched

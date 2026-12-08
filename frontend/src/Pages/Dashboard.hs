@@ -711,11 +711,11 @@ sessionClock tick served = do
 --
 -- Arranca de lo guardado si encaja ('Common.Saved.restoreLayout') y si no, del de
 -- fábrica, con los rectángulos, lo de cada Lap Comparison (lado, banda y modo), las
--- columnas de cada Live Timing y los grupos. Al terminar la edición guarda lo que se ve,
--- esté activa o no, y al cancelarla vuelve a como estaba al entrar, sin guardar;
--- «Restablecer» devuelve al de fábrica solo la activa, Lap Comparison, columnas y grupos
--- incluidos, y se guarda al terminar como lo demás. Fuera de la edición, lo que se turna
--- en Lap Comparison y las columnas de Live Timing se guardan al momento, salvo si lo
+-- columnas de cada Live Timing, Pilotos y Constructores y los grupos. Al terminar la edición
+-- guarda lo que se ve, esté activa o no, y al cancelarla vuelve a como estaba al entrar, sin
+-- guardar; «Restablecer» devuelve al de fábrica solo la activa, Lap Comparison, columnas y
+-- grupos incluidos, y se guarda al terminar como lo demás. Fuera de la edición, lo que se
+-- turna en Lap Comparison y las columnas de las tablas se guardan al momento, salvo si lo
 -- guardado no encajó: eso espera al siguiente «Terminar».
 --
 -- @shortcut@ es el atajo para destacar de la página; la capa no lo guarda ni lo toca al
@@ -738,7 +738,7 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
       undone   = tag (current entry) (editCancel edit)
       controlOf w = Map.findWithDefault defaultControl (widgetId w)
       putControl w = leftmost [defaultControl <$ reset, controlOf w . shownControls <$> undone]
-      columnsOf w = Map.lookup (widgetId w) . shownLiveColumns
+      columnsOf w = Map.lookup (widgetId w) . shownTableColumns
       putColumns w = leftmost [Nothing <$ reset, columnsOf w <$> undone]
       outside  =(\editing waits -> not editing && not waits) <$> editOn edit <*> unfitWaits
       keyed    = cardKeys (map widgetId (widgets l))
@@ -798,9 +798,9 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
                 , const . shownControls <$> undone
                 , Map.union <$> turns
                 ]
-  columns <- foldDyn ($) (shownLiveColumns begin) $ leftmost
-                [ const (shownLiveColumns factory) <$ reset
-                , const . shownLiveColumns <$> undone
+  columns <- foldDyn ($) (shownTableColumns begin) $ leftmost
+                [ const (shownTableColumns factory) <$ reset
+                , const . shownTableColumns <$> undone
                 , (\m cur -> Map.foldrWithKey (\k v -> Map.alter (const v) k) cur m) <$> reordered
                 ]
   groups <- holdDyn (shownGroups begin) $ leftmost
@@ -1188,7 +1188,8 @@ editToggle cancel = mdo
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
 -- devuelve sus cambios; las demás, 'never'. Live Timing, Pilotos y Tyre Strategy devuelven
 -- además la sigla de cada pulsación para el atajo (2026-11-24 (l)); las demás, 'never'. Las
--- columnas de Live Timing van igual: solo esa rama las usa y devuelve sus cambios.
+-- columnas van igual: solo las usan Live Timing, Pilotos y Constructores, que devuelven sus
+-- cambios; las demás, 'never'.
 --
 -- @extras@ es lo que los grupos le ponen a la tarjeta ('Widgets.Groups.cardExtras'): los
 -- puntos, la fila bajo la cabecera y lo que destaca; lo que pide la fila se devuelve junto a
@@ -1206,8 +1207,8 @@ renderWidget blend session live (fetched, fetchedLive) revealed control put cols
   LiveTiming       -> (\(g, taps, r) -> (never, g, taps, r)) <$> liveTimingWidget session live extras cols putCols
   LapComparison    -> (\(c, g) -> (c, g, never, never)) <$> comparisonWidget blend session live revealed control put extras
   TyreStrategy     -> tapped <$> tyreStrategyWidget session live extras
-  HistoricalStats  -> tapped <$> driverStatsWidget session extras
-  ConstructorStats -> (never, never, never, never) <$ constructorStatsWidget session
+  HistoricalStats  -> (\(g, taps, r) -> (never, g, taps, r)) <$> driverStatsWidget session extras cols putCols
+  ConstructorStats -> (\r -> (never, never, never, r)) <$> constructorStatsWidget session cols putCols
   RaceControlLog   -> (\g -> (never, g, never, never)) <$> raceControlWidget fetched fetchedLive extras
   TrackWeather     -> (never, never, never, never) <$ weatherWidget fetched fetchedLive
   Custom           -> (never, never, never, never) <$ placeholderWidget "Custom"

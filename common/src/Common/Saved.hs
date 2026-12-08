@@ -1,8 +1,9 @@
 -- | Lo que se guarda de un layout en el navegador, cómo se vuelve a leer y el aviso
 -- cuando lo guardado no encaja. Se guarda el rectángulo de cada tarjeta, por su id, y
 -- de cada Lap Comparison el lado de su tabla de mando, la banda, el modo, la vuelta y
--- las gráficas ('Common.ComparisonCard.CardControl'); de cada Live Timing el orden y las
--- cerradas de sus columnas; y los grupos del layout y en cuáles está cada tarjeta.
+-- las gráficas ('Common.ComparisonCard.CardControl'); de cada Live Timing, Pilotos y
+-- Constructores el orden y las cerradas de sus columnas; y los grupos del layout y en cuáles
+-- está cada tarjeta.
 --
 -- Los parámetros y la visibilidad de cada tarjeta de fábrica salen siempre del layout
 -- de fábrica; el tipo guardado de cada tarjeta decide cuáles se sacaron y cuáles se
@@ -23,8 +24,10 @@ module Common.Saved
   , unfitNote
   ) where
 
-import           Common.Columns        (liveColumnsFromSaved,
-                                        liveColumnsToSaved)
+import           Common.Columns        (ConstructorColumn, DriverColumn,
+                                        LiveColumn, TableColumn,
+                                        columnsInOrder, menuFromSaved,
+                                        menuToSaved)
 import           Common.Comparison     (LapChoice)
 import           Common.ComparisonCard (CardControl (..), ChartMode, Side,
                                         defaultControl)
@@ -40,6 +43,7 @@ import           Data.Aeson            (FromJSON, Options (..), ToJSON (..),
                                         decodeStrictText, defaultOptions,
                                         genericToEncoding, genericToJSON)
 import           Data.Aeson.Text       (encodeToLazyText)
+import           Data.Bifunctor        (first)
 import           Data.List             (find, tails)
 import           Data.Map.Strict       (Map)
 import qualified Data.Map.Strict       as Map
@@ -67,8 +71,8 @@ data SavedCard = SavedCard
   , savedCharts :: Maybe [Channel]
   , savedType   :: Maybe WidgetType
   , savedColumns :: Maybe ([Text], [Text])
-    -- ^ De un Live Timing, el orden y las cerradas de «Columnas ▾», por nombre
-    -- ('Common.Columns.liveColumnsToSaved'); ausente, las de fábrica.
+    -- ^ De un Live Timing, Pilotos o Constructores, el orden y las cerradas de
+    -- «Columnas ▾», por nombre ('Common.Columns.menuToSaved'); ausente, las de fábrica.
   } deriving stock (Eq, Show, Generic)
 
 instance ToJSON SavedCard where
@@ -91,13 +95,13 @@ instance ToJSON SavedLayout
 instance FromJSON SavedLayout
 
 -- | Lo que se ve de un layout y se guarda: lo de cada Lap Comparison, sus grupos, sus
--- tarjetas y las columnas de cada Live Timing que no tiene las de fábrica (en la forma
--- de 'Common.Columns.liveColumnsToSaved'; las de fábrica no tienen entrada).
+-- tarjetas y las columnas de cada Live Timing, Pilotos o Constructores que no tiene las de
+-- fábrica (en la forma de 'Common.Columns.menuToSaved'; las de fábrica no tienen entrada).
 data Shown = Shown
-  { shownControls    :: Map WidgetId CardControl
-  , shownGroups      :: [CardGroup]
-  , shownCards       :: [WidgetConfig]
-  , shownLiveColumns :: Map WidgetId ([Text], [Text])
+  { shownControls     :: Map WidgetId CardControl
+  , shownGroups       :: [CardGroup]
+  , shownCards        :: [WidgetConfig]
+  , shownTableColumns :: Map WidgetId ([Text], [Text])
   } deriving stock (Eq, Show)
 
 -- | De dónde sale un layout al abrir la página.
@@ -132,14 +136,14 @@ atFactory = sameShown . factoryShown
 
 -- | Si dos estados de un layout se ven igual: cada tarjeta en el mismo rectángulo y en
 -- los mismos grupos, sin importar el orden de las tarjetas; cada Lap Comparison con el
--- mismo lado, banda, modo, vuelta y gráficas; cada Live Timing con las mismas columnas en
+-- mismo lado, banda, modo, vuelta y gráficas; cada tabla con las mismas columnas en
 -- el mismo orden, y los mismos grupos. El imán no cuenta.
 sameShown :: Shown -> Shown -> Bool
 sameShown a b =
   shownControls a == shownControls b && shownGroups a == shownGroups b && cards a == cards b
     && columns a == columns b
   where
-    columns s = Map.restrictKeys (shownLiveColumns s) (Set.fromList (map widgetId (shownCards s)))
+    columns s = Map.restrictKeys (shownTableColumns s) (Set.fromList (map widgetId (shownCards s)))
     cards s = Map.fromList
       [(widgetId w, (wcX w, wcY w, wcW w, wcH w, widgetGroups w)) | w <- shownCards s]
 
@@ -178,8 +182,9 @@ saveLayout (Shown controls groups ws columns)
 -- una banda, un modo, una vuelta o una gráfica ilegibles hacen que lo guardado no se
 -- lea, y lo que no encaja no conserva nada. Los grupos y los de
 -- cada tarjeta son los guardados; lo guardado sin grupos no tiene ninguno. Cada Live
--- Timing lleva sus columnas guardadas leídas con 'Common.Columns.liveColumnsFromSaved' (los
--- nombres que no conoce no cuentan); sin ellas, o si quedan las de fábrica, sin entrada.
+-- Timing, Pilotos o Constructores lleva sus columnas guardadas leídas con
+-- 'Common.Columns.menuFromSaved' contra las de su tipo (los nombres que no conoce no
+-- cuentan); sin ellas, o si quedan las de fábrica, sin entrada.
 --
 -- Supone que los ids del de fábrica no se repiten.
 restoreLayout :: [WidgetConfig] -> Maybe Text -> Restored
@@ -199,9 +204,13 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
   where
     columnsFor placed cards = Map.fromList
       [ (widgetId w, cols)
-      | w <- placed, widgetType w == LiveTiming
+      | w <- placed
       , c <- take 1 (filter ((== widgetId w) . savedId) cards)
-      , Just cols <- [savedColumns c >>= liveColumnsToSaved . liveColumnsFromSaved . Just] ]
+      , Just cols <- [savedColumns c >>= reread (widgetType w)] ]
+    reread LiveTiming       = again (columnsInOrder :: [LiveColumn])
+    reread HistoricalStats  = again (columnsInOrder :: [DriverColumn])
+    reread ConstructorStats = again (columnsInOrder :: [ConstructorColumn])
+    reread _                = const Nothing
     readCards     = (\cs -> (cs, [])) <$> decodeStrictText t
                       <|> (\s -> (savedCards s, savedLayoutGroups s)) <$> decodeStrictText t
     typed cards   = do
@@ -250,3 +259,9 @@ unfitNote names = case reverse names of
   where
     because = ": lo guardado ya no encaja con el diseño de hoy."
     until'  = " hasta pulsar «✎ Editar layout».)"
+
+-- | Unas columnas guardadas tal como quedan al leerlas contra las de fábrica de una tabla
+-- ('Common.Columns.menuFromSaved' y 'Common.Columns.menuToSaved'): 'Nothing' si quedan las
+-- de fábrica.
+again :: TableColumn c => [c] -> ([Text], [Text]) -> Maybe ([Text], [Text])
+again factory saved = menuToSaved (first (`asTypeOf` factory) (menuFromSaved (Just saved)))
