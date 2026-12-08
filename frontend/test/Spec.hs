@@ -294,20 +294,21 @@ canvasSpec = do
       map (C.leftOutLabel (Just q)) (AddedLap (SessionKey 2025 22 Practice1) "LEC" : wgLeftOut g) `shouldBe` ["LEC · P1 2025", "HAM"]
 
   describe "rowItems" $ do
-    it "una fila por curva: en las trazas, la referencia y el primero de los demás; en el tipo 1, todas" $ do
+    it "una fila por curva: en las trazas, los coches de la tarjeta sin los de los grupos; en el tipo 1, todas" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "HAM" True, it' "LEC · P3" True]
       [ (t, map C.itKey (C.rowItems t False items)) | t <- [minBound .. maxBound] ]
-        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR"])
-                   , (LapDeltaBars, ["LEC", "NOR"]) ]
+        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR", "VER"])
+                   , (LapDeltaBars, ["LEC", "NOR", "VER"]) ]
       C.rowItems TelemetryTraces False [it' "LEC" False, it' "HAM" True] `shouldBe` [it' "LEC" False]
 
-    it "con una sola gráfica que no es la velocidad, todos los coches de la tarjeta, sin los de los grupos" $ do
+    it "en las trazas, las cinco de la tarjeta, con una gráfica o con varias, sin los de los grupos" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "RUS" False, it' "PIA" False, it' "HAM" True]
       map C.itKey (C.rowItems TelemetryTraces True items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
+      map C.itKey (C.rowItems TelemetryTraces False items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
       map C.itKey (C.rowItems SectorDelta True items) `shouldBe` map C.itKey items
 
   describe "edgeNotes" $

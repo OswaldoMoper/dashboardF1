@@ -572,7 +572,7 @@ test.describe('el arrastre', () => {
       const top = (s: string) => c.locator(s).first().evaluate((e) => e.getBoundingClientRect().top);
       const bottom = (s: string) => c.locator(s).first().evaluate((e) => e.getBoundingClientRect().bottom);
       await c.locator('select.comparison__type').selectOption({ label: 'Telemetría comparativa' });
-      await expect(laps).toHaveCount(2);
+      await expect(laps).toHaveCount(3);
       await expect(main).not.toHaveClass(/comparison__main--first/);
       await menu.getByRole('button', { name: 'Gráficas ▾' }).click();
       await menu.getByLabel('Velocidad').uncheck();
@@ -583,7 +583,7 @@ test.describe('el arrastre', () => {
       expect(await bottom('.comparison__keys')).toBeLessThanOrEqual(await top('.comparison__lap'));
       await menu.getByLabel('Velocidad').check();
       await expect(main).not.toHaveClass(/comparison__main--first/);
-      await expect(laps).toHaveCount(2);
+      await expect(laps).toHaveCount(3);
     });
 
     test('«Restablecer» devuelve la banda y el modo a los de fábrica, y «Cancelar» a como estaban', async ({ page }) => {
