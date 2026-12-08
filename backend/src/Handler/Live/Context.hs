@@ -49,6 +49,7 @@ import           App                         (Env (..), FeedWindow (..),
                                               WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl)
+import           Common.Radio                (RadioMessage)
 import           Common.Session              (SessionKey (..), latestStartedKey,
                                               renderSessionKey)
 import           Common.Types                (DriverStatus (..), LiveTable (..),
@@ -87,7 +88,7 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
                                               fastf1Lap, fastf1Session,
-                                              feedRaceControl,
+                                              feedRaceControl, feedRadio,
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock, inheritFinalised,
@@ -326,6 +327,18 @@ getRaceControl env param = case sessionKeyParam param of
   Right Nothing    -> Served <$> readTVarIO (envRaceControl env)
   Right (Just key) -> getPastRaceControl env key
 
+-- | Las radios de equipo. Sin @?session=@, las de la sesión en directo, o de la última
+-- que sirvió el feed, sin salir a la red ('envRadio'): vacío hasta la primera foto con
+-- sesión. __Con una clave, vacío__. Vacío, @latest@ o lo que no es una clave, el
+-- rechazo de 'Handler.Query.Helper.sessionKeyParam'.
+--
+-- Como 'getRaceControl', __no cuenta como alguien mirando__.
+getRadio :: Env -> Maybe Text -> IO (Outcome [RadioMessage])
+getRadio env param = case sessionKeyParam param of
+  Left rejection  -> pure (Refused rejection)
+  Right Nothing   -> Served <$> readTVarIO (envRadio env)
+  Right (Just _)  -> pure (Served [])
+
 -- | Los avisos de una sesión pasada, por el microservicio y con la ventana del directo
 -- ('pastRaceControl'), sin guardarlos. Lo que el microservicio rechaza (@404@ si no
 -- resuelve la sesión, @400@) se rechaza igual ('Outcome.classify'); si no contesta o
@@ -494,7 +507,7 @@ fetchSchedule cfg now = do
 -- si la foto no los trae ('withLapSectors').
 --
 -- __La que sirve o finaliza una sesión guarda también sus avisos de control de
--- carrera__ ('envRaceControl') __y su tiempo__ (en memoria y en disco, 'keepWeather');
+-- carrera__ ('envRaceControl'), __sus radios__ ('envRadio') __y su tiempo__ (en memoria y en disco, 'keepWeather');
 -- la vacía no, y así quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
@@ -503,7 +516,9 @@ fromFeed env live = do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
   let keepSession = forM_ (flSession live) $ \fs -> do
-        atomically $ writeTVar (envRaceControl env) (feedRaceControl fs)
+        atomically $ do
+          writeTVar (envRaceControl env) (feedRaceControl fs)
+          writeTVar (envRadio env) (feedRadio fs)
         keepWeather env now fs
   case feedVerdict now live of
     FeedServes table      -> do

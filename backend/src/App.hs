@@ -11,6 +11,7 @@ module App where
 
 import           Common.Origin           (Source)
 import           Common.RaceControl      (RaceControl)
+import           Common.Radio            (RadioMessage)
 import           Common.Session          (SeasonRace, SessionKey)
 import           Common.Types            (DriverEntry, HistoricalStat,
                                           LapComparison, LiveTable)
@@ -246,6 +247,9 @@ data Env = Env
     -- finalizó una sesión ('Handler.Live.Helper.feedRaceControl'). Vacía hasta la
     -- primera. __Sale de la misma foto que 'envLiveCache'__: servirlos no abre otra
     -- conexión al feed.
+  , envRadio           :: TVar [RadioMessage]
+    -- ^ Las radios de equipo de las mismas fotos que 'envRaceControl'
+    -- ('Handler.Live.Helper.feedRadio'). Vacía hasta la primera.
   , envWeather         :: TVar WeatherHistory
     -- ^ El tiempo de la sesión del feed, de las mismas fotos que 'envRaceControl'.
     -- Va también al disco ('Handler.Live.Context.keepWeather'), y un reinicio lo recupera
@@ -273,6 +277,7 @@ mkEnv cfg = do
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
   raceControl <- newTVarIO []
+  radio <- newTVarIO []
   weather <- newTVarIO emptyWeatherHistory
   pure
     Env
@@ -293,5 +298,6 @@ mkEnv cfg = do
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors
       , envRaceControl     = raceControl
+      , envRadio           = radio
       , envWeather         = weather
       }

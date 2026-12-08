@@ -54,6 +54,7 @@ module Handler.Live.Helper
   , trackCondition
   , chequeredGrace
   , feedRaceControl
+  , feedRadio
   , sessionFinalised
   , sessionStart
   , parseGmtOffset
@@ -117,6 +118,7 @@ import           App                         (PastPending (..),
 import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl (..), inSessionWindow,
                                               sessionMessages)
+import           Common.Radio                (RadioMessage (..), sessionRadio)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               feedName)
 import           Common.Types                (Countdown (..), DriverEntry (..),
@@ -164,9 +166,10 @@ import           GHC.Generics                (Generic)
 import           Handler.Drivers.Helper      (RawDriver (..))
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedNotice (..),
-                                              FeedRaceControl (..), FeedRow (..),
-                                              FeedSession (..), FeedStatus (..),
-                                              FeedTrack (..), FeedWeather (..))
+                                              FeedRaceControl (..), FeedRadio (..),
+                                              FeedRow (..), FeedSession (..),
+                                              FeedStatus (..), FeedTrack (..),
+                                              FeedWeather (..))
 import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
                                               assembleStints)
 import           Handler.Season.Helper       (JolpicaRace (..))
@@ -742,6 +745,18 @@ chequeredGrace = 12 * 60
 -- 'raceControlWithin' desde su inicio ('sessionStart').
 feedRaceControl :: FeedSession -> [RaceControl]
 feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fsRaceControl fs)
+
+-- | Las radios de equipo de la sesión del feed, con la misma ventana que
+-- 'feedRaceControl' ('Common.Radio.sessionRadio'). Sin inicio no sale ninguna, y
+-- tampoco una radio cuya hora no se lee.
+feedRadio :: FeedSession -> [RadioMessage]
+feedRadio fs =
+  sessionRadio (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
+    (mapMaybe radioOf (fsRadio fs))
+  where
+    radioOf r = do
+      at <- parseNaiveInstant (frdUtc r)
+      pure RadioMessage {rmAt = posixSecond at, rmCar = frdCar r, rmUrl = frdUrl r}
 
 -- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
 -- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.

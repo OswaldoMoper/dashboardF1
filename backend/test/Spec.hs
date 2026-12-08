@@ -196,7 +196,8 @@ import           Common.RaceControl          (MessageKind (..), RaceControl (..)
                                               messageKinds, raceControlLead,
                                               sessionMessages, shownMessages,
                                               storedKinds)
-import           Common.Route                (comparisonPathFor,
+import           Common.Radio                (RadioMessage (..), sessionRadio)
+import           Common.Route               (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
                                               driversPathFor, f1tvPath,
@@ -346,6 +347,7 @@ import qualified Data.Text.Encoding          as TE
 import           Data.Time.Calendar          (Day, fromGregorian)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, getCurrentTime)
+import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import           E2eDatos                    (feedP3, harJson)
 import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
                                               threadStatus)
@@ -361,10 +363,11 @@ import qualified Handler.Drivers.Helper      as Drivers
 import qualified Handler.FastF1.Helper       as FastF1
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedNotice (..),
-                                              FeedRaceControl (..), FeedRow (..),
-                                              FeedSession (..), FeedStatus (..),
-                                              FeedTrack (..), FeedWeather (..))
-import           Handler.Feed.Manager        (feedTimeoutSeconds)
+                                              FeedRaceControl (..), FeedRadio (..),
+                                              FeedRow (..), FeedSession (..),
+                                              FeedStatus (..), FeedTrack (..),
+                                              FeedWeather (..))
+import           Handler.Feed.Manager       (feedTimeoutSeconds)
 import           Handler.Historical.Helper   (Root, StandingsAt (..),
                                               assembleConstructorStats,
                                               assembleStats, historicalFreshFor,
@@ -394,7 +397,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               driverEntryOf, endMargin,
                                               entryDriverOf1, fastf1Lap,
                                               fastf1Session, feedRaceControl,
-                                              feedRows,
+                                              feedRadio, feedRows,
                                               feedSession, feedStatus,
                                               feedVerdict, feedWindowLead,
                                               feedWindowOpen, fetchFailure,
@@ -1578,6 +1581,41 @@ main = hspec $ do
 
     it "sin hora de inicio, ninguno" $
       feedRaceControl p2 { fsGmtOffset = Nothing } `shouldBe` []
+
+  -- La Q de Brasil (2026-11-07, inicio 15:00 local, 18:00 UTC): la radio de las 17:55:48
+  -- es la de la grabación; la de las 14:25:39, de antes de la ventana, añadida.
+  describe "feedRadio" $ do
+    let q = either error id (trySession feedSessionBrazilQuali)
+        albonAt = floor (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 11 7) (17 * 3600 + 55 * 60 + 48)))
+
+    it "lee utc, car y url de cada radio" $
+      map (\r -> (frdUtc r, frdCar r)) (fsRadio q)
+        `shouldBe` [("2026-11-07T14:25:39", "1"), ("2026-11-07T17:55:48", "23")]
+
+    it "sin siRadio, ninguna" $
+      fmap fsRadio (trySession "{}") `shouldBe` Right []
+
+    it "deja solo las de la ventana de la sesión" $
+      feedRadio q
+        `shouldBe` [ RadioMessage
+                       { rmAt = albonAt, rmCar = "23"
+                       , rmUrl = "https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3" } ]
+
+    it "sin hora de inicio, ninguna" $
+      feedRadio q { fsStartDate = Nothing } `shouldBe` []
+
+  describe "Common.Radio.sessionRadio" $ do
+    let start = 1795795200
+        end   = start + 3600
+        radio at = RadioMessage {rmAt = at, rmCar = "23", rmUrl = ""}
+        ats = map rmAt
+
+    it "entra desde 30 min antes del inicio hasta el final, los dos bordes incluidos" $
+      ats (sessionRadio (Just start) (Just end) (map radio [start - 1801, start - 1800, end, end + 1]))
+        `shouldBe` [start - 1800, end]
+
+    it "sin hora de inicio, ninguna" $
+      sessionRadio Nothing (Just end) (map radio [start, end]) `shouldBe` []
 
   -- La respuesta de /fastf1/race-control para la P2 de Qatar 2026: el inicio, cinco
   -- estados y tres avisos son los de FastF1; el de antes de la ventana y el de después
@@ -11386,6 +11424,18 @@ malaysiaQuali upTo field =
   decoded { fsState = field, fsFlags = filter ((<= upTo) . ffUtc) (fsFlags decoded) }
   where
     decoded = either error id (trySession feedSessionMalaysiaQuali)
+
+-- Con «São» en la dirección: el literal va por 'T.Text' y 'TE.encodeUtf8', porque un
+-- literal 'ByteString' recorta cada carácter a 8 bits.
+feedSessionBrazilQuali :: ByteString
+feedSessionBrazilQuali = TE.encodeUtf8
+  "{\"siType\":\"Qualifying\",\"siName\":\"Qualifying\",\"siMeeting\":\"São Paulo Grand Prix\",\
+  \\"siState\":\"Started\",\"siStartDate\":\"2026-11-07T15:00:00\",\"siGmtOffset\":\"-03:00:00\",\
+  \\"siRadio\":[\
+  \{\"utc\":\"2026-11-07T14:25:39\",\"car\":\"1\",\
+  \\"url\":\"https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/MAXVER01_1_20261107_112539.mp3\"},\
+  \{\"utc\":\"2026-11-07T17:55:48\",\"car\":\"23\",\
+  \\"url\":\"https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3\"}]}"
 
 feedSessionQatarP2 :: ByteString
 feedSessionQatarP2 =
