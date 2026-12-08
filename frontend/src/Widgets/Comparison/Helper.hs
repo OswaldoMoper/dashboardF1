@@ -39,6 +39,7 @@ module Widgets.Comparison.Helper
   , groupLaps
   , Item (..)
   , shownItemsOf
+  , addedSource
   , rowItems
   , edgeNotes
   , leftOutLabel

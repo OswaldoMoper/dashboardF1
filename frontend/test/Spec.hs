@@ -226,7 +226,33 @@ canvasSpec = do
       C.groupLaps p3 ["LEC"] (got (Just Sample)) `shouldBe` []
       C.groupLaps p3 ["LEC"] NotFetched `shouldBe` []
 
-  describe "shownItemsOf" $
+  describe "addedSource" $
+    it "«destacado» solo para el coche de una sigla marcada; lo demás, «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+      C.addedSource ["HAM"] (AddedCar "44" "HAM") `shouldBe` "destacado"
+      C.addedSource [] (AddedCar "44" "HAM") `shouldBe` "del grupo"
+      C.addedSource ["HAM"] (AddedLap p1 "HAM") `shouldBe` "del grupo"
+
+  describe "leftOutNotice" $
+    it "una línea por hueco que no cabe, con su origen; sin huecos, nada" $ do
+      let q  = SessionKey 2026 21 Qualifying
+          g  = WithGroups [] [] [AddedCar "44" "HAM"]
+      C.leftOutNotice (Just q) ["HAM"] g `shouldBe` ["HAM, destacado, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) [] g `shouldBe` ["HAM, del grupo, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) ["HAM"] (WithGroups [] [] []) `shouldBe` []
+
+  describe "shownItemsOf" $ do
+    it "con atajo, la sigla destacada dice «destacado» y la vuelta de otra sesión sigue «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+          q  = SessionKey 2026 21 Qualifying
+          e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
+          c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
+          g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
+          items = C.shownItemsOf (Just q) ["VER"] g [(p1, e "1" "VER")] (C.Loaded c)
+      map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
+        `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
+                   , ("VER", "VER, destacado", "VER", True, "3")
+                   , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
     it "la tarjeta, y detrás lo de los grupos en su orden: «VER, del grupo» y «VER · P1, del grupo»" $ do
       let p1 = SessionKey 2026 21 Practice1
           q  = SessionKey 2026 21 Qualifying
