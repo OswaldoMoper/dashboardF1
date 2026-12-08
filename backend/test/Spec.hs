@@ -196,7 +196,7 @@ import           Common.RaceControl          (MessageKind (..), RaceControl (..)
                                               messageKinds, raceControlLead,
                                               sessionMessages, shownMessages,
                                               storedKinds)
-import           Common.Radio                (RadioMessage (..), sessionRadio)
+import           Common.Radio                (RadioMessage (..), sessionRadio, shownRadio)
 import           Common.Route               (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
@@ -1616,6 +1616,24 @@ main = hspec $ do
 
     it "sin hora de inicio, ninguna" $
       sessionRadio Nothing (Just end) (map radio [start, end]) `shouldBe` []
+
+  describe "Common.Radio.shownRadio" $ do
+    let radio car at = RadioMessage {rmAt = at, rmCar = car, rmUrl = ""}
+        a = radio "1" 100
+        b = radio "2" 200
+        c = radio "3" 200
+
+    it "sin corte: lo más nuevo arriba; a la misma hora, arriba la que llegó después" $
+      shownRadio Nothing [a, b, c] `shouldBe` [c, b, a]
+
+    it "con corte, solo hasta él" $
+      shownRadio (Just 150) [a, b, c] `shouldBe` [a]
+
+    it "el corte es inclusivo" $
+      shownRadio (Just 200) [a, b, c] `shouldBe` [c, b, a]
+
+    it "lista vacía" $
+      shownRadio Nothing [] `shouldBe` []
 
   -- La respuesta de /fastf1/race-control para la P2 de Qatar 2026: el inicio, cinco
   -- estados y tres avisos son los de FastF1; el de antes de la ventana y el de después

@@ -3,10 +3,13 @@
 module Common.Radio
   ( RadioMessage (..)
   , sessionRadio
+  , shownRadio
   ) where
 
 import           Common.RaceControl (inSessionWindow)
 import           Data.Aeson         (FromJSON, ToJSON)
+import           Data.List          (sortOn)
+import           Data.Ord           (Down (..))
 import           Data.Text          (Text)
 import           GHC.Generics       (Generic)
 
@@ -26,3 +29,10 @@ instance FromJSON RadioMessage
 sessionRadio :: Maybe Int -> Maybe Int -> [RadioMessage] -> [RadioMessage]
 sessionRadio Nothing      _   = const []
 sessionRadio (Just start) end = filter (inSessionWindow start end . rmAt)
+
+-- | Las radios que enseña el widget: las publicadas hasta @cutoff@ (incluido;
+-- 'Nothing' es sin límite), lo más nuevo arriba. Entre dos de la misma hora, arriba la
+-- que llegó después.
+shownRadio :: Maybe Int -> [RadioMessage] -> [RadioMessage]
+shownRadio cutoff =
+  sortOn (Down . rmAt) . reverse . filter (\m -> maybe True (rmAt m <=) cutoff)
