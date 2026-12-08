@@ -9,9 +9,10 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               Added (..), WithGroups (..),
                                               Curve (..), Layer (..))
 import           Common.ComparisonCard       (rowHeight)
-import           Common.FixedLayouts         (cfg, qualy, raceOverview,
-                                              strategy)
-import           Common.Layout               (slotStyle)
+import           Common.FixedLayouts         (cfg, qualy, race,
+                                              raceOverview, strategy)
+import           Common.Layout               (catalog, minHeightFor,
+                                              minWidthFor, slotStyle)
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
 import           Common.Session              (SessionCode (..), SessionKey (..),
@@ -118,6 +119,30 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
     it "otra cogida no cambia la suya" $
       D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing)
         `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing)
+
+  describe "addCard y dropCard" $ do
+    let boards = map widgets [raceOverview, qualy, strategy, race]
+    it "en Race Overview no cabe ninguna: el tablero no cambia" $
+      [ t | t <- catalog, D.addCard t (widgets raceOverview) /= widgets raceOverview ] `shouldBe` []
+
+    it "en un tablero vacío, arriba a la izquierda, con su mínimo y sin grupos" $
+      [ (wcX w, wcY w, wcW w, wcH w, widgetGroups w) | t <- catalog, w <- D.addCard t [] ]
+        `shouldBe` [ (0, 0, minWidthFor t, minHeightFor t, []) | t <- catalog ]
+
+    it "la nueva va al final, con un id que no usa ninguna, y las demás no se tocan" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest  = D.dropCard (widgetId w) ws
+            added = D.addCard (widgetType w) rest
+      , not (init added == rest && widgetId (last added) `notElem` map widgetId ws) ] `shouldBe` []
+
+    it "sacar una tarjeta de fábrica deja hueco para volver a meter su tipo" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest = D.dropCard (widgetId w) ws
+      , length (D.addCard (widgetType w) rest) /= length ws ] `shouldBe` []
+
+    it "dropCard quita solo la de ese id" $
+      [ map widgetId (D.dropCard (widgetId w) ws) | ws <- boards, w <- ws ]
+        `shouldBe` [ [ widgetId v | v <- ws, widgetId v /= widgetId w ] | ws <- boards, w <- ws ]
 
 historicalSpec :: Spec
 historicalSpec = describe "Widgets.Historical.Helper" $ do

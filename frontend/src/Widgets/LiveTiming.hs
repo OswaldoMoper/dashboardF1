@@ -63,7 +63,8 @@ import qualified GHCJS.DOM.Types           as DOM (Element (..),
                                                    uncheckedCastTo)
 import qualified Language.Javascript.JSaddle as JS
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..), tableRowsStyle)
+import           Widgets.Card              (CardExtras (..), closeButton,
+                                            tableRowsStyle)
 import           Widgets.Live              (LiveView (..), liveBadge)
 import           Widgets.Live.Helper       (indicatorOf, sessionOf)
 import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
@@ -88,6 +89,7 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
     cardBeside extras
     c <- columnsMenu (hasTable <$> state)
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
     pure c
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)

@@ -1418,6 +1418,74 @@ body {
   background: var(--c-surface-3);
 }
 
+/* «+ Widget ▾» y su lista, colgada del botón; el que no cabe, en gris y sin pulsarse
+   (2026-11-25 (n)). */
+.widget-add {
+  position: relative;
+  display: inline-flex;
+}
+
+.widget-add__btn--open {
+  background: var(--c-surface-3);
+}
+
+.widget-add__list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  min-width: 15rem;
+  padding: var(--sp-1) 0;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.widget-add__item {
+  display: flex;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: 5px var(--sp-3);
+  font: inherit;
+  color: var(--c-text);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.widget-add__item:hover:not(:disabled) {
+  background: var(--c-surface-3);
+}
+
+.widget-add__item--unfit {
+  color: var(--c-muted);
+  cursor: default;
+}
+
+.widget-add__note {
+  margin-left: auto;
+  font-style: italic;
+}
+
+/* La ✕ que saca la tarjeta: al final de la cabecera y solo en edición (2026-11-25 (n)).
+   Va al borde derecho, o tras lo que ya está empujado a él. */
+.widget__close {
+  margin-left: auto;
+  padding: 0 7px;
+}
+
+.widget__head > :is(.widget__badge, .checks) ~ .widget__close {
+  margin-left: 0;
+}
+
+.canvas:not(.canvas--editing) .widget__close {
+  display: none;
+}
+
 /* «Restablecer» se pinta de amarillo solo al pasar el ratón. */
 .reset-button:hover {
   border-color: var(--c-warn);
@@ -2191,7 +2259,9 @@ body {
 
 /* El título no se parte; los mandos bajan a una segunda línea cuando no caben, y
    «⇄» se queda arriba a la derecha (2026-10-02). Su hueco solo existe en edición,
-   que es cuando se ve (2026-11-24 (k)). */
+   que es cuando se ve (2026-11-24 (k)). La ✕ va justo antes de «⇄», que no se mueve, y
+   el hueco la incluye; con la tarjeta apilada, sin «⇄», la ✕ ocupa su sitio
+   (2026-11-25 (n)). */
 .widget--comparison .widget__head {
   position: relative;
   flex-wrap: wrap;
@@ -2199,6 +2269,10 @@ body {
 }
 
 .canvas--editing .widget--comparison .widget__head {
+  padding-right: 5rem;
+}
+
+.canvas--editing .widget--comparison .widget__head:has(> .comparison__swap[hidden]) {
   padding-right: 2.75rem;
 }
 
@@ -2209,6 +2283,16 @@ body {
 .widget--comparison .comparison__swap {
   position: absolute;
   top: 0;
+  right: 0;
+}
+
+.widget--comparison .widget__close {
+  position: absolute;
+  top: 0;
+  right: 2.75rem;
+}
+
+.widget--comparison .widget__close:has(+ .comparison__swap[hidden]) {
   right: 0;
 }
 

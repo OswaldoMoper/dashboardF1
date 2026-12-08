@@ -54,7 +54,8 @@ import           Common.Types              (HistoricalStat (..),
                                             StatEntity (..))
 import           Data.Text                 (Text)
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..), tableRowsStyle)
+import           Widgets.Card              (CardExtras (..), closeButton,
+                                            tableRowsStyle)
 import           Widgets.Historical.Helper (onlyEntity, pointsLabel,
                                             positionLabel, winsLabel)
 
@@ -83,6 +84,7 @@ driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
   divClass "widget__head" $ do
     el "h2" $ text "Pilotos"
     cardBeside extras
+    closeButton
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
   grouped <- holdUniqDyn (cardGrouped extras)
@@ -124,7 +126,9 @@ driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
 -- 'hsFamilyName', el nombre legible.
 constructorStatsWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> m ()
 constructorStatsWidget session = divClass "widget widget--constructor-stats" $ do
-  divClass "widget__head" $ el "h2" $ text "Constructores"
+  divClass "widget__head" $ do
+    el "h2" $ text "Constructores"
+    closeButton
   state <- historicalState session
   dyn_ $ ffor state renderState
   where

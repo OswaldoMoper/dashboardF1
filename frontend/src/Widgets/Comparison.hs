@@ -161,7 +161,7 @@ import qualified GHCJS.DOM.Types               as DOM (Element (..),
                                                        liftJSM, uncheckedCastTo)
 import qualified Language.Javascript.JSaddle   as JS
 import           Reflex.Dom
-import           Widgets.Card                  (CardExtras (..))
+import           Widgets.Card                  (CardExtras (..), closeButton)
 import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 Refresh (..), View (..),
                                                 canvasDrawn, carAt, driverLabel,
@@ -237,6 +237,7 @@ comparisonWidget blend session live revealed start put extras = mdo
         tc <- traceControls t (ccCharts start) (ccCharts <$> put)
         elDynAttr "span" (badgeAttrs <$> (liveFor <$> liveCard <*> t)) $
           liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+        closeButton
         s  <- swapButton (clStacked <$> layout)
         pure (s, t, tc, rc)
       underOut <- cardUnder extras

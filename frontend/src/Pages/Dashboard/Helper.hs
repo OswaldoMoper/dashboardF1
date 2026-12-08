@@ -1,18 +1,23 @@
--- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot.
+-- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot, y meter y sacar
+-- tarjetas del tablero.
 --
 -- __No importa Reflex ni nada del navegador__: @frontend-test@ lo compila con GHC
 -- nativo.
 module Pages.Dashboard.Helper
   ( CardKey
+  , addCard
   , cardChanges
   , cardKeys
+  , dropCard
   , slotAttrs
   , slotClass
   ) where
 
 import           Common.Carry  (Held (..), Scene (..), heldStyle)
-import           Common.Layout (slotStyle, touchesTopRight)
-import           Common.Types  (WidgetConfig (..), WidgetId)
+import           Common.Layout (firstHole, freshWidgetId, minHeightFor,
+                                minWidthFor, slotStyle, touchesTopRight)
+import           Common.Types  (WidgetConfig (..), WidgetId, WidgetType,
+                                noParams)
 import           Data.List     (elemIndex, find)
 import           Data.Map      (Map)
 import qualified Data.Map      as Map
@@ -62,3 +67,26 @@ cardKeys factory ws = Map.fromList
 cardChanges :: Map CardKey WidgetConfig -> Map CardKey WidgetConfig -> Map CardKey (Maybe WidgetConfig)
 cardChanges olds news =
   Map.union (Nothing <$ Map.difference olds news) (Just <$> Map.difference news olds)
+
+-- | El tablero con una tarjeta más del tipo dado, al final: en el primer hueco
+-- (Common.Layout.firstHole), con su ancho y alto mínimos, un id que no usa ninguna
+-- (Common.Layout.freshWidgetId), sin grupos y con los parámetros neutros. Sin hueco, el
+-- mismo tablero.
+addCard :: WidgetType -> [WidgetConfig] -> [WidgetConfig]
+addCard t ws = case firstHole ws t of
+  Nothing     -> ws
+  Just (x, y) -> ws <> [ WidgetConfig
+    { widgetId      = freshWidgetId t ws
+    , widgetType    = t
+    , params        = noParams
+    , widgetVisible = True
+    , widgetGroups  = []
+    , wcX           = x
+    , wcY           = y
+    , wcW           = minWidthFor t
+    , wcH           = minHeightFor t
+    } ]
+
+-- | El tablero sin la tarjeta de ese id.
+dropCard :: WidgetId -> [WidgetConfig] -> [WidgetConfig]
+dropCard i = filter ((/= i) . widgetId)
