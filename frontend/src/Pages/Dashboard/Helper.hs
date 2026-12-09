@@ -1,28 +1,36 @@
--- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot, y meter y sacar
--- tarjetas del tablero.
+-- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot, meter y sacar
+-- tarjetas del tablero, y dónde van el eslabón de cada junta y el contorno de cada
+-- bloque emparejado.
 --
 -- __No importa Reflex ni nada del navegador__: @frontend-test@ lo compila con GHC
 -- nativo.
 module Pages.Dashboard.Helper
   ( CardKey
   , addCard
+  , blockStyle
   , cardChanges
   , cardKeys
   , dropCard
+  , junctionSpots
+  , pairBlocks
   , slotAttrs
   , slotClass
+  , spotStyle
   ) where
 
 import           Common.Carry  (Held (..), Scene (..), heldStyle)
-import           Common.Layout (firstHole, freshWidgetId, minHeightFor,
-                                minWidthFor, slotStyle, touchesTopRight)
+import           Common.Layout (canvasSpan, firstHole, freshWidgetId,
+                                minHeightFor, minWidthFor, slotStyle, spanCss,
+                                touchesTopRight)
+import           Common.Pair   (CardPair (..), Junction (..), junctionOf)
 import           Common.Types  (WidgetConfig (..), WidgetId, WidgetType,
                                 noParams)
-import           Data.List     (elemIndex, find)
+import           Data.List     (elemIndex, find, nub, partition, tails)
 import           Data.Map      (Map)
 import qualified Data.Map      as Map
-import           Data.Maybe    (fromMaybe)
+import           Data.Maybe    (fromMaybe, mapMaybe)
 import           Data.Text     (Text)
+import qualified Data.Text     as T
 
 -- | Clase y estilo del slot según lo que se pinta: la que se lleva sigue al puntero
 -- ('heldStyle') y se marca si ahí no se deja; las demás, en su rectángulo.
@@ -90,3 +98,42 @@ addCard t ws = case firstHole ws t of
 -- | El tablero sin la tarjeta de ese id.
 dropCard :: WidgetId -> [WidgetConfig] -> [WidgetConfig]
 dropCard i = filter ((/= i) . widgetId)
+
+-- | Cada junta de dos tarjetas que se tocan ('Common.Pair.junctionOf'): el emparejado que
+-- formarían, por dónde se tocan y el centro del tramo que comparten, en unidades del
+-- lienzo. Una vez por pareja, en el orden del tablero.
+junctionSpots :: [WidgetConfig] -> [(CardPair, Junction, (Double, Double))]
+junctionSpots ws =
+  [ (CardPair (widgetId a) (widgetId b), j, centre j a b)
+  | a : rest <- tails ws, b <- rest, Just j <- [junctionOf a b] ]
+  where
+    centre Beside a b = (edge (wcX a) (wcW a) (wcX b), middle (wcY a) (wcH a) (wcY b) (wcH b))
+    centre Above  a b = (middle (wcX a) (wcW a) (wcX b) (wcW b), edge (wcY a) (wcH a) (wcY b))
+    edge p s q
+      | p + s == q = fromIntegral q
+      | otherwise  = fromIntegral p
+    middle p s q t = fromIntegral (max p q + min (p + s) (q + t)) / 2
+
+-- | El rectángulo (x, y, ancho, alto) que abarca cada bloque de tarjetas emparejadas: las
+-- que un emparejado une, directa o indirectamente, van en el mismo. Las tarjetas que no
+-- están en el tablero no cuentan, y un bloque sin ninguna no sale.
+pairBlocks :: [WidgetConfig] -> [CardPair] -> [(Int, Int, Int, Int)]
+pairBlocks ws = mapMaybe box . foldr join [] . map (\(CardPair a b) -> [a, b])
+  where
+    join s acc = let (near, far) = partition (any (`elem` s)) acc
+                 in nub (s <> concat near) : far
+    box ids = case filter ((`elem` ids) . widgetId) ws of
+      [] -> Nothing
+      cs -> let x = minimum (map wcX cs)
+                y = minimum (map wcY cs)
+            in Just (x, y, maximum [wcX c + wcW c | c <- cs] - x, maximum [wcY c + wcH c | c <- cs] - y)
+
+-- | El estilo de lo que se centra en un punto del lienzo (en unidades): @left@ y @top@.
+spotStyle :: (Double, Double) -> Text
+spotStyle (x, y) = "left: " <> at x <> "; top: " <> at y
+  where at v = "calc(" <> T.pack (show v) <> " * 100% / " <> T.pack (show canvasSpan) <> ")"
+
+-- | El estilo de un rectángulo del lienzo (x, y, ancho, alto), como 'slotStyle'.
+blockStyle :: (Int, Int, Int, Int) -> Text
+blockStyle (x, y, w, h) = T.intercalate "; "
+  ["left: " <> spanCss x, "top: " <> spanCss y, "width: " <> spanCss w, "height: " <> spanCss h]

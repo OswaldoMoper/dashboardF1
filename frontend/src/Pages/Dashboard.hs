@@ -44,6 +44,8 @@ import           Common.Highlight              (shortcutFromStored, shortcutKey,
 import           Common.Layout                 (catalog, firstHole, slotStyle,
                                                 widgetTypeLabel)
 import           Common.Origin                 (Sourced (..))
+import           Common.Pair                   (CardPair (..), alignColumns,
+                                                keepPaired)
 import           Common.Route                  (circuitSeasonsPathFor, seasonPath)
 import           Common.Saved                  (Restored (..), Shown (..),
                                                 atFactory, factoryShown,
@@ -82,6 +84,7 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 shownNext, tickClock)
 import           Control.Monad                 (forM_, when)
 import           Control.Monad.IO.Class        (liftIO)
+import           Data.List                     (find)
 import           Data.IORef                    (IORef, newIORef, readIORef,
                                                 writeIORef)
 import           Data.Map                      (Map)
@@ -119,12 +122,15 @@ import qualified GHCJS.DOM.Window              as Window (getHistory,
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
-import           Pages.Dashboard.Helper        (addCard, cardChanges,
-                                                cardKeys, dropCard, slotAttrs)
+import           Pages.Dashboard.Helper        (addCard, blockStyle,
+                                                cardChanges, cardKeys,
+                                                dropCard, junctionSpots,
+                                                pairBlocks, slotAttrs,
+                                                spotStyle)
 import           Reflex.Dom
 import           Stored                        (readStored, writeStored)
 import           Widgets.Card                  (CardExtras (..), closeButton)
-import           Widgets.Comparison            (comparisonWidget)
+import           Widgets.Comparison            (comparisonWidget, svgEl)
 import           Widgets.Groups                (GroupContext (..), cardExtras,
                                                 rowTitle)
 import           Widgets.Historical            (constructorStatsWidget,
@@ -204,7 +210,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ do
     (active, delay, blendNow, editing) <-
       dashboardHeader initial (blendOnOpen savedBlend) (isJust <$> session) openDyn unfit shownAtFactory anyMoved
-        shownGroupCount activeCards
+        shownCounts activeCards
     performEvent_ (liftJSM . rememberDelay <$> updated delay)
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
     delayed <- delayedLive never delay poll
@@ -224,7 +230,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
         (\l vs -> fromMaybe none (lookup (layoutId l) vs))
           <$> layoutDyn <*> traverse (\(i, out) -> (,) i <$> pick out) layers
       shownAtFactory  = ofActive True layerAtFactory
-      shownGroupCount = ofActive 0 layerGroupCount
+      shownCounts     = ofActive (0, 0) layerCounts
       activeCards     = ofActive [] layerCards
       anyMoved = or <$> traverse (layerMoved . snd) layers
   pure ()
@@ -303,8 +309,8 @@ headerToggle = do
 -- @chosenNow@ dice si hay una sesión elegida, a la que el
 -- retraso no se aplica ('delayField'). @atFactoryNow@ y @movedNow@ dicen si el layout que se
 -- ve ya es el de fábrica y si algo cambió desde que se entró en la edición, para que
--- «Restablecer» y «Cancelar» no pregunten en balde; @groupsNow@, cuántos grupos tiene,
--- para que «Restablecer» diga cuántos quita; @cardsNow@, sus tarjetas, para que «+ Widget ▾»
+-- «Restablecer» y «Cancelar» no pregunten en balde; @countsNow@, cuántos grupos y emparejados
+-- tiene, para que «Restablecer» diga cuántos quita; @cardsNow@, sus tarjetas, para que «+ Widget ▾»
 -- diga cuáles caben.
 --
 -- __Se pliega con una clase y no desmontando__, y la diferencia importa: con
@@ -314,13 +320,13 @@ headerToggle = do
 -- por lo mismo, plegarla no saca de la edición.
 dashboardHeader :: MonadWidget t m
                 => Int -> Blend -> Dynamic t Bool -> Dynamic t Bool -> (Layout -> Bool) -> Dynamic t Bool
-                -> Dynamic t Bool -> Dynamic t Int -> Dynamic t [WidgetConfig]
+                -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
                 -> m (Dynamic t Layout, Dynamic t Int, Dynamic t Blend, Edit t)
-dashboardHeader initial initialBlend chosenNow openDyn unfit atFactoryNow movedNow groupsNow cardsNow =
+dashboardHeader initial initialBlend chosenNow openDyn unfit atFactoryNow movedNow countsNow cardsNow =
   elDynClass "div" (headerClass <$> openDyn) $ do
     el "h1" $ text "F1 Functional Dashboard"
     divClass "dashboard-header__controls" $ do
-      (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow groupsNow cardsNow
+      (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow
       (blend, delay) <- divClass "dashboard-header__options" $
         (,) <$> blendField initialBlend <*> delayField initial chosenNow
       pure (active, delay, blend, edit)
@@ -718,6 +724,11 @@ sessionClock tick served = do
 -- turna en Lap Comparison y las columnas de las tablas se guardan al momento, salvo si lo
 -- guardado no encajó: eso espera al siguiente «Terminar».
 --
+-- __Los emparejados__ ('Common.Pair') se guardan, se cancelan y se restablecen como los
+-- grupos. En edición, el eslabón de una junta empareja las dos tarjetas (alineadas con
+-- 'Common.Pair.alignColumns'; si no se puede, el clic no hace nada) o las separa. Tras cada
+-- cambio del tablero se deshacen los que dejan de tocarse ('Common.Pair.keepPaired').
+--
 -- @shortcut@ es el atajo para destacar de la página; la capa no lo guarda ni lo toca al
 -- restablecer, cancelar o terminar: solo devuelve cada atajo nuevo que piden sus tarjetas.
 layer :: MonadWidget t m
@@ -765,19 +776,27 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
         , gcRounds  = rounds
         , gcShortcut = shortcut
         }
-  (layerEl, (presses, turns, groupEdits, toggled, closed, reordered)) <- elDynClass' "div" (layerClass <$> active) $ do
+  (layerEl, (presses, turns, groupEdits, toggled, closed, reordered, linkClicks)) <- elDynClass' "div" (layerClass <$> active) $ do
     outs <- listHoldWithKey (keyed (shownCards begin))
               (ffilter (not . Map.null) (attachWith cardChanges (current cards) (updated cards)))
               (\_ w -> slot blend session live polled revealed (controlOf w startControls) (putControl w)
                                 (columnsOf w begin) (putColumns w) ctx shown w)
     targetOutline shown
+    pairOutlines (sceneCards <$> shown) pairs
+    links <- pairLinks (loose <$> board) pairs
     let joined f = switchDyn (f . Map.elems <$> outs)
     pure ( joined (\os -> leftmost [p | (p, _, _, _, _, _) <- os])
          , joined (\os -> mconcat [t | (_, t, _, _, _, _) <- os])
          , joined (\os -> leftmost [g | (_, _, g, _, _, _) <- os])
          , joined (\os -> leftmost [s | (_, _, _, s, _, _) <- os])
          , joined (\os -> leftmost [c | (_, _, _, _, c, _) <- os])
-         , joined (\os -> mconcat [r | (_, _, _, _, _, r) <- os]) )
+         , joined (\os -> mconcat [r | (_, _, _, _, _, r) <- os])
+         , links )
+  let linked = attachWithMaybe pairOrSplit ((,) <$> current (boardLayout <$> board) <*> current pairs)
+                 (gate (current (editOn edit)) linkClicks)
+      pairOrSplit (ws, ps) p
+        | p `elem` ps = Just (filter (/= p) ps, ws)
+        | otherwise   = (\ws' -> (p : ps, ws')) <$> alignColumns ws (p : ps)
   let edited = attachWith (\(gs, ws) (wid, e) -> applyGroupEdit wid e (gs, ws))
                  ((,) <$> current groups <*> current (boardLayout <$> board)) groupEdits
   pressed <- performEvent (measure layerEl <$> gate (current (editOn edit)) presses)
@@ -787,6 +806,7 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
              [ const (boardOf (shownCards factory)) <$ reset
              , const . boardOf . shownCards <$> undone
              , (\ws b -> b { boardLayout = ws }) . snd <$> edited
+             , (\ws b -> b { boardLayout = ws }) . snd <$> linked
              , (\t b -> b { boardLayout = addCard t (boardLayout b) }) <$> added
              , (\i b -> b { boardLayout = dropCard i (boardLayout b) }) <$> gate (current (editOn edit)) closed
              , (\(magnet, hand) -> stepBoard magnet hand)
@@ -808,8 +828,15 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
               , shownGroups <$> undone
               , fst <$> edited
               ]
-  let saved = Shown <$> controls <*> groups <*> (boardLayout <$> board) <*> columns
   onBoard <- holdUniqDyn (boardLayout <$> board)
+  pairs <- foldDyn ($) (shownPairs begin) $ mergeWith (.)
+             [ keepPaired <$> updated onBoard
+             , leftmost [ const [] <$ reset
+                        , const . shownPairs <$> undone
+                        , const . fst <$> linked
+                        ]
+             ]
+  let saved = Shown <$> controls <*> groups <*> (boardLayout <$> board) <*> columns <*> pairs
   performEvent_ (liftJSM . writeSaved l <$> leftmost
     [ tag (current saved) (editFinish edit)
     , gate (current outside) (updated saved)
@@ -817,7 +844,7 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
   pure LayerState
     { layerAtFactory  = atFactory l <$> saved
     , layerMoved      = (\e s -> not (sameShown e s)) <$> entry <*> saved
-    , layerGroupCount = length . shownGroups <$> saved
+    , layerCounts     = (\s -> (length (shownGroups s), length (shownPairs s))) <$> saved
     , layerShortcut   = toggled
     , layerCards      = onBoard
     }
@@ -825,6 +852,11 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
     layerClass a
       | a         = "canvas__layer"
       | otherwise = "canvas__layer canvas__layer--hidden"
+
+    -- Mientras se lleva una tarjeta, ninguna junta lleva eslabón.
+    loose b
+      | isJust (boardCarry b) = []
+      | otherwise             = boardLayout b
 
     -- Coger necesita cuántos px mide el lienzo ahora; la capa mide lo mismo que él.
     measure layerEl (wid, grip, p) = liftJSM $ do
@@ -839,8 +871,8 @@ data LayerState t = LayerState
     -- ^ Si lo que enseña es el de fábrica ('Common.Saved.atFactory').
   , layerMoved      :: Dynamic t Bool
     -- ^ Si cambió desde que se entró en la edición ('Common.Saved.sameShown').
-  , layerGroupCount :: Dynamic t Int
-    -- ^ Cuántos grupos tiene.
+  , layerCounts     :: Dynamic t (Int, Int)
+    -- ^ Cuántos grupos y cuántos emparejados tiene.
   , layerShortcut   :: Event t [Text]
     -- ^ El atajo para destacar tras cada sigla que se pulsa en sus tarjetas.
   , layerCards      :: Dynamic t [WidgetConfig]
@@ -914,6 +946,42 @@ targetOutline shown =
   where
     attrs (Just r) = "class" =: "canvas__target" <> "style" =: slotStyle r
     attrs Nothing  = "class" =: "canvas__target" <> "hidden" =: ""
+
+-- | El contorno común de cada bloque de tarjetas emparejadas ('pairBlocks'), dentro y
+-- fuera de la edición.
+pairOutlines :: MonadWidget t m => Dynamic t [WidgetConfig] -> Dynamic t [CardPair] -> m ()
+pairOutlines cards pairs = do
+  _ <- simpleList (pairBlocks <$> cards <*> pairs) $ \r ->
+         elDynAttr "div" ((\b -> "class" =: "canvas__pair" <> "style" =: blockStyle b) <$> r) blank
+  pure ()
+
+-- | El eslabón de cada junta de dos tarjetas que se tocan ('junctionSpots'), centrado en
+-- ella; la hoja solo lo enseña en edición. Lleva otra clase si las dos están emparejadas,
+-- y su título dice qué hace el clic. Devuelve el emparejado de cada clic.
+pairLinks :: MonadWidget t m => Dynamic t [WidgetConfig] -> Dynamic t [CardPair] -> m (Event t CardPair)
+pairLinks cards pairs = do
+  clicks <- listWithKey (spots <$> cards <*> pairs) $ \_ d -> do
+    (e, _) <- elDynAttr' "button" (attrs <$> d) linkIcon
+    pure (tag (current ((\(p, _, _, _) -> p) <$> d)) (domEvent Click e))
+  pure (switchDyn (leftmost . Map.elems <$> clicks))
+  where
+    spots ws ps = Map.fromList
+      [ (key p, (p, at, p `elem` ps, names ws p)) | (p, _, at) <- junctionSpots ws ]
+    key (CardPair a b) = (min a b, max a b)
+    names ws (CardPair a b) = (label ws a, label ws b)
+    label ws i = maybe "" (widgetTypeLabel . widgetType) (find ((== i) . widgetId) ws)
+    attrs (_, at, paired, (a, b)) = Map.fromList
+      [ ("type", "button")
+      , ("class", if paired then "canvas__link canvas__link--paired" else "canvas__link")
+      , ("style", spotStyle at)
+      , ("aria-pressed", if paired then "true" else "false")
+      , ("title", if paired then "Separar " <> a <> " de " <> b else "Emparejar " <> a <> " con " <> b)
+      ]
+    linkIcon = svgEl "svg" (Map.fromList [ ("viewBox", "0 0 24 24"), ("width", "14"), ("height", "14")
+                                         , ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "2")
+                                         , ("stroke-linecap", "round"), ("stroke-linejoin", "round") ]) $ do
+      svgEl "path" ("d" =: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71") blank
+      svgEl "path" ("d" =: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71") blank
 
 -- | Envuelve un widget en su __slot__: el rectángulo que le da sitio en el
 -- lienzo, con el estilo que calcula 'slotStyle', y con la esquina ◢ que solo se ve
@@ -992,12 +1060,12 @@ data Edit t = Edit
 -- Pulsarla la cierra y pasar el ratón por un botón con asterisco la vuelve a
 -- enseñar; asteriscos y nota se quitan al entrar en edición y vuelven si se cancela.
 -- «Restablecer» pregunta si lo que se ve no es el de fábrica (@atFactoryNow@), y dice
--- cuántos grupos quita (@groupsNow@); «Cancelar», si algo cambió desde que se entró
+-- cuántos grupos quita y cuántos emparejados deshace (@countsNow@); «Cancelar», si algo cambió desde que se entró
 -- (@movedNow@). «+ Widget ▾» mira las tarjetas de la capa que se ve (@cardsNow@).
 layoutSwitcher :: MonadWidget t m
-               => (Layout -> Bool) -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t Int -> Dynamic t [WidgetConfig]
+               => (Layout -> Bool) -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
                -> m (Dynamic t Layout, Edit t)
-layoutSwitcher unfit atFactoryNow movedNow groupsNow cardsNow = divClass "layout-switcher" $ mdo
+layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow = divClass "layout-switcher" $ mdo
   let entering = () <$ ffilter id (updated editing)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
@@ -1024,7 +1092,7 @@ layoutSwitcher unfit atFactoryNow movedNow groupsNow cardsNow = divClass "layout
   cancel <- confirmButton cancelConfirm editing movedNow
   pure (active, Edit editing magnet reset finish cancel add)
   where
-    resetConfirm  = Confirm "reset" "↺ Restablecer" (resetQuestion <$> groupsNow)
+    resetConfirm  = Confirm "reset" "↺ Restablecer" (uncurry resetQuestion <$> countsNow)
     cancelConfirm = Confirm "cancel" "✗ Cancelar" (constDyn "¿Descartar los cambios?")
 
 -- | El botón de un layout: con asterisco mientras @noted@ si su guardado no encajó

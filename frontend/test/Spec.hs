@@ -13,6 +13,7 @@ import           Common.FixedLayouts         (cfg, qualy, race,
                                               raceOverview, strategy)
 import           Common.Layout               (catalog, minHeightFor,
                                               minWidthFor, slotStyle)
+import           Common.Pair                 (CardPair (..), Junction (..))
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
 import           Common.Session              (SessionCode (..), SessionKey (..),
@@ -100,6 +101,22 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
     it "de los siete slots de los layouts fijos, la esquina la tocan tres" $
       [ widgetId w | w <- fixed, D.slotClass w /= "widget-slot" ]
         `shouldBe` map WidgetId ["lap-comparison", "qualy-live-timing", "tyre-strategy"]
+
+  describe "junctionSpots y pairBlocks" $ do
+    let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
+        drivers = cfg (WidgetId "drivers") HistoricalStats (0, 90, 60, 30)
+        far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
+        joined  = CardPair (WidgetId "live") (WidgetId "lap-comparison")
+    it "el eslabón va en el centro del tramo que comparten, una vez por junta" $
+      D.junctionSpots [live, lap, drivers]
+        `shouldBe` [ (joined, Beside, (60, 42.5))
+                   , (CardPair (WidgetId "live") (WidgetId "drivers"), Above, (30, 90)) ]
+
+    it "un contorno por bloque, aunque el bloque lleve varios emparejados" $ do
+      D.pairBlocks [live, lap, drivers, far] [joined] `shouldBe` [(0, 0, 120, 90)]
+      D.pairBlocks [live, lap, drivers, far] [joined, CardPair (WidgetId "drivers") (WidgetId "live")]
+        `shouldBe` [(0, 0, 120, 120)]
+      D.pairBlocks [live, drivers] [joined] `shouldBe` [(0, 0, 60, 90)]
 
   describe "slotAttrs" $ do
     it "sin nada cogido, su clase y el rectángulo con el que la pinta la escena" $

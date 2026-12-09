@@ -26,8 +26,10 @@ module Common.Pair
 import           Common.Layout (minHeightFor, minWidthFor, overlaps)
 import           Common.Types  (WidgetConfig (..), WidgetId)
 import           Control.Monad (foldM, guard)
+import           Data.Aeson    (FromJSON, ToJSON)
 import           Data.List     (find, nub)
 import           Data.Maybe    (isJust, isNothing)
+import           GHC.Generics  (Generic)
 
 -- | Por dónde se tocan dos tarjetas.
 data Junction
@@ -38,9 +40,12 @@ data Junction
   deriving stock (Eq, Show)
 
 -- | Dos tarjetas emparejadas. El orden de los dos ids no importa:
--- @CardPair a b == CardPair b a@.
+-- @CardPair a b == CardPair b a@. En JSON, la lista de los dos ids.
 data CardPair = CardPair WidgetId WidgetId
-  deriving stock (Show)
+  deriving stock (Show, Generic)
+
+instance ToJSON CardPair
+instance FromJSON CardPair
 
 instance Eq CardPair where
   CardPair a b == CardPair c e = (a, b) == (c, e) || (a, b) == (e, c)

@@ -6067,7 +6067,7 @@ main = hspec $ do
         lapCard f  = Map.adjust f (WidgetId "lap-comparison")
         rightSides = lapCard (\c -> c { ccSide = SideRight }) raceSides
         -- Sin grupos, como todo lo guardado antes de que existieran.
-        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty }
+        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty, shownPairs = [] }
         saveWith c ws = saveLayout (seen (c, ws))
         back ws c     = FromSaved (seen (c, ws))
         factoryAt c ws = atFactory Fixed.raceOverview (seen (c, ws))
@@ -6084,7 +6084,7 @@ main = hspec $ do
         joining wid gs = map (\w -> if widgetId w == WidgetId wid then w { widgetGroups = map GroupId gs } else w)
         grouped   = joining "live-timing" ["g1"] (joining "lap-comparison" ["g1", "g2"] moved)
         withGroups = Shown { shownControls = rightSides, shownGroups = [leclerc, contraP1], shownCards = grouped
-                           , shownTableColumns = Map.empty }
+                           , shownTableColumns = Map.empty, shownPairs = [] }
 
     it "sin nada guardado, el de fábrica y sin aviso" $
       restoreLayout raceOverviewCards Nothing `shouldBe` FromFactory
@@ -6119,10 +6119,10 @@ main = hspec $ do
 
     it "un layout con grupos no es el de fábrica, aunque las tarjetas estén en su sitio" $
       map (atFactory Fixed.raceOverview)
-          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
+          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty, shownPairs = [] }
           , Shown { shownControls = raceSides, shownGroups = [], shownCards = joining "live-timing" ["g1"] raceOverviewCards
-                  , shownTableColumns = Map.empty }
-          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
+                  , shownTableColumns = Map.empty, shownPairs = [] }
+          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty, shownPairs = [] }
           ]
         `shouldBe` [False, False, True]
 
@@ -6184,7 +6184,7 @@ main = hspec $ do
       save moved `shouldSatisfy` T.isPrefixOf "["
       save moved `shouldSatisfy` (not . T.isInfixOf "savedGroups")
       decodeStrictText (saveLayout (Shown { shownControls = factoryControls qualyCards, shownGroups = [contraP1], shownCards = qualyCards
-                                           , shownTableColumns = Map.empty }))
+                                           , shownTableColumns = Map.empty, shownPairs = [] }))
         `shouldBe` (decodeStrictText
           "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}],\
           \\"savedLayoutGroups\":[{\"groupId\":\"g2\",\"groupName\":\"Contra P1\",\"groupDrivers\":[],\"groupSession\":\"FP1\"}]}"
@@ -6233,12 +6233,43 @@ main = hspec $ do
       restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
     it "la pregunta de «Restablecer» dice cuántos grupos se quitan, si hay alguno" $
-      map resetQuestion [0, 1, 2, 5]
+      map (`resetQuestion` 0) [0, 1, 2, 5]
         `shouldBe` [ "¿Volver a la configuración predeterminada?"
                    , "¿Volver a la configuración predeterminada? Se quita 1 grupo."
                    , "¿Volver a la configuración predeterminada? Se quitan 2 grupos."
                    , "¿Volver a la configuración predeterminada? Se quitan 5 grupos."
                    ]
+
+    it "la pregunta de «Restablecer» dice, en otra frase, cuántos emparejados se deshacen" $ do
+      resetQuestion 1 1
+        `shouldBe` "¿Volver a la configuración predeterminada? Se quita 1 grupo. Se deshace 1 emparejado."
+      resetQuestion 0 2
+        `shouldBe` "¿Volver a la configuración predeterminada? Se deshacen 2 emparejados."
+
+    let besides   = CardPair (WidgetId "live-timing") (WidgetId "lap-comparison")
+        apart     = CardPair (WidgetId "driver-stats") (WidgetId "lap-comparison")
+        withPairs = (seen (raceSides, raceOverviewCards)) { shownPairs = [besides] }
+
+    it "ida y vuelta con un emparejado, que deja de ser el de fábrica" $ do
+      restoreLayout raceOverviewCards (Just (saveLayout withPairs)) `shouldBe` FromSaved withPairs
+      atFactory Fixed.raceOverview withPairs `shouldBe` False
+
+    it "lo guardado sin emparejados no tiene ninguno, y no los escribe" $ do
+      saveLayout withGroups `shouldSatisfy` (not . T.isInfixOf "savedPairs")
+      fmap shownPairs (fromSavedOf (restoreLayout raceOverviewCards (Just (saveLayout withGroups))))
+        `shouldBe` Just []
+
+    it "un emparejado guardado cuyas tarjetas no se tocan se descarta al leer" $
+      fmap shownPairs (fromSavedOf (restoreLayout raceOverviewCards
+          (Just (saveLayout withPairs { shownPairs = [apart, besides] }))))
+        `shouldBe` Just [besides]
+
+    it "los emparejados cuentan para ver igual, sin importar su orden ni el de sus ids" $
+      map (sameShown withPairs)
+        [ withPairs { shownPairs = [CardPair (WidgetId "lap-comparison") (WidgetId "live-timing")] }
+        , withPairs { shownPairs = [] }
+        ]
+        `shouldBe` [True, False]
 
     it "lo guardado vuelve tal cual, en los dos layouts" $ do
       restoreLayout raceOverviewCards (Just (save moved)) `shouldBe` back moved raceSides
@@ -10052,7 +10083,7 @@ savedDropRoundTrips
 savedDropRoundTrips factory start i corner magnet alt a b right =
   restoreLayout factory (Just (saveLayout shown)) == FromSaved shown
   where
-    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty }
+    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty, shownPairs = [] }
     (_, dropped) = dragOn start i corner magnet alt a b
     sides        = Map.map (\c -> if right then c { ccSide = otherSide (ccSide c) } else c)
                      (factoryControls factory)
