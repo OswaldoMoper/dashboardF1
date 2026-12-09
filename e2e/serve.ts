@@ -16,7 +16,7 @@ export async function openDashboard(page: Page): Promise<void> {
     return route.fulfill({ path: frontend + (pathname === '/' ? '/index.html' : pathname) });
   });
   await page.routeFromHAR(har, { url: '**/api/**', notFound: 'abort' });
-  await page.route(/\/api\/(race-control|weather)(\?.*)?$/, (route) =>
+  await page.route(/\/api\/(race-control|weather|radio)(\?.*)?$/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
   );
   await page.goto('/');

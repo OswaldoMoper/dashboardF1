@@ -151,6 +151,7 @@ import           Widgets.Live.Helper           (liveAside, missingTitle,
                                                 sessionOf)
 import           Widgets.LiveTiming            (liveTimingWidget)
 import           Widgets.RaceControl           (raceControlWidget)
+import           Widgets.Radio                 (radioWidget)
 import           Widgets.TyreStrategy          (tyreStrategyWidget)
 import           Widgets.Weather               (weatherBand, weatherWidget)
 
@@ -1336,7 +1337,7 @@ editToggle cancel = mdo
       | otherwise = "✎ Editar layout"
 
 -- | Despacha una 'WidgetConfig' a su widget según 'widgetType'. Total sobre los
--- __ocho__ constructores de 'WidgetType'; los aún no implementados caen en un
+-- __nueve__ constructores de 'WidgetType'; los aún no implementados caen en un
 -- placeholder (no @error@ parcial). 'params' no se consume todavía.
 --
 -- 'HistoricalStats' y 'ConstructorStats' son dos ramas desde 2026-08-26, una por
@@ -1345,7 +1346,7 @@ editToggle cancel = mdo
 -- __solo bajo GHCJS__ (@-Wall@ del paquete @frontend@).
 --
 -- __El refresco del directo, el aviso de que la capa se enseña, lo de Lap Comparison
--- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las ocho ramas y
+-- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las nueve ramas y
 -- cada uno lo usa una__, por la misma razón por la que el rectángulo no lo lleva el
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
@@ -1358,7 +1359,7 @@ editToggle cancel = mdo
 -- puntos, la fila bajo la cabecera y lo que destaca; lo que pide la fila se devuelve junto a
 -- lo demás. Constructores no lo monta.
 --
--- «Control de carrera» y «Tiempo» no reciben @session@ ni @live@ sino el par que les da la
+-- «Control de carrera», «Tiempo» y «Radio» no reciben @session@ ni @live@ sino el par que les da la
 -- página: la sesión de 'Common.Session.fetchedSession' y lo que se ve con ella.
 renderWidget :: MonadWidget t m
              => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
@@ -1374,6 +1375,7 @@ renderWidget blend session live (fetched, fetchedLive) revealed control put cols
   ConstructorStats -> (\r -> (never, never, never, r)) <$> constructorStatsWidget session cols putCols
   RaceControlLog   -> (\g -> (never, g, never, never)) <$> raceControlWidget fetched fetchedLive extras
   TrackWeather     -> (never, never, never, never) <$ weatherWidget fetched fetchedLive
+  TeamRadioLog     -> (\g -> (never, g, never, never)) <$> radioWidget fetched fetchedLive extras
   Custom           -> (never, never, never, never) <$ placeholderWidget "Custom"
   where
     tapped (g, taps) = (never, g, taps, never)

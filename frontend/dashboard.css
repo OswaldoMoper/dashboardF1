@@ -775,7 +775,8 @@ body {
 
 .live-timing,
 .historical,
-.race-control {
+.race-control,
+.radio {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-sm);
@@ -783,7 +784,8 @@ body {
 
 .live-timing th,
 .historical th,
-.race-control th {
+.race-control th,
+.radio th {
   padding: var(--sp-2) var(--sp-3);
   text-align: left;
   font-size: var(--fs-xs);
@@ -797,7 +799,8 @@ body {
 
 .live-timing td,
 .historical td,
-.race-control td {
+.race-control td,
+.radio td {
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--c-surface-2);
   white-space: nowrap;
@@ -805,7 +808,8 @@ body {
 
 .live-timing tbody tr:hover,
 .historical tbody tr:hover,
-.race-control tbody tr:hover {
+.race-control tbody tr:hover,
+.radio tbody tr:hover {
   background: var(--c-surface-2);
 }
 
@@ -975,7 +979,8 @@ body {
 
 .widget--live-timing .widget__badge,
 .widget--race-control .widget__badge,
-.widget--weather .widget__badge {
+.widget--weather .widget__badge,
+.widget--radio .widget__badge {
   margin-left: var(--sp-6);
 }
 
@@ -1091,7 +1096,8 @@ body {
 /* «Control de carrera»: el gran premio junto al título, «Tipos ▾» a la derecha con la cuenta
    de cada tipo, y el aviso en varias líneas para que la tabla no pida barra. */
 .race-control__session,
-.weather__session {
+.weather__session,
+.radio__session {
   color: var(--c-muted);
   font-size: var(--fs-sm);
 }
@@ -1121,6 +1127,29 @@ body {
 .race-control .race-control__message {
   white-space: normal;
   line-height: 1.35;
+}
+
+/* «Radio»: la hora en monoespaciada, el ▶ que la hace sonar (■ mientras suena) y el equipo
+   tenue, como en la maqueta (2026-11-26 (o)). */
+.radio .radio__clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.radio .radio__play {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.radio__btn {
+  min-width: 1.75rem;
+  padding: 0 var(--sp-2);
+  font: inherit;
+  line-height: 1.5rem;
+}
+
+.radio .radio__team {
+  color: var(--c-muted);
 }
 
 /* «Tiempo»: las cifras en una fila que parte cuando no caben, y debajo una gráfica por

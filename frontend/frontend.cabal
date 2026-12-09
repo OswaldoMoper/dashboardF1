@@ -40,6 +40,8 @@ executable frontend
         Widgets.LiveTiming.Helper
         Widgets.RaceControl
         Widgets.RaceControl.Helper
+        Widgets.Radio
+        Widgets.Radio.Helper
         Widgets.TyreStrategy
         Widgets.TyreStrategy.Helper
         Widgets.Weather
@@ -82,6 +84,7 @@ test-suite frontend-test
         Widgets.Live.Helper
         Widgets.LiveTiming.Helper
         Widgets.RaceControl.Helper
+        Widgets.Radio.Helper
         Widgets.TyreStrategy.Helper
         Widgets.Weather.Helper
     build-depends:

@@ -5881,7 +5881,7 @@ main = hspec $ do
     it "son los medidos, como (ancho, alto)" $
       map (\t -> (minWidthFor t, minHeightFor t)) allTypes
         `shouldBe` [ (30, 20), (25, 50), (25, 20)
-                   , (20, 20), (20, 20), (25, 25), (20, 60), (25, 20) ]
+                   , (20, 20), (20, 20), (25, 25), (20, 60), (20, 20), (25, 20) ]
 
     it "caen todos en celda del imán" $
       filter ((/= 0) . (`mod` 5)) (concatMap (\t -> [minWidthFor t, minHeightFor t]) allTypes)
@@ -6351,6 +6351,20 @@ main = hspec $ do
           shown = seen (raceSides, filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards <> [tyres])
       restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
+    -- «Carrera» guardado sin tipos tiene las tres tarjetas de antes de la Radio.
+    let withoutRadio = filter ((/= WidgetId "radio") . widgetId) raceCards
+        controlAt60 = map (\w -> if widgetId w == WidgetId "race-control" then place w (60, 0, 60, 40) else w)
+                        withoutRadio
+
+    it "Carrera sin tipos y sin la Radio: se monta, y la Radio en su sitio de fábrica si no se encima" $
+      restoreLayout raceCards (Just (untyped withoutRadio)) `shouldBe` back raceCards Map.empty
+
+    it "Carrera sin tipos y sin la Radio: si su sitio se encima con otra, se monta sin ella" $
+      restoreLayout raceCards (Just (untyped controlAt60)) `shouldBe` back controlAt60 Map.empty
+
+    it "Carrera con tipos y sin la Radio: está sacada, aunque su sitio esté libre" $
+      restoreLayout raceCards (Just (saveWith Map.empty withoutRadio)) `shouldBe` back withoutRadio Map.empty
+
     it "la pregunta de «Restablecer» dice cuántos grupos se quitan, si hay alguno" $
       map (`resetQuestion` 0) [0, 1, 2, 5]
         `shouldBe` [ "¿Volver a la configuración predeterminada?"
@@ -6507,7 +6521,7 @@ main = hspec $ do
           (raceOverviewCards <> qualyCards)
         `shouldBe` []
 
-    it "Carrera: los tres caben, ninguno baja de sus mínimos y ningún par se encima" $ do
+    it "Carrera: los cuatro caben, ninguno baja de sus mínimos y ningún par se encima" $ do
       filter (not . fitsAt) raceCards `shouldBe` []
       map clampToMin raceCards `shouldBe` raceCards
       let pairs = [ (widgetId a, widgetId b)
@@ -6517,10 +6531,10 @@ main = hspec $ do
                   , overlaps a b ]
       pairs `shouldBe` []
 
-    it "Carrera: live timing a la izquierda, control arriba a la derecha y el tiempo debajo" $
+    it "Carrera: live timing a la izquierda, control y radio arriba a la derecha y el tiempo debajo" $
       map (\w -> (widgetType w, (wcX w, wcY w, wcW w, wcH w))) raceCards
-        `shouldBe` [ (LiveTiming, (0, 0, 60, 120)), (RaceControlLog, (60, 0, 60, 40))
-                   , (TrackWeather, (60, 40, 60, 80)) ]
+        `shouldBe` [ (LiveTiming, (0, 0, 60, 120)), (RaceControlLog, (60, 0, 30, 40))
+                   , (TeamRadioLog, (90, 0, 30, 40)), (TrackWeather, (60, 40, 60, 80)) ]
 
     it "ningún par de Race Overview se encima" $
       [ (widgetId a, widgetId b)
@@ -6573,16 +6587,16 @@ main = hspec $ do
       map touchesTopRight [rect LiveTiming (0, 0, 60, 90), rect ConstructorStats (60, 90, 60, 30)]
         `shouldBe` [False, False]
 
-    it "el catálogo ofrece los siete tipos, sin Custom" $ do
-      length catalog `shouldBe` 7
+    it "el catálogo ofrece los ocho tipos, sin Custom" $ do
+      length catalog `shouldBe` 8
       Custom `shouldNotSatisfy` (`elem` catalog)
       map widgetTypeLabel catalog
         `shouldBe` [ "Live Timing", "Lap Comparison", "Pilotos", "Constructores"
-                   , "Tyre Strategy", "Control de carrera", "Tiempo" ]
+                   , "Tyre Strategy", "Control de carrera", "Tiempo", "Radio" ]
 
     it "los cuatro layouts de fábrica llenan el lienzo: no hay hueco para ningún tipo" $
       [firstHole (widgets Fixed.raceOverview) t | t <- catalog]
-        `shouldBe` replicate 7 Nothing
+        `shouldBe` replicate 8 Nothing
 
     it "firstHole: lienzo vacío, el origen" $
       firstHole [] TyreStrategy `shouldBe` Just (0, 0)
@@ -6599,7 +6613,7 @@ main = hspec $ do
       [ freshWidgetId t (widgets l) `elem` map widgetId (widgets l)
       | l <- [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
       , t <- catalog ]
-        `shouldBe` replicate 28 False
+        `shouldBe` replicate 32 False
 
   describe "Common.Origin" $ do
     it "cada procedencia tiene su valor de cabecera, y son distintos entre sí" $
@@ -10250,7 +10264,7 @@ rect = rectNamed "w"
 allTypes :: [WidgetType]
 allTypes =
   [ LiveTiming, LapComparison, HistoricalStats
-  , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, Custom ]
+  , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, TeamRadioLog, Custom ]
 
 -- | Un tipo cualquiera, para los casos que valen sea cual sea el widget.
 anyType :: Gen WidgetType

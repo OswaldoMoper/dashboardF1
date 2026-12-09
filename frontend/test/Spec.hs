@@ -41,6 +41,7 @@ import           Common.Types                (ComparisonEntry (..),
                                               WidgetConfig (..), WidgetId (..),
                                               WidgetType (..), emptyLiveRow)
 import           Common.RaceControl          (MessageKind (..), RaceControl (..))
+import           Common.Radio                (RadioMessage (..))
 import           Common.TyreStrategy         (SetRow, setRows)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
@@ -62,6 +63,7 @@ import           Widgets.Live.Helper         (indicatorOf, liveAside,
                                               missingTitle, sessionOf, stateOf)
 import qualified Widgets.LiveTiming.Helper   as LT
 import qualified Widgets.RaceControl.Helper  as RC
+import qualified Widgets.Radio.Helper        as RA
 import qualified Widgets.TyreStrategy.Helper as TS
 import qualified Widgets.Weather.Helper      as W
 
@@ -71,6 +73,7 @@ main = hspec $ do
   liveTimingSpec
   tyreStrategySpec
   raceControlSpec
+  radioSpec
   fetchedSpec
   weatherSpec
   liveSpec
@@ -761,6 +764,32 @@ raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
   it "raceControlViewOf: lo más nuevo arriba, hasta el corte incluido" $
     RC.raceControlViewOf every (Just 20) (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
       `shouldBe` RC.Messages [msg 20 "B", msg 10 "A"]
+
+radioSpec :: Spec
+radioSpec = describe "Widgets.Radio.Helper" $ do
+  let lec  = emptyLiveRow { ltCar = "16", ltDriver = "LEC", ltTeam = "Ferrari" }
+      cars = RA.carDrivers [lec, emptyLiveRow { ltDriver = "SIN" }]
+      msg at car = RadioMessage at car ("https://x/" <> car <> ".mp3")
+
+  it "carDrivers: por número de coche, y las filas sin número no cuentan" $
+    cars `shouldBe` Map.fromList [("16", ("LEC", "Ferrari"))]
+
+  it "radioViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
+    RA.radioViewOf cars Nothing F.Pending `shouldBe` RA.Loading
+    RA.radioViewOf cars Nothing F.Failed `shouldBe` RA.Broken
+
+  it "radioViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoMessages" $ do
+    RA.radioViewOf cars Nothing (F.Got []) `shouldBe` RA.NoMessages
+    RA.radioViewOf cars (Just 9) (F.Got [msg 10 "16"]) `shouldBe` RA.NoMessages
+
+  it "radioViewOf: lo más nuevo arriba, hasta el corte incluido, con el piloto y el equipo de la tabla" $
+    RA.radioViewOf cars (Just 20) (F.Got [msg 10 "16", msg 30 "16", msg 20 "16"])
+      `shouldBe` RA.Messages [ RA.RadioRow 20 "LEC" "Ferrari" "https://x/16.mp3"
+                             , RA.RadioRow 10 "LEC" "Ferrari" "https://x/16.mp3" ]
+
+  it "radioViewOf: un coche que la tabla no trae sale con su número y sin equipo" $
+    RA.radioViewOf cars Nothing (F.Got [msg 10 "99"])
+      `shouldBe` RA.Messages [RA.RadioRow 10 "99" "" "https://x/99.mp3"]
 
 fetchedSpec :: Spec
 fetchedSpec = describe "Widgets.Fetched.Helper" $ do

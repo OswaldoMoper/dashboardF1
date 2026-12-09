@@ -151,7 +151,8 @@ snapTo divisions v
 -- igual el 2026-10-27. 'RaceControlLog', medido el 2026-12-01 en Chromium sobre un
 -- lienzo de 1876 × 845 px: lo que cede es la columna del aviso, que parte en líneas.
 -- 'TrackWeather', medido igual el 2026-12-02: las cifras pasan a varias filas y las
--- gráficas encogen. 'Custom' no tiene widget y conserva el número a ojo.
+-- gráficas encogen. 'TeamRadioLog', medido igual el 2026-12-08 con la fila más ancha
+-- («Red Bull Racing»). 'Custom' no tiene widget y conserva el número a ojo.
 --
 -- Si un widget cambia de contenido, su número se vuelve a medir.
 minWidthFor :: WidgetType -> Int
@@ -162,6 +163,7 @@ minWidthFor ConstructorStats = 20
 minWidthFor TyreStrategy     = 20
 minWidthFor RaceControlLog   = 25
 minWidthFor TrackWeather     = 20
+minWidthFor TeamRadioLog     = 20
 minWidthFor Custom           = 25
 
 -- | Alto mínimo de un tipo de widget, en unidades de 'canvasSpan': el título, su
@@ -169,8 +171,8 @@ minWidthFor Custom           = 25
 -- leyenda; en 'TyreStrategy', el título, la leyenda, una fila y el eje; en
 -- 'RaceControlLog', a su ancho mínimo, que parte la fila en líneas; en
 -- 'TrackWeather', a su ancho mínimo, el título con sus menús, las cifras y la primera
--- gráfica. Medido y redondeado como 'minWidthFor'; 'Custom' lleva el menor de los
--- medidos.
+-- gráfica; en 'TeamRadioLog', el título, la cabecera de la tabla y una fila. Medido y
+-- redondeado como 'minWidthFor'; 'Custom' lleva el menor de los medidos.
 --
 -- __No depende de la forma de la tarjeta:__ 'LapComparison' apilada pide 65, y
 -- con este mínimo su leyenda queda bajo el scroll. En el lienzo medido no llega a
@@ -183,6 +185,7 @@ minHeightFor ConstructorStats = 20
 minHeightFor TyreStrategy     = 20
 minHeightFor RaceControlLog   = 25
 minHeightFor TrackWeather     = 60
+minHeightFor TeamRadioLog     = 20
 minHeightFor Custom           = 20
 
 -- | Sube el ancho y el alto de un widget hasta sus mínimos si vienen por debajo.
@@ -269,7 +272,7 @@ clampSpan = max 0 . min canvasSpan
 catalog :: [WidgetType]
 catalog =
   [ LiveTiming, LapComparison, HistoricalStats, ConstructorStats
-  , TyreStrategy, RaceControlLog, TrackWeather ]
+  , TyreStrategy, RaceControlLog, TrackWeather, TeamRadioLog ]
 
 -- | El título de la tarjeta de cada tipo.
 widgetTypeLabel :: WidgetType -> Text
@@ -280,6 +283,7 @@ widgetTypeLabel ConstructorStats = "Constructores"
 widgetTypeLabel TyreStrategy     = "Tyre Strategy"
 widgetTypeLabel RaceControlLog   = "Control de carrera"
 widgetTypeLabel TrackWeather     = "Tiempo"
+widgetTypeLabel TeamRadioLog     = "Radio"
 widgetTypeLabel Custom           = "Custom"
 
 -- | El primer @(x, y)@ en orden de lectura (de arriba abajo y de izquierda a
