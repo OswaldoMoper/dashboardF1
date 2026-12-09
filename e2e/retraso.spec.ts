@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openDashboard } from './serve';
+import { answerRollingLive, answerSeason, openDashboard } from './serve';
 import feedP3 from './recordings/live-feed-p3.json';
 
 // Un `?retraso=` en la dirección manda al abrir y no se guarda; sin él, la dirección pasa
@@ -159,4 +159,39 @@ test('con diferido y avisos y lecturas aún por llegar, avisos y tiempo dicen cu
   await expect
     .poll(() => page.locator(`${layer} .widget--weather p.status`).textContent(), { timeout: 15000 })
     .toMatch(/^Sin lecturas todavía · la primera se ve en 1 min \d+ s$/);
+});
+
+test('un clic cambia de modo en toda la página, y el modo y el número se recuerdan', async ({ page }) => {
+  await openDashboard(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  const on = page.locator('.delay-switch__btn--on');
+  const buttons = page.locator('.delay-switch__btn');
+  const timing = page.locator('.canvas__layer').nth(0).locator('.widget--live-timing');
+
+  await page.goto('/');
+  await expect(on).toHaveText('Diferido 0:41');
+  await expect(page).toHaveURL(/\/\?retraso=0:41$/);
+
+  await buttons.nth(0).click();
+  await expect(on).toHaveText('Directo');
+  await expect(page).toHaveURL(/\/\?retraso=0:00$/);
+  await expect(timing.locator('tbody tr')).toHaveCount(22, { timeout: 5000 });
+
+  await page.goto('/');
+  await expect(on).toHaveText('Directo');
+  await expect(page).toHaveURL(/\/\?retraso=0:00$/);
+
+  await buttons.nth(1).click();
+  await expect(page).toHaveURL(/\/\?retraso=0:41$/);
+  await expect(timing.locator('p.status')).toHaveText(/^En espera · diferido 0:41 · empieza en \d+ s$/);
+
+  await page.goto('/?retraso=1:30');
+  await expect(on).toHaveText('Diferido 1:30');
+  await buttons.nth(0).click();
+  await buttons.nth(1).click();
+  await expect(page).toHaveURL(/\/\?retraso=1:30$/);
+
+  await page.goto('/');
+  await expect(on).toHaveText('Diferido 1:30');
 });
