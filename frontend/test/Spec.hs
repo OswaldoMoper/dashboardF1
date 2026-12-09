@@ -23,7 +23,8 @@ import           Common.Saved                (Shown (..), factoryShown,
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
-                                              Poll (..), pollIdle)
+                                              Poll (..), noticesHeldLabel,
+                                              pollIdle, readingsHeldLabel)
 import           Common.Traces               (TraceRows (..), channelsInOrder,
                                               traceChannels, tracesHeight)
 import           Common.Types                (ComparisonEntry (..),
@@ -753,9 +754,14 @@ raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
     RC.raceControlViewOf every Nothing Nothing F.Pending `shouldBe` RC.Loading
     RC.raceControlViewOf every Nothing Nothing F.Failed `shouldBe` RC.Broken
 
-  it "raceControlViewOf: ninguno en la sesión, o ninguno hasta el corte, es NoMessages" $ do
+  it "raceControlViewOf: ninguno en la sesión es NoMessages" $
     RC.raceControlViewOf every Nothing Nothing (F.Got []) `shouldBe` RC.NoMessages
-    RC.raceControlViewOf every (Just 9) Nothing (F.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
+
+  it "raceControlViewOf: sin aviso de espera y avisos tras el corte, Waiting con lo que falta" $ do
+    RC.raceControlViewOf every (Just 100) Nothing (F.Got [msg 123 "A"])
+      `shouldBe` RC.Waiting (noticesHeldLabel 23)
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [msg 123 "A"])
+      `shouldBe` RC.Waiting "En espera"
 
   it "raceControlViewOf: los hay pero ninguno de los tipos elegidos es AllHidden, no NoMessages" $
     RC.raceControlViewOf (Set.fromList [KindRace]) Nothing Nothing (F.Got [sector 10])
@@ -817,6 +823,13 @@ fetchedSpec = describe "Widgets.Fetched.Helper" $ do
     F.delayCutoff 0 1000 `shouldBe` Nothing
     F.delayCutoff 41 1000 `shouldBe` Just 959
 
+  it "heldFor: lo que falta para que el corte alcance el primer instante que lo pasa" $ do
+    F.heldFor Nothing [5] `shouldBe` Nothing
+    F.heldFor (Just 100) [] `shouldBe` Nothing
+    F.heldFor (Just 100) [90] `shouldBe` Nothing
+    F.heldFor (Just 100) [130, 123] `shouldBe` Just 23
+    F.heldFor (Just 100) [100] `shouldBe` Nothing
+
   it "sessionLabel: el gran premio y la sesión; sin sesión, nada" $
     F.sessionLabel Nothing `shouldBe` ""
 
@@ -831,9 +844,13 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
     W.weatherViewOf Nothing Nothing F.Pending `shouldBe` W.Loading
     W.weatherViewOf Nothing Nothing F.Failed `shouldBe` W.Broken
 
-  it "weatherViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoReadings" $ do
+  it "weatherViewOf: ninguna en la sesión, o sin corte, es NoReadings" $ do
     W.weatherViewOf Nothing Nothing (F.Got []) `shouldBe` W.NoReadings
-    W.weatherViewOf (Just 9) Nothing (F.Got [at 10]) `shouldBe` W.NoReadings
+    W.weatherViewOf Nothing Nothing (F.Got [at 10]) `shouldBe` W.Readings [at 10 `withTrack` Just 30]
+
+  it "weatherViewOf: sin aviso de espera y lecturas tras el corte, Waiting con lo que falta" $ do
+    W.weatherViewOf (Just 100) Nothing (F.Got [at 123]) `shouldBe` W.Waiting (readingsHeldLabel 23)
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got [at 123]) `shouldBe` W.Waiting "En espera"
 
   it "weatherViewOf: con aviso de espera y nada hasta el corte, Waiting" $
     W.weatherViewOf (Just 100) (Just "En espera") (F.Got []) `shouldBe` W.Waiting "En espera"

@@ -108,3 +108,55 @@ test('con diferido y la página sin historia, avisos y tiempo esperan; en direct
   await expect(page.locator(`${layer} .widget--race-control p.status`)).toHaveText('Sin avisos en esta sesión.');
   await expect(page.locator(`${layer} .widget--weather p.status`)).toHaveText('Sin datos del tiempo en esta sesión.');
 });
+
+test('con diferido y avisos y lecturas aún por llegar, avisos y tiempo dicen cuándo se ven', async ({ page }) => {
+  await openDashboard(page);
+  const later = Math.floor(Date.now() / 1000) + 120;
+  await page.route(/\/api\/race-control(\?.*)?$/, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          rcAt: later,
+          rcCategory: 'Other',
+          rcMessage: 'TRACK SURFACE SLIPPERY',
+          rcFlag: '',
+          rcScope: 'Track',
+          rcSector: null,
+          rcCar: '',
+          rcLap: null,
+          rcStatus: '',
+          rcMode: '',
+        },
+      ]),
+    }),
+  );
+  await page.route(/\/api\/weather(\?.*)?$/, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          weAt: later,
+          weReading: {
+            wrAirTemp: 24.5,
+            wrTrackTemp: 31.2,
+            wrHumidity: 48,
+            wrPressure: 1012,
+            wrWindSpeed: 1.8,
+            wrWindDirection: 120,
+            wrRainfall: false,
+          },
+        },
+      ]),
+    }),
+  );
+  await page.goto('/?retraso=0:05');
+  await page.getByRole('button', { name: 'Carrera', exact: true }).click();
+  const layer = '.canvas__layer:not(.canvas__layer--hidden)';
+  await expect
+    .poll(() => page.locator(`${layer} .widget--race-control p.status`).textContent(), { timeout: 15000 })
+    .toMatch(/^Sin avisos todavía · el primero se ve en 1 min \d+ s$/);
+  await expect
+    .poll(() => page.locator(`${layer} .widget--weather p.status`).textContent(), { timeout: 15000 })
+    .toMatch(/^Sin lecturas todavía · la primera se ve en 1 min \d+ s$/);
+});

@@ -8,6 +8,7 @@ module Widgets.Fetched.Helper
   , FetchEvent (..)
   , fetchStep
   , delayCutoff
+  , heldFor
   , sessionLabel
   ) where
 
@@ -41,6 +42,14 @@ delayCutoff :: Int -> Int -> Maybe Int
 delayCutoff delay now
   | delay > 0 = Just (now - delay)
   | otherwise = Nothing
+
+-- | Cuántos segundos faltan para que el corte del diferido alcance el primero de esos
+-- instantes; 'Nothing' sin corte o si ninguno pasa del corte.
+heldFor :: Maybe Int -> [Int] -> Maybe Int
+heldFor Nothing  _  = Nothing
+heldFor (Just c) ts = case filter (> c) ts of
+  []    -> Nothing
+  later -> Just (minimum later - c)
 
 -- | El gran premio y la sesión, junto al título: @Abu Dhabi Grand Prix · Race@; nada si
 -- no se sabe la sesión.
