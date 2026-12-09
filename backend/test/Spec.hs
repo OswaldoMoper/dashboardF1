@@ -231,7 +231,7 @@ import           Common.Shown                (Arrivals, DelayChoice (..),
                                               Poll (..), PollEvent (..),
                                               canRequest, delayDefaultSeconds,
                                               delayFromUrl, delayMaxSeconds,
-                                              delayOnOpen, delayQuery,
+                                              delayQuery,
                                               delayNote, delayWait,
                                               delayWaitLabel, delayedPoll,
                                               noticesHeldLabel,
@@ -7675,13 +7675,6 @@ main = hspec $ do
         , "http://localhost:3000/?otro=41"
         ]
         `shouldBe` replicate 4 Nothing
-
-    it "al abrir manda la dirección, luego lo guardado y luego el de fábrica" $ do
-      delayOnOpen "http://localhost:3000/?retraso=1:30" (Just "2:00") `shouldBe` 90
-      delayOnOpen "http://localhost:3000/" (Just "2:00") `shouldBe` 120
-      delayOnOpen "http://localhost:3000/?retraso=1:5" (Just "2:00") `shouldBe` 120
-      delayOnOpen "http://localhost:3000/" (Just "basura") `shouldBe` delayDefaultSeconds
-      delayOnOpen "http://localhost:3000/" Nothing `shouldBe` delayDefaultSeconds
 
     it "al abrir, el modo y el número salen de la dirección, lo guardado y el de fábrica" $ do
       let u = "http://localhost:3000/"

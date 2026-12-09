@@ -41,13 +41,11 @@ test('con ?sesion= en la dirección, las cuatro peticiones de datos llevan esa s
   expect(seen.filter((r) => /^\/api\/(historical|drivers|comparison)$/.test(r))).toEqual([]);
 });
 
-test('con una sesión elegida el Diferido no se le aplica: se enseña al momento y el campo se atenúa', async ({ page }) => {
+test('con una sesión elegida el Diferido no se le aplica: se enseña al momento', async ({ page }) => {
   await openDashboard(page);
   await answerSession(page);
   await page.goto('/?sesion=2026-20-R');
-  await expect(page.locator('.delay-field__input')).toHaveValue('0:41');
-  await expect(page.locator('.delay-field')).toHaveClass(/delay-field--idle/);
-  await expect(page.locator('.delay-field__note')).toBeVisible();
+  await expect(page.locator('.delay-switch__btn--on')).toHaveText('Diferido 0:41');
   await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing tbody tr')).toHaveCount(22, { timeout: 8000 });
 });
 
@@ -58,8 +56,6 @@ test('sin ?sesion=, ninguna petición de datos lleva sesión', async ({ page }) 
   await expect.poll(() => seen).toContain('/api/live');
   await expect.poll(() => seen).toContain('/api/historical');
   expect(seen.filter((r) => r.includes('session='))).toEqual([]);
-  await expect(page.locator('.delay-field')).not.toHaveClass(/delay-field--idle/);
-  await expect(page.locator('.delay-field__note')).toBeHidden();
 });
 
 test('con una sesión elegida, Tyre Strategy pinta los stints aunque la tabla no venga del feed', async ({ page }) => {

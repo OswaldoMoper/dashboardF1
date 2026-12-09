@@ -2,29 +2,25 @@ import { expect, test, type Page } from '@playwright/test';
 import { openDashboard } from './serve';
 import feedP3 from './recordings/live-feed-p3.json';
 
-// El retraso aplicado en el campo pasa a la dirección y se recuerda al recargar. Un
-// `?retraso=` en la dirección manda sobre lo recordado y no lo pisa; sin él, la dirección
-// pasa a decir el retraso vigente al abrir.
-test('el retraso del campo sobrevive a recargar', async ({ page }) => {
+// Un `?retraso=` en la dirección manda al abrir y no se guarda; sin él, la dirección pasa
+// a decir el diferido vigente al abrir. `?retraso=0` abre en Directo y el número sigue a la vista.
+test('el diferido de la dirección manda al abrir y no se guarda', async ({ page }) => {
   await openDashboard(page);
-  const field = page.locator('.delay-field__input');
-  await expect(field).toHaveValue('0:41');
+  const on = page.locator('.delay-switch__btn--on');
+  await expect(on).toHaveText('Diferido 0:41');
   await expect(page).toHaveURL(/\/\?retraso=0:41$/);
 
-  await field.fill('2:00');
-  await field.press('Enter');
-  await expect(page).toHaveURL(/\/\?retraso=2:00$/);
-
-  await page.goto('/');
-  await expect(field).toHaveValue('2:00');
-  await expect(page).toHaveURL(/\/\?retraso=2:00$/);
-
   await page.goto('/?retraso=1:30');
-  await expect(field).toHaveValue('1:30');
+  await expect(on).toHaveText('Diferido 1:30');
   await expect(page).toHaveURL(/\/\?retraso=1:30$/);
 
   await page.goto('/');
-  await expect(field).toHaveValue('2:00');
+  await expect(on).toHaveText('Diferido 0:41');
+
+  await page.goto('/?retraso=0');
+  await expect(on).toHaveText('Directo');
+  await expect(page.locator('.delay-switch__btn').nth(1)).toHaveText('Diferido 0:41');
+  await expect(page).toHaveURL(/\/\?retraso=0$/);
 });
 
 // El directo en espera tras acabar la P3, con `/api/live` servido por la prueba.

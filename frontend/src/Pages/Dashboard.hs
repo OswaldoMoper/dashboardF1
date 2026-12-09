@@ -64,11 +64,14 @@ import           Common.Session                (SeasonRace (..),
                                                 selectorLabel,
                                                 selectorRaces, sessionCodeText,
                                                 sessionFromUrl)
-import           Common.Shown                  (Kept (..), Poll (..),
-                                                delayFromUrl, delayKey,
-                                                delayOnOpen, delayQuery,
-                                                keepLast, keptNothing, landed,
-                                                readDelay)
+import           Common.Shown                  (DelayChoice (..),
+                                                DelayMode (..), Kept (..),
+                                                Poll (..), choiceDelay,
+                                                choiceOnOpen, delayFromUrl,
+                                                delayKey, delayModeKey,
+                                                delayQuery, keepLast,
+                                                keptNothing, landed,
+                                                storedMode)
 import           Common.Types                  (BandFlag (..), BandPiece,
                                                 Countdown, Layout (..),
                                                 LiveTable (..), SessionClock,
@@ -110,7 +113,6 @@ import qualified GHCJS.DOM.GlobalEventHandlers as DOM (click, keyDown, keyUp,
                                                        mouseUp)
 import qualified GHCJS.DOM.History             as History (pushState,
                                                            replaceState)
-import qualified GHCJS.DOM.HTMLInputElement    as Input (getValue)
 import qualified GHCJS.DOM.KeyboardEvent       as Key (getKey)
 import qualified GHCJS.DOM.Location            as Location (getHref,
                                                             getPathname,
@@ -202,12 +204,13 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   performEvent_ (liftJSM . pushAddress <$> chosen)
   session     <- holdUniqDyn =<< holdDyn (sessionFromUrl url) (leftmost [chosen, sessionFromUrl <$> moved])
   saved       <- liftJSM (readStored delayKey)
-  let initial = delayOnOpen url saved
+  savedMode   <- liftJSM (readStored delayModeKey)
+  let initial = choiceOnOpen url saved savedMode
   savedBlend  <- liftJSM (readStored blendStoreKey)
   savedShort  <- liftJSM (readStored shortcutKey)
   pb          <- getPostBuild
   when (isNothing (delayFromUrl url)) $
-    performEvent_ (liftJSM (setAddress History.replaceState (delayQuery initial)) <$ pb)
+    performEvent_ (liftJSM (setAddress History.replaceState (delayQuery (choiceDelay initial))) <$ pb)
   poll        <- livePoll
   chosenP     <- chosenPoll session
   restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy, race]
@@ -217,20 +220,20 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   start       <- liftIO getCurrentTime
   minute      <- tickLossyFromPostBuildTime 60
   now         <- holdDyn (seconds start) (seconds . _tickInfo_lastUTC <$> minute)
-  (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ do
-    (active, delay, blendNow, editing) <-
-      dashboardHeader initial (blendOnOpen savedBlend) (isJust <$> session) openDyn unfit shownAtFactory anyMoved
-        shownCounts activeCards
-    performEvent_ (liftJSM . rememberDelay <$> updated delay)
+  (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ mdo
+    (active, blendNow, editing) <-
+      dashboardHeader (blendOnOpen savedBlend) openDyn unfit shownAtFactory anyMoved shownCounts activeCards
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
+    delay   <- holdDyn (choiceDelay initial) (choiceDelay <$> updated choice)
+    performEvent_ (liftJSM . rememberDelay <$> updated choice)
     delayed <- delayedLive never delay poll
     chosenV <- delayedLive (() <$ updated session) (constDyn 0) chosenP
     liveKey <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> lvPoll delayed))
     fetched <- holdUniqDyn (fetchedSession <$> session <*> liveKey)
     let shown       = shownView session delayed chosenV
         fetchedLive = shownView fetched delayed chosenV
-    p <- sessionBand openDyn session now season liveKey (lvPoll delayed) (lvPoll shown) (lvAge shown)
-           fetched fetchedLive
+    (p, choice) <- sessionBand initial openDyn session now season liveKey (lvPoll delayed) (lvPoll shown)
+                     (lvAge shown) fetched fetchedLive
     pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
   layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
     mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit shortcut l r) restored
@@ -269,12 +272,14 @@ dashboardPage = divClass "page page--dashboard" $ mdo
 pushAddress :: Maybe SessionKey -> JSM ()
 pushAddress k = setAddress History.pushState (queryWith k)
 
--- | El retraso aplicado en el campo: a la dirección, en su sitio y sin una entrada más en
--- «atrás» ('Common.Shown.delayQuery'), y al navegador ('Common.Shown.delayKey').
-rememberDelay :: Int -> JSM ()
-rememberDelay n = do
-  setAddress History.replaceState (delayQuery n)
-  writeStored delayKey (formatClock ClockCompact n)
+-- | El diferido elegido: el que está en vigor a la dirección, en su sitio y sin una entrada
+-- más en «atrás» ('Common.Shown.delayQuery'), y el número y el modo al navegador
+-- ('Common.Shown.delayKey', 'Common.Shown.delayModeKey').
+rememberDelay :: DelayChoice -> JSM ()
+rememberDelay c = do
+  setAddress History.replaceState (delayQuery (choiceDelay c))
+  writeStored delayKey (formatClock ClockCompact (dcSeconds c))
+  writeStored delayModeKey (storedMode (dcMode c))
 
 -- | Cambia la query de la dirección con @f@, sin recargar, con @write@:
 -- 'History.pushState' la añade al historial y 'History.replaceState' la cambia en su sitio.
@@ -313,11 +318,9 @@ headerToggle = do
   pure (domEvent Click e)
 
 -- | La cabecera: título, conmutación de layouts, el modo edición, la mezcla de las dos
--- tintas de cada curva y el retraso del directo, que se pliegan __juntos__ (2026-09-07).
--- Devuelve el layout activo, el retraso en segundos, la mezcla y si se está editando,
--- porque viven dentro; el retraso arranca en @initial@ y la mezcla en @initialBlend@.
--- @chosenNow@ dice si hay una sesión elegida, a la que el
--- retraso no se aplica ('delayField'). @atFactoryNow@ y @movedNow@ dicen si el layout que se
+-- tintas de cada curva, que se pliegan __juntos__ (2026-09-07).
+-- Devuelve el layout activo, la mezcla y si se está editando, porque viven dentro; la
+-- mezcla arranca en @initialBlend@. @atFactoryNow@ y @movedNow@ dicen si el layout que se
 -- ve ya es el de fábrica y si algo cambió desde que se entró en la edición, para que
 -- «Restablecer» y «Cancelar» no pregunten en balde; @countsNow@, cuántos grupos y emparejados
 -- tiene, para que «Restablecer» diga cuántos quita; @cardsNow@, sus tarjetas, para que «+ Widget ▾»
@@ -329,17 +332,16 @@ headerToggle = do
 -- desplegara. Con 'elDynClass' el DOM se queda montado y solo cambia si se pinta;
 -- por lo mismo, plegarla no saca de la edición.
 dashboardHeader :: MonadWidget t m
-                => Int -> Blend -> Dynamic t Bool -> Dynamic t Bool -> (Layout -> Bool) -> Dynamic t Bool
+                => Blend -> Dynamic t Bool -> (Layout -> Bool) -> Dynamic t Bool
                 -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
-                -> m (Dynamic t Layout, Dynamic t Int, Dynamic t Blend, Edit t)
-dashboardHeader initial initialBlend chosenNow openDyn unfit atFactoryNow movedNow countsNow cardsNow =
+                -> m (Dynamic t Layout, Dynamic t Blend, Edit t)
+dashboardHeader initialBlend openDyn unfit atFactoryNow movedNow countsNow cardsNow =
   elDynClass "div" (headerClass <$> openDyn) $ do
     el "h1" $ text "F1 Functional Dashboard"
     divClass "dashboard-header__controls" $ do
       (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow
-      (blend, delay) <- divClass "dashboard-header__options" $
-        (,) <$> blendField initialBlend <*> delayField initial chosenNow
-      pure (active, delay, blend, edit)
+      blend <- divClass "dashboard-header__options" $ blendField initialBlend
+      pure (active, blend, edit)
   where
     headerClass open
       | open      = "dashboard-header"
@@ -359,31 +361,27 @@ blendField initial = elClass "label" "blend-field" $ do
     elAttr "option" ("value" =: blendKey b) $ text (blendLabel b)
   pure (fromMaybe initial . blendFromKey <$> _selectElement_value sel)
 
--- | El campo del retraso, en @m:ss@. Lo tecleado se aplica __al pulsar Enter o al
--- salir del campo__, nunca tecla a tecla: camino de @0:41@ se pasa por @0@, que
--- quitaría el retraso. Lo que se aplica es lo que hay en la caja en ese momento, leído del
--- elemento. Lo que no vale ('Common.Shown.readDelay') no cambia nada, y al aplicarse el
--- campo vuelve a escribir el retraso vigente.
---
--- Con una sesión elegida (@chosen@) se atenúa y dice «(solo para el directo)»: el retraso
--- se le aplica solo al directo, y se puede seguir cambiando (2026-11-13 (n), 11b).
-delayField :: MonadWidget t m => Int -> Dynamic t Bool -> m (Dynamic t Int)
-delayField initial chosen = elDynClass "label" (fieldClass <$> chosen) $ mdo
-  elClass "span" "delay-field__label" $ text "Diferido"
-  input <- inputElement $
-    def
-      & inputElementConfig_initialValue .~ formatClock ClockCompact initial
-      & inputElementConfig_setValue     .~ (formatClock ClockCompact <$> applied)
-      & initialAttributes               .~ ("class" =: "delay-field__input" <> "size" =: "5")
-  elDynAttr "span" (noteAttrs <$> chosen) $ text "(solo para el directo)"
-  let committed = leftmost [() <$ ffilter (== 13) (domEvent Keypress input), domEvent Blur input]
-  typed <- performEvent (liftJSM (Input.getValue (_inputElement_raw input)) <$ committed)
-  let applied = attachWith (\old t -> fromMaybe old (readDelay t)) (current delay) typed
-  delay <- holdDyn initial applied
-  pure delay
+-- | El control Directo/Diferido de la banda, que arranca en @initial@: un clic cambia de
+-- modo en toda la página (2026-12-02 (t)); el número se ve siempre y se recuerda. Pulsar
+-- el modo ya marcado no cambia nada.
+delaySwitch :: MonadWidget t m => DelayChoice -> m (Dynamic t DelayChoice)
+delaySwitch initial =
+  elAttr "span" ("class" =: "delay-switch" <> "role" =: "group" <> "aria-label" =: "Directo o diferido"
+                   <> "title" =: "Un clic cambia toda la página") $ mdo
+    choice <- holdUniqDyn =<< foldDyn (\m c -> c {dcMode = m}) initial picked
+    (liveBtn, _) <- elDynAttr' "button" (btnAttrs DelayLive <$> choice) $ do
+      elClass "span" "delay-switch__dot" blank
+      text "Directo"
+    (deferredBtn, _) <- elDynAttr' "button" (btnAttrs DelayDeferred <$> choice) $ do
+      text "Diferido "
+      elClass "span" "delay-switch__num" $
+        dynText (formatClock ClockCompact . dcSeconds <$> choice)
+    let picked = leftmost [DelayLive <$ domEvent Click liveBtn, DelayDeferred <$ domEvent Click deferredBtn]
+    pure choice
   where
-    fieldClass c = T.unwords (["delay-field"] <> ["delay-field--idle" | c])
-    noteAttrs c  = "class" =: "delay-field__note" <> (if c then mempty else "hidden" =: "")
+    btnAttrs m c =
+      "type" =: "button"
+        <> "class" =: T.unwords (["delay-switch__btn"] <> ["delay-switch__btn--on" | dcMode c == m])
 
 -- | La banda que dice __de qué sesión__ habla la página, y no una tarjeta
 -- (2026-09-15 (h)).
@@ -419,12 +417,16 @@ delayField initial chosen = elDynClass "label" (fieldClass <$> chosen) $ mdo
 -- Tras el estado, el tiempo de la pista ('Widgets.Weather.weatherBand') de la sesión que
 -- pide «Tiempo» (@fetched@, 'Common.Session.fetchedSession') con su directo y su diferido
 -- (@fetchedLive@).
+--
+-- Antes de «Ver como barra», el control Directo/Diferido ('delaySwitch'), que arranca en
+-- @initial@; se devuelve con la sesión elegida.
 sessionBand :: MonadWidget t m
-            => Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int -> Dynamic t [SeasonRace]
-            -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
+            => DelayChoice -> Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int
+            -> Dynamic t [SeasonRace] -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
             -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int)
-            -> Dynamic t (Maybe SessionKey) -> LiveView t -> m (Event t (Maybe SessionKey))
-sessionBand openDyn session instant season liveKey live poll lag fetched fetchedLive = mdo
+            -> Dynamic t (Maybe SessionKey) -> LiveView t
+            -> m (Event t (Maybe SessionKey), Dynamic t DelayChoice)
+sessionBand initial openDyn session instant season liveKey live poll lag fetched fetchedLive = mdo
   tick    <- tickLossyFromPostBuildTime 1
   day     <- localTimeOfDay tick
   let arrived = sessionOf <$> ffilter (isJust . landed) (updated poll)
@@ -445,7 +447,7 @@ sessionBand openDyn session instant season liveKey live poll lag fetched fetched
   let laps = (siLaps =<<) . sessionOf <$> poll
       restartText = (\d -> fmap (countdownText d)) <$> day <*> restart
   asCard  <- toggle True lookClick
-  (lookClick, picked) <- elDynClass "div" (bandClass <$> openDyn <*> asCard) $ do
+  (lookClick, picked, choice) <- elDynClass "div" (bandClass <$> openDyn <*> asCard) $ do
     p <- sessionPicker session instant season liveKey title
     elDynAttr "span" (missingAttrs <$> missing) $ dynText missing
     sessionState reading track restartText (keptStale <$> kept) age
@@ -461,9 +463,10 @@ sessionBand openDyn session instant season liveKey live poll lag fetched fetched
         dynText (fromMaybe "" <$> aside)
       (b, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "session-band__back") $ text "Volver"
       pure (domEvent Click b)
+    c <- delaySwitch initial
     l <- lookSwitch asCard
-    pure (l, leftmost [p, Nothing <$ back])
-  pure picked
+    pure (l, leftmost [p, Nothing <$ back], c)
+  pure (picked, choice)
   where
     shownUnless cls hide = "class" =: cls <> (if hide then "hidden" =: "" else mempty)
 
