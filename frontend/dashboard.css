@@ -611,6 +611,10 @@ body {
   margin-right: var(--sp-3);
 }
 
+.delay-switch--idle {
+  opacity: .45;
+}
+
 .delay-switch__btn {
   font: inherit;
   color: var(--c-muted);

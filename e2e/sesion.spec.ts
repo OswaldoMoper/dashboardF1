@@ -46,6 +46,8 @@ test('con una sesión elegida el Diferido no se le aplica: se enseña al momento
   await answerSession(page);
   await page.goto('/?sesion=2026-20-R');
   await expect(page.locator('.delay-switch__btn--on')).toHaveText('Diferido 0:41');
+  await expect(page.locator('.delay-switch')).toHaveClass(/delay-switch--idle/);
+  await expect(page.locator('.delay-switch')).toHaveAttribute('title', 'La sesión terminó: no hay directo que diferir');
   await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing tbody tr')).toHaveCount(22, { timeout: 8000 });
 });
 
@@ -56,6 +58,7 @@ test('sin ?sesion=, ninguna petición de datos lleva sesión', async ({ page }) 
   await expect.poll(() => seen).toContain('/api/live');
   await expect.poll(() => seen).toContain('/api/historical');
   expect(seen.filter((r) => r.includes('session='))).toEqual([]);
+  await expect(page.locator('.delay-switch')).toHaveClass(/delay-switch--idle/);
 });
 
 test('con una sesión elegida, Tyre Strategy pinta los stints aunque la tabla no venga del feed', async ({ page }) => {
@@ -290,6 +293,20 @@ test('la elegida que rueda se ve con el diferido: en espera con la cuenta del di
   await page.goto('/?retraso=1:00&sesion=2026-21-R');
   await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing p.status'))
     .toHaveText(/^En espera · diferido 1:00 · empieza en \d+ s$/);
+});
+
+test('con una sesión rodando el control Directo/Diferido no está atenuado, y tampoco con la que rueda elegida', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  const control = page.locator('.delay-switch');
+  await page.goto('/?retraso=0');
+  await expect(control).not.toHaveClass(/delay-switch--idle/);
+  await expect(control).toHaveAttribute('title', 'Un clic cambia toda la página');
+  await page.goto('/?retraso=0&sesion=2026-21-R');
+  await expect(control).not.toHaveClass(/delay-switch--idle/);
+  await expect(control).toHaveAttribute('title', 'Un clic cambia toda la página');
 });
 
 test('la elegida que no rueda se ve sin diferido', async ({ page }) => {

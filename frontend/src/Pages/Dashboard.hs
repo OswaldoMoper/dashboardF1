@@ -58,7 +58,8 @@ import           Common.Session                (SeasonRace (..),
                                                 SeasonSession (..),
                                                 SessionKey (..),
                                                 SessionPick (..),
-                                                chosenDelay, fetchedSession,
+                                                chosenDelay, deferrable,
+                                                fetchedSession,
                                                 latestStartedKey, queryWith,
                                                 renderSessionKey, rollingKey,
                                                 selectorLabel,
@@ -234,7 +235,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     fetched <- holdUniqDyn (fetchedSession <$> session <*> liveKey)
     let shown       = shownView session delayed chosenV
         fetchedLive = shownView fetched delayed chosenV
-    (p, choice) <- sessionBand initial openDyn session now season liveKey (lvPoll delayed) (lvPoll shown)
+    (p, choice) <- sessionBand initial openDyn (deferrable <$> session <*> rolling) session now season liveKey (lvPoll delayed) (lvPoll shown)
                      (lvAge shown) fetched fetchedLive
     pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
   layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
@@ -366,10 +367,13 @@ blendField initial = elClass "label" "blend-field" $ do
 -- | El control Directo/Diferido de la banda, que arranca en @initial@: un clic cambia de
 -- modo en toda la página (2026-12-02 (t)); el número se ve siempre y se recuerda. Pulsar
 -- el modo ya marcado no cambia nada.
-delaySwitch :: MonadWidget t m => DelayChoice -> m (Dynamic t DelayChoice)
-delaySwitch initial =
-  elAttr "span" ("class" =: "delay-switch" <> "role" =: "group" <> "aria-label" =: "Directo o diferido"
-                   <> "title" =: "Un clic cambia toda la página") $ mdo
+--
+-- @canDefer@ dice si hay directo que diferir. Sin él el control se atenúa y lo explica en
+-- su @title@, pero sigue marcando el modo vigente y los clics siguen cambiándolo: se
+-- guarda y se aplica en cuanto hay directo.
+delaySwitch :: MonadWidget t m => Dynamic t Bool -> DelayChoice -> m (Dynamic t DelayChoice)
+delaySwitch canDefer initial =
+  elDynAttr "span" (switchAttrs <$> canDefer) $ mdo
     choice <- holdUniqDyn =<< foldDyn (\m c -> c {dcMode = m}) initial picked
     (liveBtn, _) <- elDynAttr' "button" (btnAttrs DelayLive <$> choice) $ do
       elClass "span" "delay-switch__dot" blank
@@ -381,6 +385,11 @@ delaySwitch initial =
     let picked = leftmost [DelayLive <$ domEvent Click liveBtn, DelayDeferred <$ domEvent Click deferredBtn]
     pure choice
   where
+    switchAttrs ok =
+      "class" =: T.unwords (["delay-switch"] <> ["delay-switch--idle" | not ok])
+        <> "role" =: "group" <> "aria-label" =: "Directo o diferido"
+        <> "title" =: (if ok then "Un clic cambia toda la página"
+                       else "La sesión terminó: no hay directo que diferir")
     btnAttrs m c =
       "type" =: "button"
         <> "class" =: T.unwords (["delay-switch__btn"] <> ["delay-switch__btn--on" | dcMode c == m])
@@ -421,14 +430,14 @@ delaySwitch initial =
 -- (@fetchedLive@).
 --
 -- Antes de «Ver como barra», el control Directo/Diferido ('delaySwitch'), que arranca en
--- @initial@; se devuelve con la sesión elegida.
+-- @initial@ y se atenúa si @canDefer@ es falso; se devuelve con la sesión elegida.
 sessionBand :: MonadWidget t m
-            => DelayChoice -> Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int
+            => DelayChoice -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t (Maybe SessionKey) -> Dynamic t Int
             -> Dynamic t [SeasonRace] -> Dynamic t (Maybe SessionKey) -> Dynamic t (Poll (Sourced LiveTable))
             -> Dynamic t (Poll (Sourced LiveTable)) -> Dynamic t (Maybe Int)
             -> Dynamic t (Maybe SessionKey) -> LiveView t
             -> m (Event t (Maybe SessionKey), Dynamic t DelayChoice)
-sessionBand initial openDyn session instant season liveKey live poll lag fetched fetchedLive = mdo
+sessionBand initial openDyn canDefer session instant season liveKey live poll lag fetched fetchedLive = mdo
   tick    <- tickLossyFromPostBuildTime 1
   day     <- localTimeOfDay tick
   let arrived = sessionOf <$> ffilter (isJust . landed) (updated poll)
@@ -465,7 +474,7 @@ sessionBand initial openDyn session instant season liveKey live poll lag fetched
         dynText (fromMaybe "" <$> aside)
       (b, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "session-band__back") $ text "Volver"
       pure (domEvent Click b)
-    c <- delaySwitch initial
+    c <- delaySwitch canDefer initial
     l <- lookSwitch asCard
     pure (l, leftmost [p, Nothing <$ back], c)
   pure (picked, choice)
