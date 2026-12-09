@@ -39,16 +39,18 @@ data WeatherView
   = Loading
   | Broken
   | NoReadings               -- ^ La sesión no tiene ninguna hasta el corte.
+  | Waiting Text             -- ^ Con diferido, mientras la página no tiene historia ni nada hasta el corte.
   | Readings [Weather]       -- ^ Las que se enseñan ('Common.Weather.shownReadings'); nunca vacía.
   deriving (Eq, Show)
 
 -- | Lo que se enseña con ese corte ('Widgets.Fetched.Helper.delayCutoff') de lo que llegó
--- de @GET \/api\/weather@.
-weatherViewOf :: Maybe Int -> Fetched [Weather] -> WeatherView
-weatherViewOf _ Pending = Loading
-weatherViewOf _ Failed  = Broken
-weatherViewOf cutoff (Got xs) = case shownReadings cutoff xs of
-  [] -> NoReadings
+-- de @GET \/api\/weather@. @wait@ es el aviso de la espera del diferido: con él, lo que
+-- sería 'NoReadings' es 'Waiting'.
+weatherViewOf :: Maybe Int -> Maybe Text -> Fetched [Weather] -> WeatherView
+weatherViewOf _ _ Pending = Loading
+weatherViewOf _ _ Failed  = Broken
+weatherViewOf cutoff wait (Got xs) = case shownReadings cutoff xs of
+  [] -> maybe NoReadings Waiting wait
   ws -> Readings ws
 
 -- | Las lecturas que se enseñan; ninguna mientras carga, si falló o si no hay.

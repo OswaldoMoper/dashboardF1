@@ -750,20 +750,34 @@ raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
       every       = Set.fromList [minBound .. maxBound]
 
   it "raceControlViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
-    RC.raceControlViewOf every Nothing F.Pending `shouldBe` RC.Loading
-    RC.raceControlViewOf every Nothing F.Failed `shouldBe` RC.Broken
+    RC.raceControlViewOf every Nothing Nothing F.Pending `shouldBe` RC.Loading
+    RC.raceControlViewOf every Nothing Nothing F.Failed `shouldBe` RC.Broken
 
   it "raceControlViewOf: ninguno en la sesión, o ninguno hasta el corte, es NoMessages" $ do
-    RC.raceControlViewOf every Nothing (F.Got []) `shouldBe` RC.NoMessages
-    RC.raceControlViewOf every (Just 9) (F.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
+    RC.raceControlViewOf every Nothing Nothing (F.Got []) `shouldBe` RC.NoMessages
+    RC.raceControlViewOf every (Just 9) Nothing (F.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
 
   it "raceControlViewOf: los hay pero ninguno de los tipos elegidos es AllHidden, no NoMessages" $
-    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing (F.Got [sector 10])
+    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing Nothing (F.Got [sector 10])
       `shouldBe` RC.AllHidden
 
   it "raceControlViewOf: lo más nuevo arriba, hasta el corte incluido" $
-    RC.raceControlViewOf every (Just 20) (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
+    RC.raceControlViewOf every (Just 20) Nothing (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
       `shouldBe` RC.Messages [msg 20 "B", msg 10 "A"]
+
+  it "raceControlViewOf: con aviso de espera y nada hasta el corte, Waiting" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [])
+      `shouldBe` RC.Waiting "En espera"
+
+  it "raceControlViewOf: con aviso de espera pero avisos hasta el corte, se enseñan" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [msg 90 "A"])
+      `shouldBe` RC.Messages [msg 90 "A"]
+
+  it "raceControlViewOf: con aviso de espera y sin llegar nada, Loading" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") F.Pending `shouldBe` RC.Loading
+
+  it "raceControlViewOf: sin aviso de espera y nada, NoMessages" $
+    RC.raceControlViewOf every (Just 100) Nothing (F.Got []) `shouldBe` RC.NoMessages
 
 radioSpec :: Spec
 radioSpec = describe "Widgets.Radio.Helper" $ do
@@ -814,20 +828,33 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
       humidity    = Plot "Humedad" "%" [GaugeHumidity]
 
   it "weatherViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
-    W.weatherViewOf Nothing F.Pending `shouldBe` W.Loading
-    W.weatherViewOf Nothing F.Failed `shouldBe` W.Broken
+    W.weatherViewOf Nothing Nothing F.Pending `shouldBe` W.Loading
+    W.weatherViewOf Nothing Nothing F.Failed `shouldBe` W.Broken
 
   it "weatherViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoReadings" $ do
-    W.weatherViewOf Nothing (F.Got []) `shouldBe` W.NoReadings
-    W.weatherViewOf (Just 9) (F.Got [at 10]) `shouldBe` W.NoReadings
+    W.weatherViewOf Nothing Nothing (F.Got []) `shouldBe` W.NoReadings
+    W.weatherViewOf (Just 9) Nothing (F.Got [at 10]) `shouldBe` W.NoReadings
+
+  it "weatherViewOf: con aviso de espera y nada hasta el corte, Waiting" $
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got []) `shouldBe` W.Waiting "En espera"
+
+  it "weatherViewOf: con aviso de espera pero lecturas hasta el corte, se enseñan" $
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got [at 90])
+      `shouldBe` W.Readings [at 90 `withTrack` Just 30]
+
+  it "weatherViewOf: con aviso de espera y sin llegar nada, Loading" $
+    W.weatherViewOf (Just 100) (Just "En espera") F.Pending `shouldBe` W.Loading
+
+  it "weatherViewOf: sin aviso de espera y nada, NoReadings" $
+    W.weatherViewOf (Just 100) Nothing (F.Got []) `shouldBe` W.NoReadings
 
   it "weatherViewOf: hasta el corte incluido, de la más vieja a la más nueva y sin las falsas" $
-    W.weatherViewOf (Just 30) (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
+    W.weatherViewOf (Just 30) Nothing (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
       `shouldBe` W.Readings [(at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20 `withTrack` Nothing, at 30 `withTrack` Just 30]
 
   it "readingsOf: las que se enseñan; cargando, con fallo o sin ninguna, nada" $ do
     W.readingsOf (W.Readings [at 10, at 20]) `shouldBe` [at 10, at 20]
-    map W.readingsOf [W.Loading, W.Broken, W.NoReadings] `shouldBe` [[], [], []]
+    map W.readingsOf [W.Loading, W.Broken, W.NoReadings, W.Waiting "En espera"] `shouldBe` [[], [], [], []]
 
   it "newestAt: la hora más nueva que llegó; sin ninguna, nada" $ do
     W.newestAt (F.Got [at 20, at 40, at 30]) `shouldBe` Just 40

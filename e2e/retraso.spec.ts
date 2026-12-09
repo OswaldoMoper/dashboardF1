@@ -93,3 +93,18 @@ test('con la sesión acabada hace más que el diferido, la cuenta se dice al mom
   await waitingLive(page, 120);
   await expect(page.locator('.session-band__next')).toContainText(/Qualifying · en /);
 });
+
+test('con diferido y la página sin historia, avisos y tiempo esperan; en directo, dicen que no hay', async ({ page }) => {
+  await openDashboard(page);
+  await page.goto('/?retraso=41');
+  await page.getByRole('button', { name: 'Carrera', exact: true }).click();
+  const layer = '.canvas__layer:not(.canvas__layer--hidden)';
+  const waiting = /^En espera · diferido 0:41 · empieza en \d+ s$/;
+  await expect(page.locator(`${layer} .widget--race-control p.status`)).toHaveText(waiting);
+  await expect(page.locator(`${layer} .widget--weather p.status`)).toHaveText(waiting);
+
+  await page.goto('/?retraso=0');
+  await page.getByRole('button', { name: 'Carrera', exact: true }).click();
+  await expect(page.locator(`${layer} .widget--race-control p.status`)).toHaveText('Sin avisos en esta sesión.');
+  await expect(page.locator(`${layer} .widget--weather p.status`)).toHaveText('Sin datos del tiempo en esta sesión.');
+});
