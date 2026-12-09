@@ -71,7 +71,7 @@ import           Common.Shown                  (DelayChoice (..),
                                                 choiceOnOpen, delayFromUrl,
                                                 delayKey, delayModeKey,
                                                 delayQuery, keepLast,
-                                                keptNothing, landed,
+                                                keptNothing, landed, readDelay,
                                                 storedMode)
 import           Common.Types                  (BandFlag (..), BandPiece,
                                                 Countdown, Layout (..),
@@ -88,7 +88,8 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 pieceSeparator, pieceWord,
                                                 sessionTitle, shownClock,
                                                 shownNext, tickClock)
-import           Control.Monad                 (forM_, when)
+import           Control.Concurrent            (threadDelay)
+import           Control.Monad                 (forM_, mfilter, when)
 import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.IORef                    (IORef, newIORef, readIORef,
@@ -109,19 +110,22 @@ import qualified GHCJS.DOM.Element             as DOM (closest,
                                                        setAttribute)
 import qualified GHCJS.DOM.EventM              as DOM (event, mouseClientXY, on,
                                                        preventDefault, target)
-import qualified GHCJS.DOM.GlobalEventHandlers as DOM (click, keyDown, keyUp,
+import qualified GHCJS.DOM.GlobalEventHandlers as DOM (blur, click, keyDown, keyUp,
                                                        mouseDown, mouseMove,
                                                        mouseUp)
 import qualified GHCJS.DOM.History             as History (pushState,
                                                            replaceState)
+import qualified GHCJS.DOM.HTMLElement         as DOM (focus)
+import qualified GHCJS.DOM.HTMLInputElement    as Input (getValue, select)
 import qualified GHCJS.DOM.KeyboardEvent       as Key (getKey)
 import qualified GHCJS.DOM.Location            as Location (getHref,
                                                             getPathname,
                                                             getSearch)
 import qualified GHCJS.DOM.MouseEvent          as Mouse (getAltKey, getButton)
+import qualified GHCJS.DOM.Node                as Node (getIsConnected)
 import qualified GHCJS.DOM.ParentNode          as DOM (querySelector)
 import qualified GHCJS.DOM.Types               as DOM (Element (..),
-                                                       HTMLElement (..),
+                                                       HTMLElement (..), HTMLInputElement,
                                                        History, JSVal,
                                                        MouseEvent (..),
                                                        uncheckedCastTo)
@@ -371,20 +375,62 @@ blendField initial = elClass "label" "blend-field" $ do
 -- @canDefer@ dice si hay directo que diferir. Sin él el control se atenúa y lo explica en
 -- su @title@, pero sigue marcando el modo vigente y los clics siguen cambiándolo: se
 -- guarda y se aplica en cuanto hay directo.
+--
+-- El ✎ cambia el número (2026-12-02 (t) y (y)): el segundo segmento pasa a una caja con el
+-- número vigente, enfocada y seleccionada, y tras el grupo se dice qué hacen las teclas.
+-- Enter, o salir de la caja, aplica un número mayor que 0 y pasa a Diferido; Esc, 0 o lo
+-- que 'readDelay' no lea cierran la caja sin cambiar nada.
 delaySwitch :: MonadWidget t m => Dynamic t Bool -> DelayChoice -> m (Dynamic t DelayChoice)
-delaySwitch canDefer initial =
-  elDynAttr "span" (switchAttrs <$> canDefer) $ mdo
-    choice <- holdUniqDyn =<< foldDyn (\m c -> c {dcMode = m}) initial picked
+delaySwitch canDefer initial = mdo
+  choice  <- holdUniqDyn =<< foldDyn ($) initial
+               (leftmost [(\m c -> c {dcMode = m}) <$> picked, typed <$> fmapMaybe id closed])
+  editing <- holdDyn False (leftmost [True <$ editClicks, False <$ closed])
+  (picked, editClicks, closed) <- elDynAttr "span" (switchAttrs <$> canDefer) $ do
     (liveBtn, _) <- elDynAttr' "button" (btnAttrs DelayLive <$> choice) $ do
       elClass "span" "delay-switch__dot" blank
       text "Directo"
-    (deferredBtn, _) <- elDynAttr' "button" (btnAttrs DelayDeferred <$> choice) $ do
-      text "Diferido "
-      elClass "span" "delay-switch__num" $
-        dynText (formatClock ClockCompact . dcSeconds <$> choice)
-    let picked = leftmost [DelayLive <$ domEvent Click liveBtn, DelayDeferred <$ domEvent Click deferredBtn]
-    pure choice
+    segs <- widgetHold (deferredSegment choice) (segment choice <$> updated editing)
+    let pick (d, _, _) = d
+        edit (_, e, _) = e
+        shut (_, _, s) = s
+    pure ( leftmost [DelayLive <$ domEvent Click liveBtn, DelayDeferred <$ switchDyn (pick <$> segs)]
+         , switchDyn (edit <$> segs)
+         , gate (current editing) (switchDyn (shut <$> segs)) )
+  dyn_ $ ffor editing $ \typing -> when typing $
+    elClass "span" "delay-switch__hint" $
+      dynText (("Enter aplica · Esc deja " <>) . number <$> choice)
+  pure choice
   where
+    number = formatClock ClockCompact . dcSeconds
+    typed n c = c {dcMode = DelayDeferred, dcSeconds = n}
+    segment choice typing = if typing then delayEditor choice else deferredSegment choice
+    deferredSegment choice = do
+      (btn, _) <- elDynAttr' "button" (btnAttrs DelayDeferred <$> choice) $ do
+        text "Diferido "
+        elClass "span" "delay-switch__num" $ dynText (number <$> choice)
+      (pen, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "delay-switch__btn delay-switch__edit"
+                                      <> "title" =: "Cambiar el diferido") $ text "✎"
+      pure (domEvent Click btn, domEvent Click pen, never)
+    delayEditor choice = do
+      shown <- sample (current choice)
+      box <- elClass "span" "delay-switch__btn" $ do
+        text "Diferido "
+        inputElement $ def
+          & inputElementConfig_initialValue .~ number shown
+          & inputElementConfig_elementConfig . elementConfig_initialAttributes
+              .~ ("class" =: "delay-switch__input" <> "size" =: "5" <> "aria-label" =: "Diferido (m:ss)")
+      let raw = _inputElement_raw box
+      mounted <- delay 0 =<< getPostBuild
+      performEvent_ (liftJSM (focusWhenMounted raw) <$ mounted)
+      keys   <- wrapDomEvent raw (`DOM.on` DOM.keyDown) $ do
+                  k <- Key.getKey =<< DOM.event
+                  v <- Input.getValue raw
+                  pure (k :: Text, v)
+      leaves <- wrapDomEvent raw (`DOM.on` DOM.blur) (Input.getValue raw)
+      let positive = mfilter (> 0) . readDelay
+          enter    = snd <$> ffilter ((== "Enter") . fst) keys
+          escape   = ffilter ((== "Escape") . fst) keys
+      pure (never, never, leftmost [positive <$> enter, Nothing <$ escape, positive <$> leaves])
     switchAttrs ok =
       "class" =: T.unwords (["delay-switch"] <> ["delay-switch--idle" | not ok])
         <> "role" =: "group" <> "aria-label" =: "Directo o diferido"
@@ -393,6 +439,17 @@ delaySwitch canDefer initial =
     btnAttrs m c =
       "type" =: "button"
         <> "class" =: T.unwords (["delay-switch__btn"] <> ["delay-switch__btn--on" | dcMode c == m])
+
+-- | Enfoca la caja y selecciona su texto en cuanto está en la página; si en medio segundo
+-- no llega a estarlo, no hace nada.
+focusWhenMounted :: DOM.HTMLInputElement -> JSM ()
+focusWhenMounted box = go (50 :: Int)
+  where
+    go n = do
+      mounted <- Node.getIsConnected box
+      if mounted
+        then DOM.focus box >> Input.select box
+        else when (n > 0) (liftIO (threadDelay 10000) >> go (n - 1))
 
 -- | La banda que dice __de qué sesión__ habla la página, y no una tarjeta
 -- (2026-09-15 (h)).

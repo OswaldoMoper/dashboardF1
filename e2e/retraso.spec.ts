@@ -23,6 +23,51 @@ test('el diferido de la dirección manda al abrir y no se guarda', async ({ page
   await expect(page).toHaveURL(/\/\?retraso=0$/);
 });
 
+// El ✎ abre la caja con el número vigente; Enter aplica un número mayor que 0 y pasa a
+// Diferido; Esc, 0 y lo que no se lee no cambian nada.
+test('el lápiz cambia el número: Enter aplica, Esc y lo que no vale no', async ({ page }) => {
+  await openDashboard(page);
+  const on = page.locator('.delay-switch__btn--on');
+  const pen = page.locator('.delay-switch__edit');
+  const box = page.locator('.delay-switch__input');
+
+  await pen.click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue('0:41');
+  await box.fill('2:00');
+  await box.press('Enter');
+  await expect(on).toHaveText('Diferido 2:00');
+  await expect(page).toHaveURL(/\/\?retraso=2:00$/);
+
+  await page.goto('/');
+  await expect(on).toHaveText('Diferido 2:00');
+
+  await pen.click();
+  await box.fill('1:00');
+  await box.press('Escape');
+  await expect(box).toHaveCount(0);
+  await expect(on).toHaveText('Diferido 2:00');
+
+  await pen.click();
+  await box.fill('abc');
+  await box.press('Enter');
+  await expect(box).toHaveCount(0);
+  await expect(on).toHaveText('Diferido 2:00');
+
+  await pen.click();
+  await box.fill('0');
+  await box.press('Enter');
+  await expect(box).toHaveCount(0);
+  await expect(on).toHaveText('Diferido 2:00');
+
+  await page.locator('.delay-switch__btn', { hasText: 'Directo' }).click();
+  await expect(on).toHaveText('Directo');
+  await pen.click();
+  await box.fill('1:30');
+  await box.press('Enter');
+  await expect(on).toHaveText('Diferido 1:30');
+});
+
 // El directo en espera tras acabar la P3, con `/api/live` servido por la prueba.
 async function waitingLive(page: Page, endedAgo: number): Promise<void> {
   await openDashboard(page);
