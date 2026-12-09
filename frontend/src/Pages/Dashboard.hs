@@ -7,10 +7,10 @@
 -- La pantalla no monta widgets hardcodeados: se **deriva de un 'Layout'**
 -- ('Common.Types'). 'renderWidget' despacha por
 -- 'widgetType' a los widgets existentes ('liveTimingWidget' \/ 'comparisonWidget' \/ …) y
--- da un placeholder para los tipos aún no implementados. Cuatro botones conmutan entre
--- cuatro 'Layout' fijos ('raceOverview' \/ 'qualy' \/ 'strategy' \/ 'race') sosteniendo un
--- @Dynamic t Layout@; todos se montan una vez, cada uno en su capa, y los inactivos se ocultan
--- ('layer'). Único consumidor de
+-- da un placeholder para los tipos aún no implementados. Una pestaña por layout de la lista
+-- guardada ('Common.OwnLayouts.readOwnLayouts') conmuta entre ellos sosteniendo el id del
+-- activo; todos se montan una vez, cada uno en su capa y en el orden de las pestañas, y los
+-- inactivos se ocultan ('layer'). Único consumidor de
 -- 'Layout'\/'WidgetConfig'\/'WidgetType'\/'WidgetParams'\/'WidgetId'.
 --
 -- __Desde el 2026-09-07 el layout coloca de verdad.__ Hasta entonces los widgets
@@ -36,8 +36,6 @@ import           Common.Carry                 (Board (..), Carry (..),
                                                 Scene (..), boardOf, scene,
                                                 stepBoard)
 import           Common.ComparisonCard         (CardControl, defaultControl)
-import           Common.FixedLayouts           (qualy, race, raceOverview,
-                                                strategy)
 import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
 import           Common.Highlight              (shortcutFromStored, shortcutKey,
@@ -45,6 +43,8 @@ import           Common.Highlight              (shortcutFromStored, shortcutKey,
 import           Common.Layout                 (catalog, firstHole, slotStyle,
                                                 widgetTypeLabel)
 import           Common.Origin                 (Sourced (..))
+import           Common.OwnLayouts             (OwnLayout (..), layoutsKey,
+                                                ownLayout, readOwnLayouts)
 import           Common.Pair                   (CardPair (..), Junction (..),
                                                 alignColumns,
                                                 keepPaired)
@@ -75,7 +75,8 @@ import           Common.Shown                  (DelayChoice (..),
                                                 storedMode)
 import           Common.Types                  (BandFlag (..), BandPiece,
                                                 Countdown, Layout (..),
-                                                LiveTable (..), SessionClock,
+                                                LayoutId, LiveTable (..),
+                                                SessionClock,
                                                 SessionInfo (..),
                                                 StateReading (..),
                                                 TrackCondition, UpNext (..),
@@ -89,7 +90,7 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 sessionTitle, shownClock,
                                                 shownNext, tickClock)
 import           Control.Concurrent            (threadDelay)
-import           Control.Monad                 (forM_, mfilter, when)
+import           Control.Monad                 (forM_, join, mfilter, when)
 import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.IORef                    (IORef, newIORef, readIORef,
@@ -163,8 +164,13 @@ import           Widgets.TyreStrategy          (tyreStrategyWidget)
 import           Widgets.Weather               (weatherBand, weatherWidget)
 
 -- | Pantalla del dashboard: la cabecera —título y conmutación de layouts—, la
--- __banda de sesión__ y el __lienzo__ con los dos layouts, cada widget en su
+-- __banda de sesión__ y el __lienzo__ con los layouts de la lista, cada widget en su
 -- rectángulo; solo se ve el activo.
+--
+-- __La lista sale de lo guardado__ ('Common.OwnLayouts.layoutsKey', sin ella las cuatro de
+-- fábrica) y aquí no se escribe. Cada layout es una capa con la clave @(orden, id)@, así que
+-- las capas van en el orden de las pestañas; cada una lee lo suyo al montarse. Que lo
+-- guardado de un layout no encajara se mira una vez al abrir, para los asteriscos.
 --
 -- __Los tres son hermanos, y el lienzo no lleva encabezado dentro__: los widgets se
 -- colocan desde la esquina de arriba de su contenedor, así que cualquier cosa en
@@ -180,8 +186,8 @@ import           Widgets.Weather               (weatherBand, weatherWidget)
 -- es lo que alimenta su estado, y no por dónde salga en pantalla.
 --
 -- __El refresco del directo lo monta la página y no la tarjeta__ ('Widgets.Live.livePoll'):
--- los dos layouts están montados a la vez y los dos llevan Live Timing, así que una
--- petición por tarjeta saldría dos veces. Así comparten una sola.
+-- las capas están montadas a la vez y varias llevan Live Timing, así que una
+-- petición por tarjeta saldría varias veces. Así comparten una sola.
 --
 -- __Es 'mdo' porque la cabecera lee de las capas__: «Restablecer» necesita saber si la
 -- capa que se ve ya es la de fábrica, y «Cancelar» si alguna cambió desde que se entró
@@ -218,8 +224,11 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     performEvent_ (liftJSM (setAddress History.replaceState (delayQuery (choiceDelay initial))) <$ pb)
   poll        <- livePoll
   chosenP     <- chosenPoll session
-  restored    <- mapM (\l -> (,) l <$> liftJSM (readSaved l)) [raceOverview, qualy, strategy, race]
-  let unfit l = lookup l restored == Just Unfit
+  owned       <- readOwnLayouts <$> liftJSM (readStored layoutsKey)
+  atOpen      <- mapM (\l -> (,) (layoutId l) <$> liftJSM (readSaved l)) (mapMaybe ownLayout owned)
+  let unfit i = lookup i atOpen == Just Unfit
+      keyed os = [((n, ownId o), o) | (n, o) <- zip [0 :: Int ..] os]
+      layouts  = constDyn (Map.fromList (keyed owned))
   asked       <- fetchJson (seasonPath <$ pb)
   season      <- holdDyn [] (fromMaybe [] <$> asked)
   start       <- liftIO getCurrentTime
@@ -227,7 +236,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   now         <- holdDyn (seconds start) (seconds . _tickInfo_lastUTC <$> minute)
   (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ mdo
     (active, blendNow, editing) <-
-      dashboardHeader (blendOnOpen savedBlend) openDyn unfit shownAtFactory anyMoved shownCounts activeCards
+      dashboardHeader (blendOnOpen savedBlend) openDyn (Map.elems <$> layouts) unfit shownAtFactory anyMoved shownCounts activeCards
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
     delay   <- holdDyn (choiceDelay initial) (choiceDelay <$> updated choice)
     performEvent_ (liftJSM . rememberDelay <$> updated choice)
@@ -242,17 +251,25 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     (p, choice) <- sessionBand initial openDyn (deferrable <$> session <*> rolling) session now season liveKey (lvPoll delayed) (lvPoll shown)
                      (lvAge shown) fetched fetchedLive
     pure (active, shown, (fetched, fetchedLive), editing, p, blendNow)
-  layers <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
-    mapM (\(l, r) -> (,) (layoutId l) <$> layer blend session live polled layoutDyn edit shortcut l r) restored
-  shortcut    <- holdDyn (shortcutFromStored savedShort) (leftmost (map (layerShortcut . snd) layers))
+  mounted <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
+    listHoldWithKey (Map.fromList (keyed owned)) (keyChanges layouts) $ \_ o ->
+      case ownLayout o of
+        Nothing -> pure Nothing
+        Just l  -> do
+          r <- liftJSM (readSaved l)
+          Just <$> layer blend session live polled layoutDyn edit shortcut l r
+  let layers = Map.mapMaybe id <$> mounted
+  shortcut    <- holdDyn (shortcutFromStored savedShort)
+                   (switchDyn (leftmost . map layerShortcut . Map.elems <$> layers))
   performEvent_ (liftJSM . writeStored shortcutKey . storedShortcut <$> updated shortcut)
-  let ofActive none pick =
-        (\l vs -> fromMaybe none (lookup (layoutId l) vs))
-          <$> layoutDyn <*> traverse (\(i, out) -> (,) i <$> pick out) layers
+  let ofActive none pick = join $
+        (\a ls -> maybe (constDyn none) pick
+                    (listToMaybe [s | ((_, i), s) <- Map.toList ls, Just i == a]))
+          <$> layoutDyn <*> layers
       shownAtFactory  = ofActive True layerAtFactory
       shownCounts     = ofActive (0, 0) layerCounts
       activeCards     = ofActive [] layerCards
-      anyMoved = or <$> traverse (layerMoved . snd) layers
+      anyMoved = join (fmap or . traverse layerMoved . Map.elems <$> layers)
   pure ()
   where
     seconds :: UTCTime -> Int
@@ -335,18 +352,18 @@ headerToggle = do
 --
 -- __Se pliega con una clase y no desmontando__, y la diferencia importa: con
 -- 'dyn' el contenido se re-monta en cada cambio, así que 'layoutSwitcher'
--- perdería su @Dynamic t Layout@ y __volvería a 'raceOverview'__ cada vez que se
+-- perdería su layout activo y __volvería al primero__ cada vez que se
 -- desplegara. Con 'elDynClass' el DOM se queda montado y solo cambia si se pinta;
 -- por lo mismo, plegarla no saca de la edición.
 dashboardHeader :: MonadWidget t m
-                => Blend -> Dynamic t Bool -> (Layout -> Bool) -> Dynamic t Bool
+                => Blend -> Dynamic t Bool -> Dynamic t [OwnLayout] -> (LayoutId -> Bool) -> Dynamic t Bool
                 -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
-                -> m (Dynamic t Layout, Dynamic t Blend, Edit t)
-dashboardHeader initialBlend openDyn unfit atFactoryNow movedNow countsNow cardsNow =
+                -> m (Dynamic t (Maybe LayoutId), Dynamic t Blend, Edit t)
+dashboardHeader initialBlend openDyn owned unfit atFactoryNow movedNow countsNow cardsNow =
   elDynClass "div" (headerClass <$> openDyn) $ do
     el "h1" $ text "F1 Functional Dashboard"
     divClass "dashboard-header__controls" $ do
-      (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow
+      (active, edit) <- layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow
       blend <- divClass "dashboard-header__options" $ blendField initialBlend
       pure (active, blend, edit)
   where
@@ -821,10 +838,10 @@ sessionClock tick served = do
 -- restablecer, cancelar o terminar: solo devuelve cada atajo nuevo que piden sus tarjetas.
 layer :: MonadWidget t m
       => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
-      -> Dynamic t Layout -> Edit t -> Dynamic t [Text] -> Layout -> Restored
+      -> Dynamic t (Maybe LayoutId) -> Edit t -> Dynamic t [Text] -> Layout -> Restored
       -> m (LayerState t)
 layer blend session live polled layoutDyn edit shortcut l restored = mdo
-  active <- holdUniqDyn (((== layoutId l) . layoutId) <$> layoutDyn)
+  active <- holdUniqDyn ((== Just (layoutId l)) <$> layoutDyn)
   let revealed = () <$ ffilter id (updated active)
       held     = isJust . boardCarry <$> board
       factory  = factoryShown l
@@ -964,6 +981,7 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
     , layerCounts     = (\s -> (length (shownGroups s), length (shownPairs s))) <$> saved
     , layerShortcut   = toggled
     , layerCards      = onBoard
+    , layerShown      = saved
     }
   where
     -- Mientras se lleva un separador, las tarjetas siguen a la junta sin deslizarse.
@@ -1002,7 +1020,16 @@ data LayerState t = LayerState
     -- ^ El atajo para destacar tras cada sigla que se pulsa en sus tarjetas.
   , layerCards      :: Dynamic t [WidgetConfig]
     -- ^ Las tarjetas de su tablero.
+  , layerShown      :: Dynamic t Shown
+    -- ^ Lo que enseña, como se guardaría.
   }
+
+-- | Qué claves aparecen (@Just@) y cuáles desaparecen (@Nothing@) en cada cambio del mapa; una
+-- que sigue, aunque cambie su valor, no está. No dispara si ninguna aparece ni desaparece.
+keyChanges :: (Reflex t, Ord k) => Dynamic t (Map k v) -> Event t (Map k (Maybe v))
+keyChanges d = ffilter (not . Map.null) (attachWith changes (current d) (updated d))
+  where
+    changes olds news = Map.union (Nothing <$ Map.difference olds news) (Just <$> Map.difference news olds)
 
 -- | De dónde sale un layout al abrir la página, según lo guardado en el navegador. Si
 -- el navegador no deja leer, como si no hubiera nada guardado.
@@ -1218,40 +1245,40 @@ data Edit t = Edit
   , editAdd    :: Event t WidgetType
   }
 
--- | Barra de botones que conmutan entre los layouts fijos, con los del modo
+-- | Barra de pestañas, una por layout de @owned@ y en su orden, con los botones del modo
 -- edición a su derecha ('editToggle', 'addMenu', 'magnetToggle', y «Restablecer» y
--- «Cancelar» con 'confirmButton'). Sostiene el layout activo (arranca en 'raceOverview') y el
--- modo edición; cambiar de layout no saca de la edición. @unfit@ dice qué layouts
--- volvieron al de fábrica porque lo guardado no encajaba: cada uno lleva un
--- asterisco, y hay __una sola nota__ para todos, bajo el primero, abierta al cargar.
+-- «Cancelar» con 'confirmButton'). Sostiene el id del layout activo (arranca en el primero;
+-- 'Nothing' si no hay ninguno) y el modo edición; cambiar de layout no saca de la edición.
+-- @unfit@ dice qué layouts volvieron al de fábrica porque lo guardado no encajaba: cada uno
+-- lleva un asterisco, y hay __una sola nota__ para todos, bajo el primero de ellos, abierta al cargar.
 -- Pulsarla la cierra y pasar el ratón por un botón con asterisco la vuelve a
 -- enseñar; asteriscos y nota se quitan al entrar en edición y vuelven si se cancela.
 -- «Restablecer» pregunta si lo que se ve no es el de fábrica (@atFactoryNow@), y dice
 -- cuántos grupos quita y cuántos emparejados deshace (@countsNow@); «Cancelar», si algo cambió desde que se entró
 -- (@movedNow@). «+ Widget ▾» mira las tarjetas de la capa que se ve (@cardsNow@).
 layoutSwitcher :: MonadWidget t m
-               => (Layout -> Bool) -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
-               -> m (Dynamic t Layout, Edit t)
-layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow = divClass "layout-switcher" $ mdo
+               => Dynamic t [OwnLayout] -> (LayoutId -> Bool) -> Dynamic t Bool -> Dynamic t Bool
+               -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig]
+               -> m (Dynamic t (Maybe LayoutId), Edit t)
+layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow = divClass "layout-switcher" $ mdo
   let entering = () <$ ffilter id (updated editing)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
-  open  <- holdDyn True (False <$ leftmost [overviewClose, qualyClose, strategyClose, raceClose])
-  hover <- holdDyn False (leftmost [overviewHover, qualyHover, strategyHover, raceHover])
-  let shown = (&&) <$> noted <*> ((||) <$> open <*> hover)
-      names = [name | (l, name) <- [(raceOverview, "Race Overview"), (qualy, "Qualy"), (strategy, "Strategy"), (race, "Carrera")], unfit l]
-      holder = listToMaybe (filter unfit [raceOverview, qualy, strategy, race])
-      item l = layoutButton noted shown (unfit l) (holder == Just l) (unfitNote names)
-  (overviewClick, overviewHover, overviewClose) <- item raceOverview "Race Overview"
-  (qualyClick, qualyHover, qualyClose)          <- item qualy "Qualy"
-  (strategyClick, strategyHover, strategyClose) <- item strategy "Strategy"
-  (raceClick, raceHover, raceClose)             <- item race "Carrera"
-  active <- holdDyn raceOverview $ leftmost
-    [ raceOverview <$ overviewClick
-    , qualy        <$ qualyClick
-    , strategy     <$ strategyClick
-    , race         <$ raceClick
-    ]
+  open  <- holdDyn True (False <$ switchDyn (leftmost . map (\(_, _, x) -> x) . Map.elems <$> items))
+  hover <- holdDyn False (switchDyn (leftmost . map (\(_, h, _) -> h) . Map.elems <$> items))
+  let shown  = (&&) <$> noted <*> ((||) <$> open <*> hover)
+      names  = map ownName . filter (unfit . ownId) <$> owned
+      holder = listToMaybe . filter unfit . map ownId <$> owned
+      tabs   = (\os -> Map.fromList [((n, ownId o), o) | (n, o) <- zip [0 :: Int ..] os]) <$> owned
+      clicks = switchDyn (leftmost . map (\(c, _, _) -> c) . Map.elems <$> items)
+  tabs0 <- sample (current tabs)
+  items <- listHoldWithKey tabs0 (keyChanges tabs) $ \k@(_, i) o -> do
+    holds <- sample (current ((== Just i) <$> holder))
+    note  <- sample (current (unfitNote <$> names))
+    (c, h, x) <- layoutButton noted shown (unfit i) holds note (ownName . fromMaybe o . Map.lookup k <$> tabs)
+    pure (i <$ c, h, x)
+  first  <- sample (current (listToMaybe . map ownId <$> owned))
+  active <- holdDyn first (Just <$> clicks)
   (editing, finish) <- editToggle cancel
   add    <- addMenu editing cardsNow
   magnet <- magnetToggle editing cancel
@@ -1267,11 +1294,11 @@ layoutSwitcher unfit atFactoryNow movedNow countsNow cardsNow = divClass "layout
 -- @shown@. Devuelve el clic, si el ratón entra o sale del botón con asterisco, y el
 -- clic en la nota.
 layoutButton :: MonadWidget t m
-             => Dynamic t Bool -> Dynamic t Bool -> Bool -> Bool -> T.Text -> T.Text
+             => Dynamic t Bool -> Dynamic t Bool -> Bool -> Bool -> T.Text -> Dynamic t T.Text
              -> m (Event t (), Event t Bool, Event t ())
 layoutButton noted shown unfit holds note label = elClass "span" "layout-switcher__item" $ do
   let marked = (&& unfit) <$> noted
-  (b, _) <- elDynClass' "button" (buttonClass <$> marked) $ dynText (buttonLabel <$> marked)
+  (b, _) <- elDynClass' "button" (buttonClass <$> marked) $ dynText (buttonLabel <$> marked <*> label)
   closes <- if holds
     then do
       (n, _) <- elDynClass' "div" (noteClass <$> shown) $ text note
@@ -1284,9 +1311,9 @@ layoutButton noted shown unfit holds note label = elClass "span" "layout-switche
     buttonClass m
       | m         = "switcher__btn switcher__btn--noted"
       | otherwise = "switcher__btn"
-    buttonLabel m
-      | m         = label <> "*"
-      | otherwise = label
+    buttonLabel m l
+      | m         = l <> "*"
+      | otherwise = l
     noteClass s
       | s         = "layout-note layout-note--open"
       | otherwise = "layout-note"
