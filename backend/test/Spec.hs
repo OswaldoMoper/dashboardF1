@@ -45,10 +45,10 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (Env (..), PastPending (..),
+import           App                         (EndMemory (..), Env (..), PastPending (..),
                                               ScheduledSession (..),
                                               WeatherHistory (..),
-                                              emptySectorMemory,
+                                              emptyEndMemory, emptySectorMemory,
                                               emptyWeatherHistory, mkEnv)
 import           Auto.Context                (pieceProcess)
 import qualified Auto.Helper                 as Auto
@@ -352,8 +352,8 @@ import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import           E2eDatos                    (feedP3, harJson)
-import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
-                                              threadStatus)
+import           GHC.Conc                    (ThreadStatus (..), atomically,
+                                              readTVarIO, threadStatus, writeTVar)
 import           GHC.TypeLits                (symbolVal)
 import qualified Handler.Comparison.Context  as Comparison
 import           Handler.Comparison.Helper   (RawComparison, assembleComparison,
@@ -417,7 +417,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               parseRemaining, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors,
+                                              readWeatherLines, rememberSectors, rememberEnd,
                                               rememberWeather, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
@@ -425,7 +425,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, weatherFile, weatherLine,
-                                              withLapSectors)
+                                              withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
 import           Handler.OpenF1.Helper       (Answer (..), Of1Driver (..),
@@ -448,7 +448,8 @@ import           Network.HTTP.Req            (HttpException (..),
 import qualified Network.HTTP.Req            as Req
 import qualified Network.Socket              as Socket
 import qualified Network.Socket.ByteString   as SocketBS
-import           Outcome                    (Rejection (..), rejectionFor)
+import           Outcome                    (Outcome (..), Rejection (..),
+                                              rejectionFor)
 import           Provenance                  (FetchedAtHeaderName,
                                               OriginHeaderName,
                                               Provenanced (..),
@@ -1474,6 +1475,70 @@ main = hspec $ do
     it "no da por buena una foto con el S1 de la vuelta siguiente, aunque sume casi la vuelta" $
       -- Medido en la carrera del 2026-10-04: el 63 con 1:49.122, su S1 de verdad 28.133.
       sectorsAddingUp "1:49.122" ["28.174", "37.060", "43.929"] `shouldBe` Nothing
+
+  describe "rememberEnd y withEndedAgo" $ do
+    let t0 = UTCTime (fromGregorian 2026 11 8) 66000
+        at s = addUTCTime s t0
+        tableIn info st = liveTableFixture {liveSession = Just info {siState = flip StateReading Heard <$> st}}
+        race = tableIn raceSessionFixture
+        other = tableIn raceSessionFixture {siName = "Sprint"}
+        bare = liveTableFixture {liveSession = Nothing}
+        served now memory table = liveEndedAgo (withEndedAgo now memory table)
+        steps = scanl (\m (now, t) -> rememberEnd now t m) emptyEndMemory
+        started = rememberEnd t0 (race (Just SessionStarted)) emptyEndMemory
+        chequered = rememberEnd t0 (race (Just SessionChequered)) started
+        again = rememberEnd (at 40) (race (Just SessionChequered)) chequered
+        q2 = rememberEnd (at 60) (race (Just SessionStarted)) again
+
+    it "mientras rueda no hay fin" $
+      served t0 started (race (Just SessionStarted)) `shouldBe` Nothing
+
+    it "la bandera a cuadros apunta su instante" $
+      served (at 30) chequered (race (Just SessionChequered)) `shouldBe` Just 30
+
+    it "otra bandera no mueve el instante de la primera" $
+      served (at 40) again (race (Just SessionChequered)) `shouldBe` Just 40
+
+    it "el arranque de la parte siguiente lo borra" $
+      served (at 70) q2 (race (Just SessionStarted)) `shouldBe` Nothing
+
+    it "Finalised sin bandera antes apunta su instante" $
+      served (at 100) (rememberEnd (at 90) (race (Just SessionFinalised)) q2) (race (Just SessionFinalised))
+        `shouldBe` Just 10
+
+    it "otra sesión empieza de cero" $ do
+      let moved = rememberEnd (at 50) (other (Just SessionStarted)) chequered
+      served (at 60) moved (other (Just SessionStarted)) `shouldBe` Nothing
+      served (at 60) moved (race (Just SessionChequered)) `shouldBe` Nothing
+
+    it "una tabla sin sesión no la cambia y sale sin fin" $ do
+      rememberEnd (at 50) bare chequered `shouldBe` chequered
+      served (at 50) chequered bare `shouldBe` Nothing
+
+    it "un estado que no es ni fin ni arranque no la cambia" $
+      last (steps [(t0, race (Just SessionChequered)), (at 20, race Nothing), (at 25, race (Just SessionInactive))])
+        `shouldBe` chequered
+
+    it "un Finalised derivado no apunta, y tras un reinicio con la sesión acabada no hay fin" $ do
+      let derived = flip StateReading Derived
+          derivedRace st = liveTableFixture {liveSession = Just raceSessionFixture {siState = Just (derived st)}}
+          memory = rememberEnd (at 50) (derivedRace SessionFinalised) emptyEndMemory
+      emEndedAt memory `shouldBe` Nothing
+      served (at 60) memory (derivedRace SessionFinalised) `shouldBe` Nothing
+      emEndedAt (rememberEnd (at 70) (derivedRace SessionChequered) chequered) `shouldBe` Just t0
+
+    it "una visita a una sesión pasada no cambia la memoria del fin" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        let key = SessionKey 2026 21 Practice3
+        atomically $ do
+          writeTVar (envSessionEnd env) chequered
+          writeTVar (envPastCache env) (Map.singleton key (t0, Feed, other (Just SessionChequered)))
+        result <- LiveContext.getPastTiming env key
+        readTVarIO (envSessionEnd env) `shouldReturn` chequered
+        case result of
+          Served r -> liveEndedAgo (pvBody r) `shouldBe` Nothing
+          Refused _ -> expectationFailure "la sesión guardada debe servirse"
 
   describe "rememberSectors y withLapSectors" $ do
     it "la fila del feed lleva los de su última vuelta solo si suman" $

@@ -98,13 +98,13 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               orderedPositions, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors,
+                                              readWeatherLines, rememberSectors, rememberEnd,
                                               rememberWeather, schedule,
                                               sessionStart, weatherFile, weatherLine,
                                               addedSamples,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
-                                              withLapSectors)
+                                              withEndedAgo, withLapSectors)
 import qualified Handler.Live.Manager        as Manager
 import           Handler.OpenF1.Helper       (Of1Driver, Of1Stint,
                                               assembleStints)
@@ -156,7 +156,7 @@ getLiveTiming env = do
             :: IO (Either SomeException FeedLive)
         either (const (fromCache env)) (fromFeed env) feed
       else fromOpenF1 env
-  withUpNext env result
+  withUpNext env result >>= withEnd env
 
 -- | @\/api\/live@ con su @?session=@: sin él, 'getLiveTiming'; con una clave, la sesión
 -- pasada ('getPastTiming'); vacío, @latest@ o lo que no es una clave, el rechazo de
@@ -426,6 +426,18 @@ withUpNext env result = do
   let table = pvBody result
       next = upNext now (liveSession table) (fwSessions window)
   pure result {pvBody = table {liveNext = next}}
+
+-- | Apunta en 'envSessionEnd' si la sesión del directo dejó de rodar y pone
+-- 'liveEndedAgo'. Solo lo llama el directo: una sesión pasada ('getPastTiming') ni
+-- escribe la memoria ni lee de ella.
+withEnd :: Env -> LiveResult -> IO LiveResult
+withEnd env result = do
+  now <- getCurrentTime
+  let table = pvBody result
+  ended <- atomically $ do
+    modifyTVar' (envSessionEnd env) (rememberEnd now table)
+    readTVar (envSessionEnd env)
+  pure result {pvBody = withEndedAgo now ended table}
 
 -- | Guarda cuándo se vio que el feed daba la sesión por finalizada, y vuelve a
 -- pedir el calendario.
