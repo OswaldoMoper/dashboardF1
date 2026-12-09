@@ -61,7 +61,7 @@ import           Config                      (Config (..))
 import           Control.Concurrent          (threadDelay)
 import           Control.Concurrent.MVar     (withMVar)
 import           Control.Concurrent.STM      (atomically, modifyTVar', readTVar,
-                                              readTVarIO, writeTVar)
+                                              readTVarIO, swapTVar, writeTVar)
 import           Control.Exception           (SomeException, displayException,
                                               throwIO, try)
 import           Control.Monad               (forM_, forever, void, when)
@@ -101,7 +101,8 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               readWeatherLines, rememberSectors, rememberEnd,
                                               rememberWeather, schedule,
                                               sessionStart, weatherFile, weatherLine,
-                                              addedSamples,
+                                              addedSamples, newRadio, radioLine,
+                                              radioFileOf, readRadioLines,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
                                               withEndedAgo, withLapSectors)
@@ -329,15 +330,30 @@ getRaceControl env param = case sessionKeyParam param of
 
 -- | Las radios de equipo. Sin @?session=@, las de la sesión en directo, o de la última
 -- que sirvió el feed, sin salir a la red ('envRadio'): vacío hasta la primera foto con
--- sesión. __Con una clave, vacío__. Vacío, @latest@ o lo que no es una clave, el
--- rechazo de 'Handler.Query.Helper.sessionKeyParam'.
+-- sesión. __Con una clave__, las guardadas en disco de esa sesión ('getPastRadio'). Vacío,
+-- @latest@ o lo que no es una clave, el rechazo de 'Handler.Query.Helper.sessionKeyParam'.
 --
 -- Como 'getRaceControl', __no cuenta como alguien mirando__.
 getRadio :: Env -> Maybe Text -> IO (Outcome [RadioMessage])
 getRadio env param = case sessionKeyParam param of
-  Left rejection  -> pure (Refused rejection)
-  Right Nothing   -> Served <$> readTVarIO (envRadio env)
-  Right (Just _)  -> pure (Served [])
+  Left rejection   -> pure (Refused rejection)
+  Right Nothing    -> Served <$> readTVarIO (envRadio env)
+  Right (Just key) -> getPastRadio env key
+
+-- | Las radios guardadas de una sesión pasada: el fichero lo nombra la hora de inicio del
+-- calendario de Jolpica de su año ('radioFileOf'). Vacío si no hay @WEATHER_DIR@, ronda,
+-- sesión o fichero; cualquier fallo de Jolpica, también un 400 o 404, es vacío con la
+-- línea de 'noteFailure', nunca un rechazo.
+getPastRadio :: Env -> SessionKey -> IO (Outcome [RadioMessage])
+getPastRadio env key
+  | null base = pure (Served [])
+  | otherwise = Served . fromMaybe [] <$> attempt ("las radios de " <> renderSessionKey key) (do
+      races <-
+        either (throwIO . userError) pure . readJolpica
+          =<< Historical.fetchSeasonOf (envConfig env) (skYear key)
+      maybe (pure []) (readRadioFile . ((base </> "radio") </>)) (radioFileOf key races))
+  where
+    base = cfgWeatherDir (envConfig env)
 
 -- | Los avisos de una sesión pasada, por el microservicio y con la ventana del directo
 -- ('pastRaceControl'), sin guardarlos. Lo que el microservicio rechaza (@404@ si no
@@ -519,8 +535,9 @@ fetchSchedule cfg now = do
 -- si la foto no los trae ('withLapSectors').
 --
 -- __La que sirve o finaliza una sesión guarda también sus avisos de control de
--- carrera__ ('envRaceControl'), __sus radios__ ('envRadio') __y su tiempo__ (en memoria y en disco, 'keepWeather');
--- la vacía no, y así quedan los de la última sesión.
+-- carrera__ ('envRaceControl'), __sus radios__ (en memoria, 'envRadio', y en disco,
+-- 'keepRadio') __y su tiempo__ (en memoria y en disco, 'keepWeather'); la vacía no, y así
+-- quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
   now <- getCurrentTime
@@ -528,9 +545,11 @@ fromFeed env live = do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
   let keepSession = forM_ (flSession live) $ \fs -> do
-        atomically $ do
+        let radio = feedRadio fs
+        previous <- atomically $ do
           writeTVar (envRaceControl env) (feedRaceControl fs)
-          writeTVar (envRadio env) (feedRadio fs)
+          swapTVar (envRadio env) radio
+        keepRadio env fs previous radio
         keepWeather env now fs
   case feedVerdict now live of
     FeedServes table      -> do
@@ -610,6 +629,57 @@ endsMidLine file = do
     if size == 0 then pure False else do
       hSeek h AbsoluteSeek (size - 1)
       (/= "\n") <$> BS.hGet h 1
+
+-- | Añade al fichero de su sesión las radios de una foto (@current@) que no estaban en la
+-- anterior (@previous@) ni están ya en el fichero ('newRadio'). El fichero se llama como
+-- el del tiempo ('weatherFile') y vive en la carpeta @radio@ de @WEATHER_DIR@
+-- ('Config.cfgWeatherDir'; vacío, sin disco). Sin inicio de sesión, nada. Un fallo del
+-- disco va al log ('noteFailure') y nunca corta el servicio; esas radios no se vuelven a
+-- intentar mientras sigan en la memoria.
+keepRadio :: Env -> FeedSession -> [RadioMessage] -> [RadioMessage] -> IO ()
+keepRadio env fs previous current =
+  forM_ (sessionStart fs) $ \s -> do
+    let fresh = newRadio previous current
+    when (not (null base) && not (null fresh)) $ do
+      stored <- readRadioDisk dir s
+      appendRadioDisk dir s (newRadio stored fresh)
+  where
+    base = cfgWeatherDir (envConfig env)
+    dir = base </> "radio"
+
+-- | Las radios guardadas de la sesión que empieza en ese instante, en el orden del
+-- fichero: ninguna si no hay fichero o no se puede leer; una línea que no se entiende se
+-- salta y se cuenta en @stderr@.
+readRadioDisk :: FilePath -> UTCTime -> IO [RadioMessage]
+readRadioDisk dir start = readRadioFile (dir </> weatherFile start)
+
+-- | Las radios de ese fichero, con las reglas de 'readRadioDisk'.
+readRadioFile :: FilePath -> IO [RadioMessage]
+readRadioFile file = do
+  found <- tryAny $ do
+    exists <- doesFileExist file
+    if exists then readRadioLines <$> BS.readFile file else pure (0, [])
+  case found of
+    Right (skipped, ms) -> do
+      when (skipped > 0) $ do
+        now <- getCurrentTime
+        TIO.hPutStrLn stderr $
+          isoInstant now <> " [live] las radios guardadas en " <> T.pack file <> ": "
+            <> T.pack (show skipped) <> " líneas que no se entienden, saltadas"
+      pure ms
+    Left e -> [] <$ noteFailure ("las radios guardadas en " <> T.pack file) e
+
+-- | Añade esas radios al fichero de su sesión, como 'appendWeatherDisk'; sin radios, no
+-- toca el disco.
+appendRadioDisk :: FilePath -> UTCTime -> [RadioMessage] -> IO ()
+appendRadioDisk _ _ [] = pure ()
+appendRadioDisk dir start added = do
+  let file = dir </> weatherFile start
+  done <- tryAny $ do
+    createDirectoryIfMissing True dir
+    cut <- endsMidLine file
+    BS.appendFile file ((if cut then "\n" else "") <> foldMap radioLine added)
+  either (noteFailure ("guardar las radios en " <> T.pack file)) pure done
 
 -- | El peldaño de OpenF1: __lee la caja y no baja__, salvo que esté vacía.
 --

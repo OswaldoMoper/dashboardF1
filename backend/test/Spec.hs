@@ -425,6 +425,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, weatherFile, weatherLine,
+                                              newRadio, radioFileOf, radioLine, readRadioLines,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
@@ -1876,6 +1877,59 @@ main = hspec $ do
         LiveContext.keepWeather memoryOnly (at 17 10) (with qatarReading1)
         whSamples <$> readTVarIO (envWeather memoryOnly) `shouldReturn` [first]
         doesFileExist (weatherFile (at 17 0)) `shouldReturn` False
+
+  describe "las radios en disco" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        radio s car url = RadioMessage {rmAt = 1795737600 + 17 * 3600 + s, rmCar = car, rmUrl = url}
+        a = radio 10 "1" "TeamRadio/a.mp3"
+        b = radio 20 "4" "TeamRadio/b.mp3"
+        c = radio 30 "81" "TeamRadio/c.mp3"
+
+    it "sin nada guardado, faltan todas, en su orden" $
+      newRadio [] [a, b, c] `shouldBe` [a, b, c]
+
+    it "sin nada que llega, no falta ninguna" $
+      newRadio [a, b] [] `shouldBe` []
+
+    it "con solapes, solo las que no estaban, y una repetida en lo que llega, una vez" $
+      newRadio [a, b] [b, c, a, c] `shouldBe` [c]
+
+    it "la misma hora con otro audio es otra radio, y el mismo audio a otra hora también" $
+      newRadio [a] [a {rmUrl = "TeamRadio/otra.mp3"}, a {rmAt = rmAt a + 1}, a {rmCar = "99"}]
+        `shouldBe` [a {rmUrl = "TeamRadio/otra.mp3"}, a {rmAt = rmAt a + 1}]
+
+    it "el fichero de una sesión pasada lo nombra su hora de Jolpica; sin ronda o sin sesión, ninguno" $
+      ( radioFileOf (SessionKey 2026 20 Race) [saoPaulo]
+      , radioFileOf (SessionKey 2026 20 Qualifying) [miami, saoPaulo]
+      , radioFileOf (SessionKey 2026 21 Race) [saoPaulo]
+      , radioFileOf (SessionKey 2026 20 Practice2) [saoPaulo] )
+        `shouldBe` (Just "2026-11-08T17-00-00.jsonl", Just "2026-11-07T18-00-00.jsonl", Nothing, Nothing)
+
+    it "cada radio es una línea que se lee de vuelta, en el orden del fichero" $
+      readRadioLines (foldMap radioLine [c, a, b]) `shouldBe` (0, [c, a, b])
+
+    it "la última línea a medias, la de un corte al escribir, se salta y se cuenta" $
+      readRadioLines (radioLine a <> BC.take 20 (radioLine b)) `shouldBe` (1, [a])
+
+    it "tras un reinicio añade solo las nuevas, y tras una línea a medias la cierra" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let cfg = cfg0 {cfgWeatherDir = dir}
+            file = dir </> "radio" </> weatherFile (at 17 0)
+        running <- mkEnv cfg
+        LiveContext.keepRadio running p2 [] [a]
+        LiveContext.keepRadio running p2 [a] [a, b]
+        BS.appendFile file (BC.take 20 (radioLine c))
+        restarted <- mkEnv cfg
+        LiveContext.keepRadio restarted p2 [] [a, b, c]
+        BS.readFile file
+          `shouldReturn` (foldMap radioLine [a, b] <> BC.take 20 (radioLine c) <> "\n" <> radioLine c)
+
+    it "sin directorio no escribe donde corre" $
+      silentService $ \cfg -> do
+        memoryOnly <- mkEnv cfg
+        LiveContext.keepRadio memoryOnly p2 [] [a]
+        doesFileExist ("radio" </> weatherFile (at 17 0)) `shouldReturn` False
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
