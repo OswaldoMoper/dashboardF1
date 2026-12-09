@@ -1,34 +1,44 @@
 -- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot, meter y sacar
--- tarjetas del tablero, y dónde van el eslabón de cada junta y el contorno de cada
--- bloque emparejado.
+-- tarjetas del tablero, dónde van el eslabón de cada junta, el separador de cada
+-- emparejado y el contorno de cada bloque, y el arrastre del separador.
 --
 -- __No importa Reflex ni nada del navegador__: @frontend-test@ lo compila con GHC
 -- nativo.
 module Pages.Dashboard.Helper
   ( CardKey
+  , JunctionHold (..)
   , addCard
   , blockStyle
   , cardChanges
   , cardKeys
   , dropCard
+  , grabJunction
+  , junctionLayout
   , junctionSpots
+  , junctionStrips
   , pairBlocks
   , slotAttrs
   , slotClass
   , spotStyle
+  , stepJunction
+  , stripStyle
+  , unpairCard
   ) where
 
-import           Common.Carry  (Held (..), Scene (..), heldStyle)
+import           Common.Carry  (Hand (..), Held (..), Scene (..), heldStyle,
+                                magnetDivisions)
 import           Common.Layout (canvasSpan, firstHole, freshWidgetId,
-                                minHeightFor, minWidthFor, slotStyle, spanCss,
-                                touchesTopRight)
-import           Common.Pair   (CardPair (..), Junction (..), junctionOf)
+                                minHeightFor, minWidthFor, slotStyle, snapTo,
+                                spanCss, touchesTopRight)
+import           Common.Pair   (CardPair (..), Junction (..), junctionOf,
+                                moveJunction)
 import           Common.Types  (WidgetConfig (..), WidgetId, WidgetType,
                                 noParams)
+import           Control.Monad (guard)
 import           Data.List     (elemIndex, find, nub, partition, tails)
 import           Data.Map      (Map)
 import qualified Data.Map      as Map
-import           Data.Maybe    (fromMaybe, mapMaybe)
+import           Data.Maybe    (fromMaybe, listToMaybe, mapMaybe)
 import           Data.Text     (Text)
 import qualified Data.Text     as T
 
@@ -137,3 +147,94 @@ spotStyle (x, y) = "left: " <> at x <> "; top: " <> at y
 blockStyle :: (Int, Int, Int, Int) -> Text
 blockStyle (x, y, w, h) = T.intercalate "; "
   ["left: " <> spanCss x, "top: " <> spanCss y, "width: " <> spanCss w, "height: " <> spanCss h]
+
+-- | El tramo que comparte cada emparejado que se toca, para su separador: el emparejado, por
+-- dónde se tocan, la junta (x de la vertical o y de la horizontal), dónde empieza el tramo a
+-- lo largo de ella y cuánto mide, en unidades del lienzo. En el orden de la lista; los que
+-- no se tocan o no están en el tablero no salen.
+junctionStrips :: [WidgetConfig] -> [CardPair] -> [(CardPair, Junction, (Int, Int, Int))]
+junctionStrips ws = mapMaybe strip
+  where
+    strip p@(CardPair i k) = do
+      a <- find ((== i) . widgetId) ws
+      b <- find ((== k) . widgetId) ws
+      j <- junctionOf a b
+      let (e, (s, l)) = span' j a b
+      pure (p, j, (e, s, l))
+    span' Beside a b = (edge (wcX a) (wcW a) (wcX b), shared (wcY a) (wcH a) (wcY b) (wcH b))
+    span' Above  a b = (edge (wcY a) (wcH a) (wcY b), shared (wcX a) (wcW a) (wcX b) (wcW b))
+    edge p s q
+      | p + s == q = q
+      | otherwise  = p
+    shared p s q t = (max p q, min (p + s) (q + t) - max p q)
+
+-- | El estilo del separador de un tramo de 'junctionStrips': la junta y el tramo a lo
+-- largo; el grosor lo pone la hoja.
+stripStyle :: Junction -> (Int, Int, Int) -> Text
+stripStyle Beside (e, s, l) = T.intercalate "; " ["left: " <> spanCss e, "top: " <> spanCss s, "height: " <> spanCss l]
+stripStyle Above  (e, s, l) = T.intercalate "; " ["top: " <> spanCss e, "left: " <> spanCss s, "width: " <> spanCss l]
+
+-- | El separador de un emparejado mientras se lleva: cuál, por dónde se tocan, el tablero y
+-- los emparejados de cuando se cogió, dónde estaba el puntero al cogerlo y dónde está (en px
+-- de la ventana), cuántos px mide una unidad en cada eje, y si Alt está pulsado.
+data JunctionHold = JunctionHold
+  { holdPair  :: CardPair
+  , holdAxis  :: Junction
+  , holdPhoto :: [WidgetConfig]
+  , holdPairs :: [CardPair]
+  , holdFrom  :: (Double, Double)
+  , holdAt    :: (Double, Double)
+  , holdUnit  :: (Double, Double)
+  , holdAlt   :: Bool
+  } deriving (Eq, Show)
+
+-- | Coger el separador de ese emparejado con el puntero ahí, dado el ancho y el alto del
+-- lienzo en px. 'Nothing' si no está entre los emparejados, si sus tarjetas no se tocan o
+-- si el lienzo no tiene tamaño.
+grabJunction :: [WidgetConfig] -> [CardPair] -> CardPair -> (Double, Double) -> (Double, Double) -> Maybe JunctionHold
+grabJunction ws ps p@(CardPair i k) at (w, h) = do
+  guard (p `elem` ps && w > 0 && h > 0)
+  a <- find ((== i) . widgetId) ws
+  b <- find ((== k) . widgetId) ws
+  j <- junctionOf a b
+  pure (JunctionHold p j ws ps at at (w / units, h / units) False)
+  where units = fromIntegral canvasSpan
+
+-- | El tablero con la junta donde está el puntero ('Common.Pair.moveJunction' sobre el
+-- tablero de cuando se cogió), con el imán encendido o no: la junta cae en la rejilla
+-- ('Common.Carry.magnetDivisions'). Si ahí no cabe, la posición que cabe más cercana al
+-- puntero entre ella y la de partida; nunca otra fuera de la rejilla salvo la de partida.
+junctionLayout :: Bool -> JunctionHold -> [WidgetConfig]
+junctionLayout magnet h = fromMaybe photo (listToMaybe (mapMaybe try candidates))
+  where
+    photo = holdPhoto h
+    divs  = magnetDivisions magnet (holdAlt h)
+    pick  = case holdAxis h of
+      Beside -> fst
+      Above  -> snd
+    raw   = (pick (holdAt h) - pick (holdFrom h)) / pick (holdUnit h)
+    start = junctionEdge
+    d     = snapTo divs (round (fromIntegral start + raw)) - start
+    candidates
+      | d == 0    = [0]
+      | otherwise = filter onGrid [d, d - signum d .. 0]
+    onGrid c = c == 0 || snapTo divs (start + c) == start + c
+    try c = moveJunction photo (holdPairs h) (holdPair h) c
+    junctionEdge = case [ e | (p, _, (e, _, _)) <- junctionStrips photo [holdPair h], p == holdPair h ] of
+      e : _ -> e
+      []    -> 0
+
+-- | Lo que hace una mano con el separador que se lleva: si se sigue llevando y el tablero
+-- ('junctionLayout'). Soltar deja el tablero donde está; Esc, el de cuando se cogió.
+stepJunction :: Bool -> Hand -> JunctionHold -> (Maybe JunctionHold, [WidgetConfig])
+stepJunction magnet hand h = case hand of
+  Point p alt -> follow h { holdAt = p, holdAlt = alt }
+  AltKey alt  -> follow h { holdAlt = alt }
+  Release     -> (Nothing, junctionLayout magnet h)
+  Cancel      -> (Nothing, holdPhoto h)
+  Press {}    -> follow h
+  where follow h' = (Just h', junctionLayout magnet h')
+
+-- | Los emparejados sin los de esa tarjeta: coger una emparejada por su cabecera la despega.
+unpairCard :: WidgetId -> [CardPair] -> [CardPair]
+unpairCard i = filter (\(CardPair a b) -> a /= i && b /= i)

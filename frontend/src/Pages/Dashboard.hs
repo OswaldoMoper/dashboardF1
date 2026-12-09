@@ -31,9 +31,10 @@ import           Client                        (fetchJson)
 import           Common.Blend                  (Blend, blendFromKey, blendKey,
                                                 blendLabel, blendOnOpen,
                                                 blendStoreKey, blendsInOrder)
-import           Common.Carry                 (Board (..), Grip (..),
-                                                Hand (..), Scene (..), boardOf,
-                                                scene, stepBoard)
+import           Common.Carry                 (Board (..), Carry (..),
+                                                Grip (..), Hand (..),
+                                                Scene (..), boardOf, scene,
+                                                stepBoard)
 import           Common.ComparisonCard         (CardControl, defaultControl)
 import           Common.FixedLayouts           (qualy, race, raceOverview,
                                                 strategy)
@@ -44,7 +45,8 @@ import           Common.Highlight              (shortcutFromStored, shortcutKey,
 import           Common.Layout                 (catalog, firstHole, slotStyle,
                                                 widgetTypeLabel)
 import           Common.Origin                 (Sourced (..))
-import           Common.Pair                   (CardPair (..), alignColumns,
+import           Common.Pair                   (CardPair (..), Junction (..),
+                                                alignColumns,
                                                 keepPaired)
 import           Common.Route                  (circuitSeasonsPathFor, seasonPath)
 import           Common.Saved                  (Restored (..), Shown (..),
@@ -122,11 +124,14 @@ import qualified GHCJS.DOM.Window              as Window (getHistory,
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
-import           Pages.Dashboard.Helper        (addCard, blockStyle,
-                                                cardChanges, cardKeys,
-                                                dropCard, junctionSpots,
-                                                pairBlocks, slotAttrs,
-                                                spotStyle)
+import           Pages.Dashboard.Helper        (JunctionHold (..), addCard,
+                                                blockStyle, cardChanges,
+                                                cardKeys, dropCard,
+                                                grabJunction, junctionSpots,
+                                                junctionStrips, pairBlocks,
+                                                slotAttrs, spotStyle,
+                                                stepJunction, stripStyle,
+                                                unpairCard)
 import           Reflex.Dom
 import           Stored                        (readStored, writeStored)
 import           Widgets.Card                  (CardExtras (..), closeButton)
@@ -726,8 +731,12 @@ sessionClock tick served = do
 --
 -- __Los emparejados__ ('Common.Pair') se guardan, se cancelan y se restablecen como los
 -- grupos. En edición, el eslabón de una junta empareja las dos tarjetas (alineadas con
--- 'Common.Pair.alignColumns'; si no se puede, el clic no hace nada) o las separa. Tras cada
--- cambio del tablero se deshacen los que dejan de tocarse ('Common.Pair.keepPaired').
+-- 'Common.Pair.alignColumns'; si no se puede, el clic no hace nada) o las separa. El
+-- separador de dos emparejadas mueve su junta mientras se lleva
+-- ('Pages.Dashboard.Helper.stepJunction'): soltar la deja ahí y Esc vuelve a como estaba al
+-- cogerlo. Coger una emparejada por su cabecera la despega de todos sus emparejados y la
+-- mueve como a cualquier otra; Esc se los devuelve. Tras cada cambio del tablero se deshacen
+-- los que dejan de tocarse ('Common.Pair.keepPaired').
 --
 -- @shortcut@ es el atajo para destacar de la página; la capa no lo guarda ni lo toca al
 -- restablecer, cancelar o terminar: solo devuelve cada atajo nuevo que piden sus tarjetas.
@@ -776,13 +785,14 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
         , gcRounds  = rounds
         , gcShortcut = shortcut
         }
-  (layerEl, (presses, turns, groupEdits, toggled, closed, reordered, linkClicks)) <- elDynClass' "div" (layerClass <$> active) $ do
+  (layerEl, (presses, turns, groupEdits, toggled, closed, reordered, linkClicks, stripDowns)) <- elDynClass' "div" (layerClass <$> active <*> (isJust <$> junction)) $ do
     outs <- listHoldWithKey (keyed (shownCards begin))
               (ffilter (not . Map.null) (attachWith cardChanges (current cards) (updated cards)))
               (\_ w -> slot blend session live polled revealed (controlOf w startControls) (putControl w)
                                 (columnsOf w begin) (putColumns w) ctx shown w)
     targetOutline shown
     pairOutlines (sceneCards <$> shown) pairs
+    downs <- pairStrips (fmap holdPair <$> junction) (loose <$> board) pairs
     links <- pairLinks (loose <$> board) pairs
     let joined f = switchDyn (f . Map.elems <$> outs)
     pure ( joined (\os -> leftmost [p | (p, _, _, _, _, _) <- os])
@@ -791,7 +801,8 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
          , joined (\os -> leftmost [s | (_, _, _, s, _, _) <- os])
          , joined (\os -> leftmost [c | (_, _, _, _, c, _) <- os])
          , joined (\os -> mconcat [r | (_, _, _, _, _, r) <- os])
-         , links )
+         , links
+         , downs )
   let linked = attachWithMaybe pairOrSplit ((,) <$> current (boardLayout <$> board) <*> current pairs)
                  (gate (current (editOn edit)) linkClicks)
       pairOrSplit (ws, ps) p
@@ -801,12 +812,33 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
                  ((,) <$> current groups <*> current (boardLayout <$> board)) groupEdits
   pressed <- performEvent (measure layerEl <$> gate (current (editOn edit)) presses)
   hands   <- windowHands carrying
-  performEvent_ (liftIO . writeIORef carrying <$> updated held)
+  performEvent_ (liftIO . writeIORef carrying <$> updated ((||) <$> held <*> (isJust <$> junction)))
+  stripPressed <- performEvent (measureStrip layerEl <$> gate (current (editOn edit)) stripDowns)
+  let grabbed = attachWithMaybe (\(ws, ps, j) (p, at, size) -> if isJust j then Nothing else grabJunction ws ps p at size)
+                  ((,,) <$> current (boardLayout <$> board) <*> current pairs <*> current junction) stripPressed
+      dragged = attachWithMaybe (\(m, j) hand -> stepJunction m hand <$> j)
+                  ((,) <$> current (editMagnet edit) <*> current junction) hands
+      titled  = attachWithMaybe titleGrab (current board) pressed
+      titleGrab b (Press wid ByTitle _ (w, h))
+        | isNothing (boardCarry b), w > 0, h > 0 = Just wid
+      titleGrab _ _ = Nothing
+      titleCancel = attachWithMaybe (\b hand -> case (boardCarry b, hand) of
+                                       (Just c, Cancel) | carryGrip c == ByTitle -> Just ()
+                                       _                                         -> Nothing)
+                      (current board) hands
+  junction <- holdDyn Nothing $ leftmost
+                [ Nothing <$ reset
+                , Nothing <$ undone
+                , Just <$> grabbed
+                , fst <$> dragged
+                ]
+  pairsAtGrab <- holdDyn [] (tag (current pairs) titled)
   board <- foldDyn ($) (boardOf (shownCards begin)) $ leftmost
              [ const (boardOf (shownCards factory)) <$ reset
              , const . boardOf . shownCards <$> undone
              , (\ws b -> b { boardLayout = ws }) . snd <$> edited
              , (\ws b -> b { boardLayout = ws }) . snd <$> linked
+             , (\ws b -> b { boardLayout = ws }) . snd <$> dragged
              , (\t b -> b { boardLayout = addCard t (boardLayout b) }) <$> added
              , (\i b -> b { boardLayout = dropCard i (boardLayout b) }) <$> gate (current (editOn edit)) closed
              , (\(magnet, hand) -> stepBoard magnet hand)
@@ -834,6 +866,8 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
              , leftmost [ const [] <$ reset
                         , const . shownPairs <$> undone
                         , const . fst <$> linked
+                        , unpairCard <$> titled
+                        , const <$> tag (current pairsAtGrab) titleCancel
                         ]
              ]
   let saved = Shown <$> controls <*> groups <*> (boardLayout <$> board) <*> columns <*> pairs
@@ -849,9 +883,11 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
     , layerCards      = onBoard
     }
   where
-    layerClass a
-      | a         = "canvas__layer"
-      | otherwise = "canvas__layer canvas__layer--hidden"
+    -- Mientras se lleva un separador, las tarjetas siguen a la junta sin deslizarse.
+    layerClass a dragging
+      | not a     = "canvas__layer canvas__layer--hidden"
+      | dragging  = "canvas__layer canvas__layer--junction"
+      | otherwise = "canvas__layer"
 
     -- Mientras se lleva una tarjeta, ninguna junta lleva eslabón.
     loose b
@@ -864,6 +900,12 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
       w <- DOM.getWidth r
       h <- DOM.getHeight r
       pure (Press wid grip p (w, h))
+
+    measureStrip layerEl (p, at) = liftJSM $ do
+      r <- DOM.getBoundingClientRect (_element_raw layerEl)
+      w <- DOM.getWidth r
+      h <- DOM.getHeight r
+      pure (p, at, (w, h))
 
 -- | Lo que una capa le dice a la cabecera.
 data LayerState t = LayerState
@@ -914,9 +956,9 @@ slotPresses e = fmapMaybe id <$> wrapDomEvent e (`DOM.on` DOM.mouseDown) grab
           | isJust title && isNothing control -> Just ByTitle
           | otherwise                         -> Nothing
 
--- | El ratón y el teclado de toda la ventana, para quien lleva una tarjeta: el
+-- | El ratón y el teclado de toda la ventana, para quien lleva una tarjeta o un separador: el
 -- puntero llega aunque salga del lienzo, y soltar fuera de la ventana también avisa.
--- Mientras se lleva una (@carrying@), Alt no le pasa el foco al menú del navegador y
+-- Mientras se lleva algo (@carrying@), Alt no le pasa el foco al menú del navegador y
 -- Esc cancela.
 windowHands :: MonadWidget t m => IORef Bool -> m (Event t Hand)
 windowHands carrying = do
@@ -954,6 +996,38 @@ pairOutlines cards pairs = do
   _ <- simpleList (pairBlocks <$> cards <*> pairs) $ \r ->
          elDynAttr "div" ((\b -> "class" =: "canvas__pair" <> "style" =: blockStyle b) <$> r) blank
   pure ()
+
+-- | El separador con asa de cada emparejado que se toca ('junctionStrips'), a lo largo del
+-- tramo que comparten; la hoja solo lo enseña en edición. El de @heldNow@ lleva otra clase.
+-- Devuelve el emparejado y dónde aprieta el botón izquierdo, en px de la ventana; al
+-- coger, el navegador no selecciona texto.
+pairStrips :: MonadWidget t m
+           => Dynamic t (Maybe CardPair) -> Dynamic t [WidgetConfig] -> Dynamic t [CardPair]
+           -> m (Event t (CardPair, (Double, Double)))
+pairStrips heldNow cards pairs = do
+  downs <- listWithKey (strips <$> cards <*> pairs) $ \_ d -> do
+    (e, _) <- elDynAttr' "div" (attrs <$> heldNow <*> d) blank
+    let raw = DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e)
+    grabs <- fmapMaybe id <$> wrapDomEvent raw (`DOM.on` DOM.mouseDown) grab
+    pure (attachWith (\(p, _, _) at -> (p, at)) (current d) grabs)
+  pure (switchDyn (leftmost . Map.elems <$> downs))
+  where
+    strips ws ps = Map.fromList [ (key p, s) | s@(p, _, _) <- junctionStrips ws ps ]
+    key (CardPair a b) = (min a b, max a b)
+    attrs h (p, j, at) = Map.fromList
+      [ ("class", "canvas__strip " <> axis j <> (if h == Just p then " canvas__strip--held" else ""))
+      , ("style", stripStyle j at)
+      ]
+    axis Beside = "canvas__strip--beside"
+    axis Above  = "canvas__strip--above"
+    grab = do
+      which <- Mouse.getButton =<< DOM.event
+      if which /= 0
+        then pure Nothing
+        else do
+          DOM.preventDefault
+          (x, y) <- DOM.mouseClientXY
+          pure (Just (fromIntegral x, fromIntegral y))
 
 -- | El eslabón de cada junta de dos tarjetas que se tocan ('junctionSpots'), centrado en
 -- ella; la hoja solo lo enseña en edición. Lleva otra clase si las dos están emparejadas,

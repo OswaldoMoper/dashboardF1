@@ -1,6 +1,7 @@
 module Main (main) where
 
-import           Common.Carry                (Held (..), Scene (..), heldStyle)
+import           Common.Carry                (Hand (..), Held (..), Scene (..),
+                                              heldStyle)
 import           Common.Chart                (chartHeight)
 import           Common.Comparison           (Baseline (..), ChartType (..),
                                               LapChoice (..), LiveCard (..),
@@ -117,6 +118,53 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
       D.pairBlocks [live, lap, drivers, far] [joined, CardPair (WidgetId "drivers") (WidgetId "live")]
         `shouldBe` [(0, 0, 120, 120)]
       D.pairBlocks [live, drivers] [joined] `shouldBe` [(0, 0, 60, 90)]
+
+  describe "el separador de la junta" $ do
+    let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
+        far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
+        joined  = CardPair (WidgetId "live") (WidgetId "lap-comparison")
+        board   = [live, lap, far]
+        -- Un lienzo de 1200 px: 10 px por unidad.
+        held    = D.JunctionHold joined Beside board [joined] (600, 400) (600, 400) (10, 10) False
+        at x    = held { D.holdAt = (600 + 10 * x, 400) }
+        rects ws = [ (wcX w, wcY w, wcW w, wcH w) | w <- ws ]
+    it "el tramo que comparten y su estilo; los que no se tocan no llevan separador" $ do
+      D.junctionStrips board [joined, CardPair (WidgetId "lap-comparison") (WidgetId "far")]
+        `shouldBe` [(joined, Beside, (60, 0, 85))]
+      D.stripStyle Beside (60, 0, 85)
+        `shouldBe` "left: calc(60 * 100% / 120); top: calc(0 * 100% / 120); height: calc(85 * 100% / 120)"
+
+    it "solo se coge el de un emparejado que se toca, en un lienzo con tamaño" $ do
+      D.grabJunction board [joined] joined (600, 400) (1200, 1200) `shouldBe` Just held
+      D.grabJunction board [] joined (0, 0) (1200, 1200) `shouldBe` Nothing
+      D.grabJunction board [joined] joined (0, 0) (0, 1200) `shouldBe` Nothing
+      D.grabJunction [live, lap {wcX = 65}] [joined] joined (0, 0) (1200, 1200) `shouldBe` Nothing
+
+    it "10 u a la derecha: anchos 70 y 50, altos sin tocar" $
+      rects (D.junctionLayout True (at 10))
+        `shouldBe` [(0, 0, 70, 90), (70, 0, 50, 85), (60, 90, 60, 30)]
+
+    it "con imán la junta cae en la rejilla; con Alt, de unidad en unidad" $ do
+      rects (take 2 (D.junctionLayout True (at 7))) `shouldBe` [(0, 0, 65, 90), (65, 0, 55, 85)]
+      rects (take 2 (D.junctionLayout True (at 8))) `shouldBe` [(0, 0, 70, 90), (70, 0, 50, 85)]
+      rects (take 2 (D.junctionLayout True (at 7) { D.holdAlt = True }))
+        `shouldBe` [(0, 0, 67, 90), (67, 0, 53, 85)]
+
+    it "pasado el mínimo se queda en el último que cabe, a cada lado" $ do
+      rects (take 2 (D.junctionLayout True (at 100)))
+        `shouldBe` [(0, 0, 95, 90), (95, 0, minWidthFor LapComparison, 85)]
+      rects (take 2 (D.junctionLayout False (at (-100))))
+        `shouldBe` [(0, 0, minWidthFor LiveTiming, 90), (30, 0, 90, 85)]
+
+    it "soltar deja la junta donde está; Esc, el tablero de cuando se cogió" $ do
+      D.stepJunction True Release (at 10) `shouldBe` (Nothing, D.junctionLayout True (at 10))
+      D.stepJunction True Cancel (at 10) `shouldBe` (Nothing, board)
+      D.stepJunction True (Point (700, 0) False) held
+        `shouldBe` (Just held { D.holdAt = (700, 0) }, D.junctionLayout True (at 10))
+
+    it "coger una emparejada por su cabecera la despega de todos sus emparejados" $
+      D.unpairCard (WidgetId "live") [joined, CardPair (WidgetId "far") (WidgetId "live"), CardPair (WidgetId "far") (WidgetId "lap-comparison")]
+        `shouldBe` [CardPair (WidgetId "far") (WidgetId "lap-comparison")]
 
   describe "slotAttrs" $ do
     it "sin nada cogido, su clase y el rectángulo con el que la pinta la escena" $
