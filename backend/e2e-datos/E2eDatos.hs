@@ -201,11 +201,11 @@ feedP3 = LiveTable
            , ltSectorBests = sectors best (25500 + 41 * (p - 1)) (37500 + 63 * (p - 1))
            }
 
-    -- S1 morado en la posición 1, S2 verde en la 2 y S3 con previo y sin marca en la 3.
+    -- S1 morado en la posición 1, S2 verde en la 2 y S3 solo con previo (sin valor) en la 3.
     marksOf p ss = case p of
       1 -> [mark 0 True True, mark 1 False False, mark 2 False False]
       2 -> [mark 0 False False, mark 1 False True, mark 2 False False]
-      3 -> [mark 0 False False, mark 1 False False, SectorMark (ss !! 2) "26.050" False False]
+      3 -> [mark 0 False False, mark 1 False False, SectorMark "" "26.050" False False]
       _ -> []
       where mark i o pe = SectorMark (ss !! i) "" o pe
 
