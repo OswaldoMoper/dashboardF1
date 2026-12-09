@@ -1480,6 +1480,14 @@ body {
   display: none;
 }
 
+/* La de la única tarjeta del tablero, en gris: no se saca (2026-12-08 (a)). */
+.widget__close:disabled,
+.widget__close:disabled:hover {
+  color: var(--c-muted);
+  border-color: var(--c-border);
+  cursor: default;
+}
+
 /* «Restablecer» se pinta de amarillo solo al pasar el ratón. */
 .reset-button:hover {
   border-color: var(--c-warn);

@@ -9,7 +9,8 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               chartTypesInOrder, defaultAxis,
                                               Added (..), WithGroups (..),
                                               Curve (..), Layer (..))
-import           Common.ComparisonCard       (rowHeight)
+import           Common.ComparisonCard       (CardControl (..), defaultControl,
+                                              rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race,
                                               raceOverview, strategy)
 import           Common.Layout               (catalog, minHeightFor,
@@ -17,6 +18,8 @@ import           Common.Layout               (catalog, minHeightFor,
 import           Common.Pair                 (CardPair (..), Junction (..))
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
+import           Common.Saved                (Shown (..), factoryShown,
+                                              sameShown)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
@@ -42,7 +45,7 @@ import           Common.TyreStrategy         (SetRow, setRows)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
                                               plots)
-import           Data.List                   (nub)
+import           Data.List                   (find, nub)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (isJust)
 import qualified Data.Set                    as Set
@@ -208,6 +211,56 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
     it "dropCard quita solo la de ese id" $
       [ map widgetId (D.dropCard (widgetId w) ws) | ws <- boards, w <- ws ]
         `shouldBe` [ [ widgetId v | v <- ws, widgetId v /= widgetId w ] | ws <- boards, w <- ws ]
+
+    it "droppable: la última tarjeta y una que no está no se sacan" $ do
+      [ D.droppable [w] (widgetId w) | w <- widgets raceOverview ] `shouldBe` (Nothing <$ widgets raceOverview)
+      D.droppable (widgets raceOverview) (WidgetId "no-esta") `shouldBe` Nothing
+      [ D.droppable ws (widgetId w) | ws <- boards, w <- ws ]
+        `shouldBe` [ if length ws > 1 then Just (widgetId w) else Nothing | ws <- boards, w <- ws ]
+
+  describe "lo de cada tarjeta al sacarla y al montarla" $ do
+    -- Lo que hace la capa con la ✕, con «+ Widget ▾» y al montar una tarjeta.
+    let close i s = case D.droppable (shownCards s) i of
+          Nothing -> s
+          Just j  -> s { shownCards        = D.dropCard j (shownCards s)
+                       , shownControls     = D.forgetCard j (shownControls s)
+                       , shownTableColumns = D.forgetCard j (shownTableColumns s) }
+        add t s    = s { shownCards = D.addCard t (shownCards s) }
+        start s    = D.cardStart (shownControls s) (shownTableColumns s)
+        newest s   = widgetId (last (shownCards s))
+        idOf t s   = maybe (WidgetId "falta") widgetId (find ((== t) . widgetType) (shownCards s))
+        turn i s   = s { shownControls = Map.insert i turned (shownControls s) }
+        order i s  = s { shownTableColumns = Map.insert i cols (shownTableColumns s) }
+        turned     = defaultControl { ccBand = not (ccBand defaultControl) }
+        cols       = ([T.pack "POS", T.pack "GAP"], [T.pack "TYRE"])
+        loaded     = factoryShown raceOverview
+        lapId      = idOf LapComparison loaded
+        timingId   = idOf LiveTiming loaded
+
+    it "la que vuelve con «Cancelar» se monta con lo de la entrada; con «Restablecer», de fábrica" $ do
+      let entry = order timingId (turn lapId loaded)
+          out   = close timingId (close lapId entry)
+      (start out lapId, start out timingId) `shouldBe` ((defaultControl, Nothing), (defaultControl, Nothing))
+      (start entry lapId, start entry timingId) `shouldBe` ((turned, Nothing), (defaultControl, Just cols))
+      (start loaded lapId, start loaded timingId) `shouldBe` ((defaultControl, Nothing), (defaultControl, Nothing))
+
+    it "una nueva que reutiliza el id de una sacada nace de fábrica" $
+      [ (reused, start back i)
+      | t <- [LapComparison, LiveTiming]
+      , let room  = close (idOf t loaded) loaded
+            mine  = add t room
+            i     = newest mine
+            back   = add t (close i (order i (turn i mine)))
+            reused = newest back == i ]
+        `shouldBe` [ (True, (defaultControl, Nothing)) | _ <- [LapComparison, LiveTiming] ]
+
+    it "meter una, cambiarla y sacarla deja el tablero como al entrar" $
+      [ sameShown entry (close i (order i (turn i mine)))
+      | t <- [LapComparison, LiveTiming]
+      , let entry = close (idOf t loaded) loaded
+            mine  = add t entry
+            i     = newest mine ]
+        `shouldBe` [True, True]
 
 historicalSpec :: Spec
 historicalSpec = describe "Widgets.Historical.Helper" $ do

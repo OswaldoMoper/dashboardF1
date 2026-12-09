@@ -11,7 +11,10 @@ module Pages.Dashboard.Helper
   , blockStyle
   , cardChanges
   , cardKeys
+  , cardStart
   , dropCard
+  , droppable
+  , forgetCard
   , grabJunction
   , junctionLayout
   , junctionSpots
@@ -25,22 +28,23 @@ module Pages.Dashboard.Helper
   , unpairCard
   ) where
 
-import           Common.Carry  (Hand (..), Held (..), Scene (..), heldStyle,
-                                magnetDivisions)
-import           Common.Layout (canvasSpan, firstHole, freshWidgetId,
-                                minHeightFor, minWidthFor, slotStyle, snapTo,
-                                spanCss, touchesTopRight)
-import           Common.Pair   (CardPair (..), Junction (..), junctionOf,
-                                moveJunction)
-import           Common.Types  (WidgetConfig (..), WidgetId, WidgetType,
-                                noParams)
-import           Control.Monad (guard)
-import           Data.List     (elemIndex, find, nub, partition, tails)
-import           Data.Map      (Map)
-import qualified Data.Map      as Map
-import           Data.Maybe    (fromMaybe, listToMaybe, mapMaybe)
-import           Data.Text     (Text)
-import qualified Data.Text     as T
+import           Common.Carry          (Hand (..), Held (..), Scene (..),
+                                        heldStyle, magnetDivisions)
+import           Common.ComparisonCard (CardControl, defaultControl)
+import           Common.Layout         (canvasSpan, firstHole, freshWidgetId,
+                                        minHeightFor, minWidthFor, slotStyle,
+                                        snapTo, spanCss, touchesTopRight)
+import           Common.Pair           (CardPair (..), Junction (..),
+                                        junctionOf, moveJunction)
+import           Common.Types          (WidgetConfig (..), WidgetId,
+                                        WidgetType, noParams)
+import           Control.Monad         (guard)
+import           Data.List             (elemIndex, find, nub, partition, tails)
+import           Data.Map              (Map)
+import qualified Data.Map              as Map
+import           Data.Maybe            (fromMaybe, listToMaybe, mapMaybe)
+import           Data.Text             (Text)
+import qualified Data.Text             as T
 
 -- | Clase y estilo del slot según lo que se pinta: la que se lleva sigue al puntero
 -- ('heldStyle') y se marca si ahí no se deja; las demás, en su rectángulo.
@@ -108,6 +112,21 @@ addCard t ws = case firstHole ws t of
 -- | El tablero sin la tarjeta de ese id.
 dropCard :: WidgetId -> [WidgetConfig] -> [WidgetConfig]
 dropCard i = filter ((/= i) . widgetId)
+
+-- | El id que la ✕ saca del tablero: el suyo, si está en él y no es la última tarjeta. Con
+-- una sola, 'Nothing': el tablero nunca queda vacío.
+droppable :: [WidgetConfig] -> WidgetId -> Maybe WidgetId
+droppable ws i = i <$ guard (any ((== i) . widgetId) ws && length ws > 1)
+
+-- | Olvida lo de una tarjeta sacada (lo de su Lap Comparison, sus columnas): una nueva que
+-- reutilice su id nace de fábrica ('cardStart').
+forgetCard :: WidgetId -> Map WidgetId a -> Map WidgetId a
+forgetCard = Map.delete
+
+-- | Con qué se monta una tarjeta: lo de su Lap Comparison y sus columnas tal como están en
+-- los mapas que se le dan; sin nada suyo, lo de fábrica ('defaultControl' y 'Nothing').
+cardStart :: Map WidgetId CardControl -> Map WidgetId c -> WidgetId -> (CardControl, Maybe c)
+cardStart controls columns i = (Map.findWithDefault defaultControl i controls, Map.lookup i columns)
 
 -- | Cada junta de dos tarjetas que se tocan ('Common.Pair.junctionOf'): el emparejado que
 -- formarían, por dónde se tocan y el centro del tramo que comparten, en unidades del
