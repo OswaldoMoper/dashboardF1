@@ -199,6 +199,12 @@ import           Common.RaceControl          (MessageKind (..), RaceControl (..)
                                               messageKinds, raceControlLead,
                                               sessionMessages, shownMessages,
                                               storedKinds)
+import           Common.OwnLayouts           (OwnLayout (..), Template (..), addCopy,
+                                              addFromTemplate, deleteOwn,
+                                              freshLayoutId, ownLayout,
+                                              readOwnLayouts, renameOwn,
+                                              saveOwnLayouts, startingLayouts,
+                                              templateCards, templates)
 import           Common.Radio                (RadioMessage (..), sessionRadio, shownRadio)
 import           Common.Route               (comparisonPathFor,
                                               driverCodesParam, driversListParam,
@@ -208,7 +214,7 @@ import           Common.Route               (comparisonPathFor,
                                               seasonPath)
 import           Common.Saved                (Restored (..), Shown (..),
                                               atFactory, factoryControls,
-                                              resetQuestion, restoreLayout,
+                                              factoryShown, resetQuestion, restoreLayout,
                                               sameShown, saveLayout, savedKey,
                                               unfitNote)
 import           Common.Session              (CircuitRound (..), SeasonRace (..), sameCircuit,
@@ -6634,6 +6640,89 @@ main = hspec $ do
       | l <- [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
       , t <- catalog ]
         `shouldBe` replicate 32 False
+
+  describe "Common.OwnLayouts" $ do
+    let ids = map (\(LayoutId i) -> i)
+        entry i = head [ e | e <- startingLayouts, ownId e == LayoutId i ]
+        layoutOf e = case ownLayout e of
+          Just l  -> l
+          Nothing -> error "ownLayout: plantilla desconocida"
+        oldRace = "[{\"savedId\":\"lap-comparison\",\"savedX\":60,\"savedY\":0,\"savedW\":60,\"savedH\":85},\
+                  \{\"savedId\":\"live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":60,\"savedH\":90},\
+                  \{\"savedId\":\"driver-stats\",\"savedX\":0,\"savedY\":90,\"savedW\":60,\"savedH\":30},\
+                  \{\"savedId\":\"constructor-stats\",\"savedX\":60,\"savedY\":90,\"savedW\":60,\"savedH\":30}]" :: T.Text
+        oldQualy = "[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120}]" :: T.Text
+        (copy, withCopy) = addCopy (map ownId startingLayouts) (entry "race-overview")
+                             startingLayouts
+        renamed = renameOwn (ownId copy) ("M\237a" :: T.Text) withCopy
+
+    it "sin nada guardado, las cuatro de hoy, cada una con su plantilla" $ do
+      readOwnLayouts Nothing `shouldBe` startingLayouts
+      map ownName startingLayouts `shouldBe` ["Race Overview", "Qualy", "Strategy", "Carrera"]
+      ids (map ownId startingLayouts) `shouldBe` ["race-overview", "qualy", "strategy", "race"]
+      map ownTemplate startingLayouts `shouldBe` map ownId startingLayouts
+
+    it "lo guardado de hoy se lee igual con el layout de la pestaña que con el fijo" $ do
+      let l = layoutOf (entry "race-overview")
+          q = layoutOf (entry "qualy")
+      restoreLayout (widgets l) (Just oldRace)
+        `shouldBe` restoreLayout (widgets Fixed.raceOverview) (Just oldRace)
+      restoreLayout (widgets l) (Just oldRace) `shouldNotBe` Unfit
+      restoreLayout (widgets q) (Just oldQualy)
+        `shouldBe` restoreLayout (widgets Fixed.qualy) (Just oldQualy)
+      restoreLayout (widgets q) (Just oldQualy) `shouldNotBe` Unfit
+
+    it "cada pestaña de hoy tiene las tarjetas de su layout fijo" $
+      map (fmap widgets . ownLayout) startingLayouts
+        `shouldBe` map (Just . widgets) [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
+
+    it "la lista vacía es vacía, y lo ilegible vuelve a la de hoy" $ do
+      readOwnLayouts (Just "[]") `shouldBe` []
+      readOwnLayouts (Just "{") `shouldBe` startingLayouts
+
+    it "ida y vuelta con una copia renombrada" $ do
+      map ownName renamed `shouldSatisfy` elem "M\237a"
+      readOwnLayouts (Just (saveOwnLayouts renamed)) `shouldBe` renamed
+
+    it "una plantilla desconocida se cae y de un id repetido se queda la primera" $ do
+      let bad  = OwnLayout (LayoutId "layout-1") "X" (LayoutId "nada")
+          dupe = (entry "qualy") { ownName = "Otra" }
+      readOwnLayouts (Just (saveOwnLayouts (startingLayouts ++ [bad]))) `shouldBe` startingLayouts
+      readOwnLayouts (Just (saveOwnLayouts (startingLayouts ++ [dupe]))) `shouldBe` startingLayouts
+
+    it "el id nuevo es el menor layout-N libre" $ do
+      freshLayoutId [] `shouldBe` LayoutId "layout-1"
+      freshLayoutId [LayoutId "layout-1", LayoutId "layout-3"] `shouldBe` LayoutId "layout-2"
+
+    it "añadir una copia o una plantilla pone la nueva al final" $ do
+      copy `shouldBe` OwnLayout (LayoutId "layout-1") "Copia de «Race Overview»" (LayoutId "race-overview")
+      last withCopy `shouldBe` copy
+      length withCopy `shouldBe` 5
+      let carrera = head [ t | t <- templates, templateName t == "Carrera" ]
+          (fromT, withT) = addFromTemplate (map ownId startingLayouts) carrera startingLayouts
+      ownName fromT `shouldBe` "Carrera"
+      ownTemplate fromT `shouldBe` LayoutId "race"
+      last withT `shouldBe` fromT
+
+    it "renombrar y borrar solo tocan la suya" $ do
+      renameOwn (ownId copy) "Z" withCopy
+        `shouldBe` startingLayouts ++ [copy { ownName = "Z" }]
+      deleteOwn (ownId copy) withCopy `shouldBe` startingLayouts
+      deleteOwn (LayoutId "qualy") startingLayouts
+        `shouldBe` filter ((/= LayoutId "qualy") . ownId) startingLayouts
+
+    it "restablecer una copia de Strategy da las tarjetas de Strategy, de fábrica" $ do
+      let (c, _) = addCopy (map ownId startingLayouts) (entry "strategy") startingLayouts
+          l = layoutOf c
+      fmap widgets (ownLayout c) `shouldBe` Just (widgets Fixed.strategy)
+      atFactory l (factoryShown l) `shouldBe` True
+
+    it "el texto de las tarjetas de cada plantilla" $
+      map (templateCards . templateLayout) templates
+        `shouldBe` [ "Live Timing, Lap Comparison, Pilotos y Constructores"
+                   , "Live Timing"
+                   , "Live Timing y Tyre Strategy"
+                   , "Live Timing, Control de carrera, Radio y Tiempo" ]
 
   describe "Common.Origin" $ do
     it "cada procedencia tiene su valor de cabecera, y son distintos entre sí" $
