@@ -282,6 +282,26 @@ test('la sesión que rueda lleva «●» en la lista, y pulsarla es «Ahora»', 
   await expect(page.locator('.session-band__live')).toBeHidden();
 });
 
+test('la elegida que rueda se ve con el diferido: en espera con la cuenta del diferido', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  await page.goto('/?retraso=1:00&sesion=2026-21-R');
+  await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing p.status'))
+    .toHaveText(/^En espera · diferido 1:00 · empieza en \d+ s$/);
+});
+
+test('la elegida que no rueda se ve sin diferido', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  await page.goto('/?retraso=1:00&sesion=2026-20-R');
+  await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing tbody tr'))
+    .toHaveCount(22, { timeout: 8_000 });
+});
+
 test('si la última sesión empezada no es del tipo del directo, ninguna lleva «●»', async ({ page }) => {
   await openDashboard(page);
   await answerSession(page);

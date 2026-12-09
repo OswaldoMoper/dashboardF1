@@ -58,7 +58,7 @@ import           Common.Session                (SeasonRace (..),
                                                 SeasonSession (..),
                                                 SessionKey (..),
                                                 SessionPick (..),
-                                                fetchedSession,
+                                                chosenDelay, fetchedSession,
                                                 latestStartedKey, queryWith,
                                                 renderSessionKey, rollingKey,
                                                 selectorLabel,
@@ -227,8 +227,10 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     delay   <- holdDyn (choiceDelay initial) (choiceDelay <$> updated choice)
     performEvent_ (liftJSM . rememberDelay <$> updated choice)
     delayed <- delayedLive never delay poll
-    chosenV <- delayedLive (() <$ updated session) (constDyn 0) chosenP
     liveKey <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> lvPoll delayed))
+    nowKey  <- holdUniqDyn (rollingKey <$> now <*> season <*> (sessionOf <$> poll))
+    let rolling = (\a b -> [a, b]) <$> nowKey <*> liveKey
+    chosenV <- delayedLive (() <$ updated session) (chosenDelay <$> session <*> rolling <*> delay) chosenP
     fetched <- holdUniqDyn (fetchedSession <$> session <*> liveKey)
     let shown       = shownView session delayed chosenV
         fetchedLive = shownView fetched delayed chosenV

@@ -215,6 +215,7 @@ import           Common.Session              (CircuitRound (..), SeasonRace (..)
                                               SeasonSession (..),
                                               SessionCode (..), SessionKey (..),
                                               SessionPick (..), feedName,
+                                              chosenDelay, deferrable,
                                               fetchedSession,
                                               latestStartedKey, notRunShown,
                                               notRunYet, queryWith,
@@ -6889,6 +6890,21 @@ main = hspec $ do
       fetchedSession otra Nothing `shouldBe` otra
       fetchedSession Nothing rueda `shouldBe` Nothing
       fetchedSession Nothing Nothing `shouldBe` Nothing
+
+    it "el diferido de la elegida: solo si es la que rueda, o sin elegida si rueda alguna" $ do
+      let rueda = Just (SessionKey 2026 21 Race)
+          otra  = Just (SessionKey 2026 20 Race)
+      deferrable Nothing [Nothing, Nothing] `shouldBe` False
+      deferrable Nothing [rueda, Nothing] `shouldBe` True
+      deferrable Nothing [Nothing, rueda] `shouldBe` True
+      deferrable rueda [Nothing, rueda] `shouldBe` True
+      deferrable rueda [rueda, Nothing] `shouldBe` True
+      deferrable otra [rueda, rueda] `shouldBe` False
+      deferrable otra [Nothing, Nothing] `shouldBe` False
+      chosenDelay rueda [rueda, Nothing] 41 `shouldBe` 41
+      chosenDelay otra [rueda, rueda] 41 `shouldBe` 0
+      chosenDelay Nothing [rueda, rueda] 41 `shouldBe` 0
+      chosenDelay rueda [Nothing, Nothing] 41 `shouldBe` 0
 
     it "el botón: el título; si no, la elegida con su gran premio; si no, su clave; sin elegida, «Elegir sesión»" $ do
       selectorLabel "São Paulo Grand Prix · Interlagos · Race" Nothing season

@@ -32,6 +32,8 @@ module Common.Session
   , latestStartedKey
   , rollingKey
   , fetchedSession
+  , deferrable
+  , chosenDelay
     -- * El selector
   , SessionPick (..)
   , selectorRaces
@@ -47,6 +49,7 @@ import           Data.Aeson         (FromJSON (..), ToJSON (..), withText)
 import           Data.Char          (isDigit)
 import           Data.List          (find, maximumBy, sortOn)
 import           Data.List.NonEmpty (nonEmpty)
+import           Data.Maybe         (isJust)
 import           Data.Ord           (comparing)
 import           Data.Text          (Text)
 import qualified Data.Text          as T
@@ -234,6 +237,19 @@ fetchedSession :: Maybe SessionKey -> Maybe SessionKey -> Maybe SessionKey
 fetchedSession chosen rolling
   | chosen == rolling = Nothing
   | otherwise         = chosen
+
+-- | Si lo que se ve tiene un directo que diferir. @rolling@ son las sesiones que ruedan según
+-- el directo tal como llega y según el directo con su diferido ('rollingKey' de cada uno): sin
+-- elegida, si rueda alguna; con una, si es una de ellas.
+deferrable :: Maybe SessionKey -> [Maybe SessionKey] -> Bool
+deferrable Nothing rolling         = any isJust rolling
+deferrable chosen@(Just _) rolling = chosen `elem` rolling
+
+-- | El diferido de la elegida: el pedido si hay elegida y es 'deferrable'; si no, 0.
+chosenDelay :: Maybe SessionKey -> [Maybe SessionKey] -> Int -> Int
+chosenDelay chosen rolling delay
+  | isJust chosen && deferrable chosen rolling = delay
+  | otherwise                                  = 0
 
 -- | Un botón de la lista del selector: la sesión, si ya empezó (si no, no se puede
 -- elegir), si es la elegida y si es la que rueda en el directo.
