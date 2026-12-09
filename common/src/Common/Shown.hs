@@ -85,6 +85,7 @@ module Common.Shown
   , delayWaitLabel
   , noticesHeldLabel
   , readingsHeldLabel
+  , radioHeldLabel
   , delayNote
   ) where
 
@@ -601,6 +602,11 @@ delayWaitLabel n wait =
 -- diferido; @s@ son los segundos que faltan.
 noticesHeldLabel :: Int -> Text
 noticesHeldLabel s = "Sin avisos todavía · el primero se ve en " <> formatCountdown s
+
+-- | El aviso de «Radio» con la sesión empezada y lo primero aún retenido por el diferido;
+-- @s@ son los segundos que faltan.
+radioHeldLabel :: Int -> Text
+radioHeldLabel s = "Sin mensajes de radio todavía · el primero se ve en " <> formatCountdown s
 
 -- | El aviso de «Tiempo» con la sesión empezada y lo primero aún retenido por el diferido;
 -- @s@ son los segundos que faltan.

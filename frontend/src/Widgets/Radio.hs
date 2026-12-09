@@ -24,7 +24,7 @@ import           Common.Radio                  (RadioMessage (..))
 import           Common.RaceControl            (clockAt)
 import           Common.Route                  (radioPathFor)
 import           Common.Session                (SessionKey)
-import           Common.Shown                  (Poll (..))
+import           Common.Shown                  (Poll (..), delayWaitLabel)
 import           Common.Types                  (LiveTable (..))
 import           Control.Monad                 (void)
 import qualified Data.Map                      as Map
@@ -68,7 +68,8 @@ radioWidget session live extras = divClass "widget widget--radio" $ do
     closeButton
   out    <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
-  shown  <- holdUniqDyn (radioViewOf <$> cars <*> cutoff <*> radios)
+  wait   <- holdUniqDyn (fmap . delayWaitLabel <$> lvDelay live <*> lvWait live)
+  shown  <- holdUniqDyn (radioViewOf <$> cars <*> cutoff <*> wait <*> radios)
   stage  <- holdUniqDyn (stageOf <$> shown)
   dyn_ (renderStage zone marked (rowsOf <$> shown) <$> stage)
   pure out
@@ -87,13 +88,14 @@ knownCars live = do
   holdUniqDyn kept
 
 -- | Qué parte de la tarjeta se pinta; las filas cambian sin repintarla.
-data Stage = StageLoading | StageBroken | StageEmpty | StageRows
+data Stage = StageLoading | StageBroken | StageEmpty | StageWaiting Text | StageRows
   deriving (Eq)
 
 stageOf :: RadioView -> Stage
 stageOf Loading      = StageLoading
 stageOf Broken       = StageBroken
 stageOf NoMessages   = StageEmpty
+stageOf (Waiting l)  = StageWaiting l
 stageOf (Messages _) = StageRows
 
 -- | Las filas por su puesto contando desde la más vieja, para que una que llega no cambie
@@ -113,6 +115,8 @@ renderStage _ _ _ StageBroken =
 renderStage _ _ _ StageEmpty = do
   table (pure ())
   elClass "p" "status status--empty" $ text "Sin mensajes de radio en esta sesión."
+renderStage _ _ _ (StageWaiting l) =
+  elClass "p" "status status--loading" $ text l
 renderStage zone marked rows StageRows =
   table (void (listWithKey rows (\_ r -> radioRow zone marked r)))
 

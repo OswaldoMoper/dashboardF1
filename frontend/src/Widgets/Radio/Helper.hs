@@ -12,11 +12,12 @@ module Widgets.Radio.Helper
   ) where
 
 import           Common.Radio           (RadioMessage (..), shownRadio)
+import           Common.Shown           (radioHeldLabel)
 import           Common.Types           (LiveTimingRow (..))
 import           Data.Map.Strict        (Map)
 import qualified Data.Map.Strict        as Map
 import           Data.Text              (Text)
-import           Widgets.Fetched.Helper (Fetched (..))
+import           Widgets.Fetched.Helper (Fetched (..), heldFor)
 
 -- | Las siglas y el equipo de cada número de coche.
 type CarDrivers = Map Text (Text, Text)
@@ -35,6 +36,7 @@ data RadioView
   = Loading
   | Broken
   | NoMessages            -- ^ La sesión no tiene ninguno hasta el corte.
+  | Waiting Text          -- ^ Con diferido, mientras la página no tiene historia ni nada hasta el corte.
   | Messages [RadioRow]   -- ^ Lo más nuevo arriba ('Common.Radio.shownRadio').
   deriving (Eq, Show)
 
@@ -44,12 +46,16 @@ carDrivers :: [LiveTimingRow] -> CarDrivers
 carDrivers rows = Map.fromList [ (ltCar r, (ltDriver r, ltTeam r)) | r <- rows, ltCar r /= "" ]
 
 -- | Lo que se enseña con ese corte ('Widgets.Fetched.Helper.delayCutoff') de lo que llegó
--- de @GET \/api\/radio@ (en el orden del backend), con los pilotos de @cars@.
-radioViewOf :: CarDrivers -> Maybe Int -> Fetched [RadioMessage] -> RadioView
-radioViewOf _ _ Pending = Loading
-radioViewOf _ _ Failed  = Broken
-radioViewOf cars cutoff (Got xs) = case shownRadio cutoff xs of
-  [] -> NoMessages
+-- de @GET \/api\/radio@ (en el orden del backend), con los pilotos de @cars@. @wait@ es el
+-- aviso de la espera del diferido: con él, lo que sería 'NoMessages' es 'Waiting'; sin él,
+-- si hay radios que el corte aún no alcanza, es 'Waiting' con lo que faltan.
+radioViewOf :: CarDrivers -> Maybe Int -> Maybe Text -> Fetched [RadioMessage] -> RadioView
+radioViewOf _ _ _ Pending = Loading
+radioViewOf _ _ _ Failed  = Broken
+radioViewOf cars cutoff wait (Got xs) = case shownRadio cutoff xs of
+  [] -> case wait of
+    Just w  -> Waiting w
+    Nothing -> maybe NoMessages (Waiting . radioHeldLabel) (heldFor cutoff (map rmAt xs))
   ms -> Messages (map row ms)
   where
     row m =

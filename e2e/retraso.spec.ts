@@ -161,6 +161,23 @@ test('con diferido y avisos y lecturas aún por llegar, avisos y tiempo dicen cu
     .toMatch(/^Sin lecturas todavía · la primera se ve en 1 min \d+ s$/);
 });
 
+test('con diferido y una radio aún por llegar, la radio dice cuándo se ve', async ({ page }) => {
+  await openDashboard(page);
+  const later = Math.floor(Date.now() / 1000) + 120;
+  await page.route(/\/api\/radio(\?.*)?$/, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify([{ rmAt: later, rmCar: '16', rmUrl: '' }]),
+    }),
+  );
+  await page.goto('/?retraso=0:05');
+  await page.getByRole('button', { name: 'Carrera', exact: true }).click();
+  const layer = '.canvas__layer:not(.canvas__layer--hidden)';
+  await expect
+    .poll(() => page.locator(`${layer} .widget--radio p.status`).textContent(), { timeout: 15000 })
+    .toMatch(/^Sin mensajes de radio todavía · el primero se ve en 1 min \d+ s$/);
+});
+
 test('un clic cambia de modo en toda la página, y el modo y el número se recuerdan', async ({ page }) => {
   await openDashboard(page);
   await answerRollingLive(page);

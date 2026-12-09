@@ -24,7 +24,8 @@ import           Common.Session              (SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
                                               Poll (..), noticesHeldLabel,
-                                              pollIdle, readingsHeldLabel)
+                                              pollIdle, radioHeldLabel,
+                                              readingsHeldLabel)
 import           Common.Traces               (TraceRows (..), channelsInOrder,
                                               traceChannels, tracesHeight)
 import           Common.Types                (ComparisonEntry (..),
@@ -795,20 +796,36 @@ radioSpec = describe "Widgets.Radio.Helper" $ do
     cars `shouldBe` Map.fromList [("16", ("LEC", "Ferrari"))]
 
   it "radioViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
-    RA.radioViewOf cars Nothing F.Pending `shouldBe` RA.Loading
-    RA.radioViewOf cars Nothing F.Failed `shouldBe` RA.Broken
+    RA.radioViewOf cars Nothing Nothing F.Pending `shouldBe` RA.Loading
+    RA.radioViewOf cars Nothing Nothing F.Failed `shouldBe` RA.Broken
 
-  it "radioViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoMessages" $ do
-    RA.radioViewOf cars Nothing (F.Got []) `shouldBe` RA.NoMessages
-    RA.radioViewOf cars (Just 9) (F.Got [msg 10 "16"]) `shouldBe` RA.NoMessages
+  it "radioViewOf: ninguna en la sesión es NoMessages" $ do
+    RA.radioViewOf cars Nothing Nothing (F.Got []) `shouldBe` RA.NoMessages
+    RA.radioViewOf cars (Just 100) Nothing (F.Got []) `shouldBe` RA.NoMessages
+
+  it "radioViewOf: con aviso de espera y ninguna hasta el corte, Waiting con ese aviso" $ do
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got []) `shouldBe` RA.Waiting "En espera"
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got [msg 123 "16"])
+      `shouldBe` RA.Waiting "En espera"
+
+  it "radioViewOf: con radios hasta el corte se enseñan, aunque haya aviso de espera" $
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got [msg 90 "16"])
+      `shouldBe` RA.Messages [RA.RadioRow 90 "LEC" "Ferrari" "https://x/16.mp3"]
+
+  it "radioViewOf: con Pending y aviso de espera, Loading" $
+    RA.radioViewOf cars (Just 100) (Just "En espera") F.Pending `shouldBe` RA.Loading
+
+  it "radioViewOf: sin aviso de espera y radios tras el corte, Waiting con lo que falta" $
+    RA.radioViewOf cars (Just 100) Nothing (F.Got [msg 123 "16"])
+      `shouldBe` RA.Waiting (radioHeldLabel 23)
 
   it "radioViewOf: lo más nuevo arriba, hasta el corte incluido, con el piloto y el equipo de la tabla" $
-    RA.radioViewOf cars (Just 20) (F.Got [msg 10 "16", msg 30 "16", msg 20 "16"])
+    RA.radioViewOf cars (Just 20) Nothing (F.Got [msg 10 "16", msg 30 "16", msg 20 "16"])
       `shouldBe` RA.Messages [ RA.RadioRow 20 "LEC" "Ferrari" "https://x/16.mp3"
                              , RA.RadioRow 10 "LEC" "Ferrari" "https://x/16.mp3" ]
 
   it "radioViewOf: un coche que la tabla no trae sale con su número y sin equipo" $
-    RA.radioViewOf cars Nothing (F.Got [msg 10 "99"])
+    RA.radioViewOf cars Nothing Nothing (F.Got [msg 10 "99"])
       `shouldBe` RA.Messages [RA.RadioRow 10 "99" "" "https://x/99.mp3"]
 
 fetchedSpec :: Spec

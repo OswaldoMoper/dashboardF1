@@ -236,6 +236,7 @@ import           Common.Shown                (Arrivals, DelayChoice (..),
                                               delayNote, delayWait,
                                               delayWaitLabel, delayedPoll,
                                               noticesHeldLabel,
+                                              radioHeldLabel,
                                               readingsHeldLabel,
                                               delayedShown, fetchedAtLabel,
                                               fetchedEvent,
@@ -7750,6 +7751,8 @@ main = hspec $ do
       noticesHeldLabel 23 `shouldBe` "Sin avisos todavía · el primero se ve en 23 s"
       noticesHeldLabel 83 `shouldBe` "Sin avisos todavía · el primero se ve en 1 min 23 s"
       readingsHeldLabel 0 `shouldBe` "Sin lecturas todavía · la primera se ve en 0 s"
+      radioHeldLabel 23 `shouldBe` "Sin mensajes de radio todavía · el primero se ve en 23 s"
+      radioHeldLabel 83 `shouldBe` "Sin mensajes de radio todavía · el primero se ve en 1 min 23 s"
 
     it "el retraso por defecto y el tope se leen como se escriben" $
       (readDelay "0:41", readDelay "45:00") `shouldBe` (Just delayDefaultSeconds, Just delayMaxSeconds)
