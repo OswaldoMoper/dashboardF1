@@ -102,7 +102,8 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               rememberWeather, schedule,
                                               sessionStart, weatherFile, weatherLine,
                                               addedSamples, newRadio, radioLine,
-                                              radioFileOf, readRadioLines,
+                                              pastRadio, radioFileOf, readRadioLines,
+                                              storedRadio,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
                                               withEndedAgo, withLapSectors)
@@ -330,7 +331,8 @@ getRaceControl env param = case sessionKeyParam param of
 
 -- | Las radios de equipo. Sin @?session=@, las de la sesión en directo, o de la última
 -- que sirvió el feed, sin salir a la red ('envRadio'): vacío hasta la primera foto con
--- sesión. __Con una clave__, las guardadas en disco de esa sesión ('getPastRadio'). Vacío,
+-- sesión. __Con una clave__, las de esa sesión pasada, del disco o del archivo
+-- ('getPastRadio'). Vacío,
 -- @latest@ o lo que no es una clave, el rechazo de 'Handler.Query.Helper.sessionKeyParam'.
 --
 -- Como 'getRaceControl', __no cuenta como alguien mirando__.
@@ -340,14 +342,27 @@ getRadio env param = case sessionKeyParam param of
   Right Nothing    -> Served <$> readTVarIO (envRadio env)
   Right (Just key) -> getPastRadio env key
 
+-- | Las radios de una sesión pasada: las guardadas en disco ('getStoredRadio') y, si no
+-- hay ninguna ('storedRadio'), las del archivo de la F1 por el microservicio, sin
+-- guardarlas; lo que el microservicio rechaza se rechaza igual y sus fallos son vacío,
+-- como en 'getPastRaceControl'.
+getPastRadio :: Env -> SessionKey -> IO (Outcome [RadioMessage])
+getPastRadio env key = do
+  stored <- getStoredRadio env key
+  case storedRadio stored of
+    Just found -> pure (Served found)
+    Nothing    ->
+      pastList ("las radios del archivo de " <> renderSessionKey key)
+        (pastRadio <$> Manager.fetchFastF1Radio (envConfig env) (renderSessionKey key))
+
 -- | Las radios guardadas de una sesión pasada: el fichero lo nombra la hora de inicio del
 -- calendario de Jolpica de su año ('radioFileOf'). Vacío si no hay @WEATHER_DIR@, ronda,
 -- sesión o fichero; cualquier fallo de Jolpica, también un 400 o 404, es vacío con la
 -- línea de 'noteFailure', nunca un rechazo.
-getPastRadio :: Env -> SessionKey -> IO (Outcome [RadioMessage])
-getPastRadio env key
-  | null base = pure (Served [])
-  | otherwise = Served . fromMaybe [] <$> attempt ("las radios de " <> renderSessionKey key) (do
+getStoredRadio :: Env -> SessionKey -> IO [RadioMessage]
+getStoredRadio env key
+  | null base = pure []
+  | otherwise = fromMaybe [] <$> attempt ("las radios de " <> renderSessionKey key) (do
       races <-
         either (throwIO . userError) pure . readJolpica
           =<< Historical.fetchSeasonOf (envConfig env) (skYear key)

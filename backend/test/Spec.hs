@@ -425,7 +425,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, weatherFile, weatherLine,
-                                              newRadio, radioFileOf, radioLine, readRadioLines,
+                                              newRadio, pastRadio, radioFileOf, radioLine,
+                                              readRadioLines, storedRadio,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
@@ -1930,6 +1931,23 @@ main = hspec $ do
         memoryOnly <- mkEnv cfg
         LiveContext.keepRadio memoryOnly p2 [] [a]
         doesFileExist ("radio" </> weatherFile (at 17 0)) `shouldReturn` False
+
+  -- Lo que da /fastf1/radio de la Q de Brasil: la radio de Albon de las 17:55:48 y una
+  -- sin hora.
+  describe "las radios del archivo" $ do
+    let albonUrl = "https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3"
+        archive = TE.encodeUtf8 $ T.concat
+          [ "[{\"utc\": \"2026-11-07T17:55:48\", \"car\": \"23\", \"url\": \"", albonUrl, "\"},"
+          , " {\"utc\": \"\", \"car\": \"1\", \"url\": \"https://livetiming.formula1.com/static/x.mp3\"}]" ]
+        albon = RadioMessage
+          { rmAt = floor (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 11 7) (17 * 3600 + 55 * 60 + 48)))
+          , rmCar = "23", rmUrl = albonUrl }
+
+    it "el JSON del archivo da sus radios, y la que no trae hora se descarta" $
+      fmap pastRadio (eitherDecodeStrict archive) `shouldBe` Right [albon]
+
+    it "con algo en disco sirve el disco; con el disco vacío, el archivo" $
+      (storedRadio [albon], storedRadio []) `shouldBe` (Just [albon], Nothing)
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma

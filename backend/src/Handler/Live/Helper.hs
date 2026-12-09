@@ -57,6 +57,8 @@ module Handler.Live.Helper
   , chequeredGrace
   , feedRaceControl
   , feedRadio
+  , pastRadio
+  , storedRadio
   , sessionFinalised
   , sessionStart
   , parseGmtOffset
@@ -794,11 +796,23 @@ feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fs
 feedRadio :: FeedSession -> [RadioMessage]
 feedRadio fs =
   sessionRadio (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
-    (mapMaybe radioOf (fsRadio fs))
+    (pastRadio (fsRadio fs))
+
+-- | Las radios tal como llegan, en su orden y sin ventana: las del microservicio de una
+-- sesión pasada (@\/fastf1\/radio@) ya son solo de esa sesión. Una radio cuya hora no se
+-- lee se descarta.
+pastRadio :: [FeedRadio] -> [RadioMessage]
+pastRadio = mapMaybe radioOf
   where
     radioOf r = do
       at <- parseNaiveInstant (frdUtc r)
       pure RadioMessage {rmAt = posixSecond at, rmCar = frdCar r, rmUrl = frdUrl r}
+
+-- | Las radios de una sesión pasada que sirve el disco: 'Just' si guardó alguna, y
+-- entonces no se pide el archivo; 'Nothing' si no hay ninguna, y entonces sí.
+storedRadio :: [RadioMessage] -> Maybe [RadioMessage]
+storedRadio []     = Nothing
+storedRadio stored = Just stored
 
 -- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
 -- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.
