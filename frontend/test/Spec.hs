@@ -8,7 +8,8 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               LiveEntry (..), chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
                                               Added (..), WithGroups (..),
-                                              Curve (..), Layer (..))
+                                              Curve (..), Layer (..),
+                                              deltaFormula)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race,
@@ -352,17 +353,30 @@ canvasSpec = do
       flat = filter (not . chartTypeTraces) chartTypesInOrder
   describe "seriesOf" $
     it "con los dos coches con vuelta, una Δ por frontera; si a uno le falta, ninguna" $ do
-      length (C.seriesOf AgainstReference both) `shouldBe` 4
-      C.seriesOf AgainstReference refNoLap `shouldBe` []
+      length (C.seriesOf AgainstReference Nothing both) `shouldBe` 4
+      C.seriesOf AgainstReference Nothing refNoLap `shouldBe` []
 
   describe "rowSeries" $
-    it "en el tipo 1, la Δ del coche al frente; en las trazas, la del par" $ do
+    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, en las trazas la de los dos primeros" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "16" (26, 27, 27), car "4" (26, 27.5, 27), car "1" (25, 27, 27)]}
           front f t = (view t AgainstReference) {C.vFront = f}
       C.rowSeries (front (Just "1") SectorDelta) three `shouldBe` [0, -1, -1, -1]
       C.rowSeries (front Nothing SectorDelta) three `shouldBe` [0, 0, 0.5, 0.5]
-      C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
+      C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, -1, -1, -1]
+      C.rowSeries (front Nothing TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
+
+  describe "frontPair" $
+    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar o con un pulsado ajeno, los dos primeros" $ do
+      let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
+          three = (comparisonN 0) {lcEntries = [car "LEC" (26, 27, 27), car "NOR" (26, 27.5, 27), car "RUS" (25, 27, 27)]}
+          formula = fmap deltaFormula
+      formula (C.frontPair AgainstReference (Just "RUS") three) `shouldBe` Just "RUS − LEC"
+      formula (C.frontPair AgainstReference (Just "NOR") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference Nothing three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "LEC") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "XXX") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "RUS") (comparisonN 0)) `shouldBe` Nothing
 
   describe "groupLaps" $
     it "las vueltas de los pilotos pedidos, en su orden; nada del ejemplo ni de un fallo" $ do
