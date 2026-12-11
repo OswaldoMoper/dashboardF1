@@ -47,7 +47,7 @@ import           Common.OwnLayouts             (OwnLayout (..), Template (..),
                                                 addCopy, addFromTemplate,
                                                 copyName, deleteOwn, layoutsKey,
                                                 ownLayout, readOwnLayouts, renameOwn,
-                                                saveOwnLayouts, templates)
+                                                saveOwnLayouts, templateCards, templates)
 import           Common.Pair                   (CardPair (..), Junction (..),
                                                 alignColumns,
                                                 keepPaired)
@@ -241,7 +241,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   now         <- holdDyn (seconds start) (seconds . _tickInfo_lastUTC <$> minute)
   (layouts, layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ mdo
     (tabs, active, blendNow, editing) <-
-      dashboardHeader (blendOnOpen savedBlend) openDyn owned unfit shownAtFactory anyMoved shownCounts activeCards activeShown
+      dashboardHeader (blendOnOpen savedBlend) openDyn owned unfit shownAtFactory anyMoved shownCounts activeCards activeShown fromCanvas
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
     delay   <- holdDyn (choiceDelay initial) (choiceDelay <$> updated choice)
     performEvent_ (liftJSM . rememberDelay <$> updated choice)
@@ -256,13 +256,15 @@ dashboardPage = divClass "page page--dashboard" $ mdo
     (p, choice) <- sessionBand initial openDyn (deferrable <$> session <*> rolling) session now season liveKey (lvPoll delayed) (lvPoll shown)
                      (lvAge shown) fetched fetchedLive
     pure (tabs, active, shown, (fetched, fetchedLive), editing, p, blendNow)
-  mounted <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $
-    listHoldWithKey (Map.fromList (keyed owned)) (keyChanges layouts) $ \_ o ->
+  (fromCanvas, mounted) <- elDynClass "div" (canvasClass <$> openDyn <*> editOn edit) $ do
+    picks <- emptyCanvas (Map.null <$> layouts)
+    ms <- listHoldWithKey (Map.fromList (keyed owned)) (keyChanges layouts) $ \_ o ->
       case ownLayout o of
         Nothing -> pure Nothing
         Just l  -> do
           r <- liftJSM (readSaved l)
           Just <$> layer blend session live polled layoutDyn edit shortcut l r
+    pure (picks, ms)
   let layers = Map.mapMaybe id <$> mounted
   shortcut    <- holdDyn (shortcutFromStored savedShort)
                    (switchDyn (leftmost . map layerShortcut . Map.elems <$> layers))
@@ -364,12 +366,13 @@ headerToggle = do
 dashboardHeader :: MonadWidget t m
                 => Blend -> Dynamic t Bool -> [OwnLayout] -> (LayoutId -> Bool) -> Dynamic t Bool
                 -> Dynamic t Bool -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig] -> Dynamic t (Maybe Shown)
+                -> Event t Template
                 -> m (Dynamic t (Map (Int, LayoutId) OwnLayout), Dynamic t (Maybe LayoutId), Dynamic t Blend, Edit t)
-dashboardHeader initialBlend openDyn owned unfit atFactoryNow movedNow countsNow cardsNow shownNow =
+dashboardHeader initialBlend openDyn owned unfit atFactoryNow movedNow countsNow cardsNow shownNow fromCanvas =
   elDynClass "div" (headerClass <$> openDyn) $ do
     el "h1" $ text "F1 Functional Dashboard"
     divClass "dashboard-header__controls" $ do
-      (tabs, active, edit) <- layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow
+      (tabs, active, edit) <- layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow fromCanvas
       blend <- divClass "dashboard-header__options" $ blendField initialBlend
       pure (tabs, active, blend, edit)
   where
@@ -1284,8 +1287,9 @@ data Edit t = Edit
 layoutSwitcher :: MonadWidget t m
                => [OwnLayout] -> (LayoutId -> Bool) -> Dynamic t Bool -> Dynamic t Bool
                -> Dynamic t (Int, Int) -> Dynamic t [WidgetConfig] -> Dynamic t (Maybe Shown)
+               -> Event t Template
                -> m (Dynamic t (Map (Int, LayoutId) OwnLayout), Dynamic t (Maybe LayoutId), Edit t)
-layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = divClass "layout-switcher" $ mdo
+layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow fromCanvas = divClass "layout-switcher" $ mdo
   let entering = () <$ ffilter id (updated editing)
       tabs0    = Map.fromList [((n, ownId o), o) | (n, o) <- zip [0 :: Int ..] owned]
       first    = ownId <$> listToMaybe owned
@@ -1355,15 +1359,17 @@ layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = d
       listMoved = (/=) <$> ordered <*> (Map.elems <$> entryTabs)
       copyWanted = attachWithMaybe (\(us, a, s) () -> (\o sh -> (fst (addCopy us o []), sh)) <$> a <*> s)
                      ((,,) <$> current used <*> current activeTab <*> current shownNow) copyAsked
-      templateWanted = attachWith (\us t -> fst (addFromTemplate us t [])) (current used) templateAsked
+      templateWanted = attachWith (\us t -> fst (addFromTemplate us t [])) (current used) (leftmost [templateAsked, fromCanvas])
   copied <- performEvent ((\(n, s) -> n <$ liftJSM (writeStored (savedKey (ownId n)) (saveLayout s))) <$> copyWanted)
   fresh  <- performEvent ((\n -> n <$ liftJSM (removeStored (savedKey (ownId n)))) <$> templateWanted)
   let created = leftmost [copied, fresh]
+  performEvent_ $ liftJSM . writeStored layoutsKey . saveOwnLayouts . (\(ts, n) -> Map.elems ts ++ [n])
+    <$> gate (not <$> current editing) (attach (current tabs) created)
   let kept = pendingIn <$> current pending <*> current ordered
   performEvent_ (liftJSM . finishList <$> tag ((,,) <$> kept <*> current entryTabs <*> current createdIds) finish)
   performEvent_ (liftJSM . mapM_ (removeStored . savedKey) <$> tag (current createdIds) cancel)
   toggled <- editToggle editing
-  add    <- addMenu editing cardsNow
+  add    <- addMenu ((&&) <$> editing <*> (isJust <$> active)) cardsNow
   magnet <- magnetToggle editing cancel
   reset  <- confirmButton resetConfirm editing (not <$> atFactoryNow)
   cancel <- confirmButton cancelConfirm editing ((||) <$> movedNow <*> listMoved)
@@ -1542,6 +1548,21 @@ addMenu editing cards = elClass "span" "widget-add" $ mdo
       "type" =: "button"
         <> (if f then "class" =: "widget-add__item" else "class" =: "widget-add__item widget-add__item--unfit" <> "disabled" =: "")
     noteAttrs f = "class" =: "widget-add__note" <> (if f then "hidden" =: "" else mempty)
+
+-- | El bloque del lienzo sin layouts (visible mientras @empty@): una plantilla por botón, con su
+-- nombre y el texto de sus tarjetas ('templateCards'). Devuelve la plantilla pulsada.
+emptyCanvas :: MonadWidget t m => Dynamic t Bool -> m (Event t Template)
+emptyCanvas empty = elDynAttr "div" (attrs <$> empty) $ do
+  el "h2" $ text "No tienes ningún layout"
+  el "p" $ text "Empieza desde una plantilla. La copia es tuya: muévela, renómbrala o bórrala; la plantilla no cambia."
+  leftmost <$> divClass "canvas-empty__templates" (mapM item templates)
+  where
+    attrs e = "class" =: "canvas-empty" <> (if e then mempty else "hidden" =: "")
+    item t = do
+      (b, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "canvas-empty__template") $ do
+        elClass "span" "canvas-empty__name" $ text (templateName t)
+        elClass "span" "canvas-empty__cards" $ text (templateCards (templateLayout t))
+      pure (t <$ domEvent Click b)
 
 -- | «+ Layout ▾», solo visible en edición: abre la lista con la copia de la pestaña activa
 -- (@activeName@; sin activa, no está), el rótulo «Desde una plantilla», que no se pulsa, y una

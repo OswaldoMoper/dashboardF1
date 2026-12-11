@@ -3634,3 +3634,56 @@ body {
 .group-dot > span {
   flex: 1;
 }
+
+/* El lienzo sin layouts: un bloque centrado con una plantilla por botón. */
+.canvas-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(560px, 90%);
+  transform: translate(-50%, -50%);
+}
+
+.canvas-empty[hidden] {
+  display: none;
+}
+
+.canvas-empty h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-lg);
+  font-weight: 400;
+}
+
+.canvas-empty p {
+  margin: 0 0 var(--sp-3);
+  color: var(--c-muted);
+}
+
+.canvas-empty__templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.canvas-empty__template {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3);
+  font: inherit;
+  color: var(--c-text);
+  text-align: left;
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.canvas-empty__template:hover {
+  background: var(--c-surface-3);
+}
+
+.canvas-empty__cards {
+  font-size: var(--fs-sm);
+  color: var(--c-muted);
+}
