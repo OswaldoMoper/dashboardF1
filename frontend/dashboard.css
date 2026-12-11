@@ -150,6 +150,12 @@ body {
   height: calc(100vh - var(--sp-5) * 2 - var(--band-h));
 }
 
+/* En edición se abre entre la banda y el lienzo el alto del tirador de los bloques
+   emparejados (`.pair-handle`); el lienzo mide lo mismo. */
+.canvas--editing {
+  margin-top: 11px;
+}
+
 /* Una capa por layout, del tamaño del lienzo, para que los porcentajes de los slots
    se sigan midiendo contra él. Las dos se montan una vez y la del layout inactivo
    se oculta (2026-09-29 (j)). */
@@ -2070,6 +2076,40 @@ body {
 .canvas--editing .canvas__link--paired {
   color: var(--c-text);
   border-color: var(--c-text);
+}
+
+/* El tirador de un bloque emparejado, colgado del borde superior de las dos: solo en
+   edición. Mide 11 px de alto, lo mismo que se abre el lienzo en edición, para que el de
+   las emparejadas del borde superior no pise la banda. */
+.pair-handle {
+  display: none;
+}
+
+.canvas--editing .pair-handle {
+  position: absolute;
+  z-index: 8;
+  display: block;
+  box-sizing: border-box;
+  height: 11px;
+  padding: 0 var(--sp-2);
+  transform: translate(-50%, -100%);
+  font: inherit;
+  font-size: 10px;
+  line-height: 9px;
+  white-space: nowrap;
+  color: var(--c-muted);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  cursor: move;
+  user-select: none;
+  transition: left 0.15s, top 0.15s;
+}
+
+.canvas--editing .pair-handle:hover {
+  color: var(--c-text);
+  border-color: var(--c-muted);
 }
 
 .car-selector__select {

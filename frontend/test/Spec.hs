@@ -128,6 +128,18 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
         `shouldBe` [(0, 0, 120, 120)]
       D.pairBlocks [live, drivers] [joined] `shouldBe` [(0, 0, 60, 90)]
 
+    it "el tirador: arriba de las dos, en la junta o en el centro si una va sobre otra" $ do
+      let stacked = CardPair (WidgetId "drivers") (WidgetId "live")
+          wide    = drivers {wcW = 80}
+          self    = CardPair (WidgetId "live") (WidgetId "live")
+          apart   = CardPair (WidgetId "drivers") (WidgetId "lap-comparison")
+      D.pairHandles [live, lap, drivers] [joined, stacked, self, apart]
+        `shouldBe` [(joined, (60, 0)), (stacked, (30, 0))]
+      D.pairHandles [lap, live] [CardPair (WidgetId "lap-comparison") (WidgetId "live")]
+        `shouldBe` [(CardPair (WidgetId "lap-comparison") (WidgetId "live"), (60, 0))]
+      D.pairHandles [live, wide] [stacked] `shouldBe` [(stacked, (40, 0))]
+      D.pairHandles [live] [joined] `shouldBe` []
+
   describe "el separador de la junta" $ do
     let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
         far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
@@ -189,6 +201,13 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
       [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just (held f)) Nothing Nothing)) | f <- [True, False] ]
         `shouldBe` map Just ["widget-slot widget-slot--held", "widget-slot widget-slot--held widget-slot--blocked"]
       Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just (held True)) Nothing Nothing)) `shouldBe` Just (heldStyle (held True))
+
+    it "la compañera que se lleva con el tirador sigue al puntero como la cogida" $ do
+      let mate fits = Held (widgetId lap) 61 2 60 85 fits
+          other     = Held (WidgetId "live") 1 2 60 90 True
+      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just other) Nothing (Just (mate f)))) | f <- [True, False] ]
+        `shouldBe` map Just ["widget-slot widget-slot--held", "widget-slot widget-slot--held widget-slot--blocked"]
+      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just other) Nothing (Just (mate True)))) `shouldBe` Just (heldStyle (mate True))
 
     it "otra cogida no cambia la suya" $
       D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing Nothing)
