@@ -942,6 +942,59 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
   it "tickLabel: HH:MM con el desfase" $ do
     W.tickLabel 0 3600 `shouldBe` "01:00"
     W.tickLabel (-21600) 0 `shouldBe` "18:00"
+
+  it "weatherMode: el primero que quepa, de más a menos" $ do
+    let ps = plots
+    W.weatherMode (1800, 1000) 6 ps `shouldBe` W.Stacked
+    W.weatherMode (900, 300) 6 ps `shouldBe` W.Columns 4 4
+    W.weatherMode (450, 300) 6 ps `shouldBe` W.Columns 2 4
+    W.weatherMode (450, 220) 6 ps `shouldBe` W.Columns 2 2
+    W.hiddenPlots (W.weatherMode (450, 220) 6 ps) ps `shouldBe` drop 2 ps
+    W.weatherMode (450, 180) 6 ps `shouldBe` W.Columns 2 2
+    W.weatherMode (200, 140) 6 ps `shouldBe` W.OneAtATime 70
+    W.weatherMode (200, 100) 6 ps `shouldBe` W.FiguresOnly
+    W.hiddenPlots (W.weatherMode (200, 100) 6 ps) ps `shouldBe` ps
+    W.weatherMode (200, 100) 6 [] `shouldBe` W.FiguresOnly
+
+  it "notFitNotice: nombra las que no caben" $ do
+    let [temp, hum, pres, wind] = plots
+    W.notFitNotice [] `shouldBe` Nothing
+    W.notFitNotice [pres, wind] `shouldBe` Just "Presión y Viento no caben: agranda la tarjeta"
+    W.notFitNotice [wind] `shouldBe` Just "Viento no cabe: agranda la tarjeta"
+    W.notFitNotice [hum, pres, wind] `shouldBe` Just "Humedad, Presión y Viento no caben: agranda la tarjeta"
+    W.notFitNotice [temp, hum] `shouldBe` Just "Temperatura y Humedad no caben: agranda la tarjeta"
+
+  it "weatherMode: nunca Columns sin columnas ni sin gráficas, y lo oculto completa lo enseñado" $
+    property $ forAll (choose (100, 2000)) $ \w -> forAll (choose (100, 2000)) $ \h ->
+      forAll (choose (1, 4)) $ \k -> do
+        let ps = take k plots
+            m  = W.weatherMode (w, h) 6 ps
+            hidden = W.hiddenPlots m ps
+            shown  = take (length ps - length hidden) ps
+        counterexample (show m) $
+          (case m of
+             W.Columns c n -> c >= 1 && n >= 1
+             _             -> True)
+            && shown ++ hidden == ps
+
+  it "weatherMode: más alto con el mismo ancho nunca enseña menos gráficas" $
+    property $ forAll (choose (100, 2000)) $ \w -> forAll (choose (100, 1999)) $ \h ->
+      forAll (choose (1, 4)) $ \k -> forAll (choose (1, 50)) $ \d -> do
+        let ps = take k plots
+            rank m = case m of
+              W.FiguresOnly  -> 0 :: Int
+              W.OneAtATime _ -> 1
+              W.Columns _ j  -> 1 + j
+              W.Stacked      -> 100
+        counterexample (show (W.weatherMode (w, h) 6 ps, W.weatherMode (w, h + d) 6 ps)) $
+          rank (W.weatherMode (w, h) 6 ps) <= rank (W.weatherMode (w, h + d) 6 ps)
+
+  it "plotCaption: título y la última cifra de cada línea" $ do
+    W.plotCaption temperature [(GaugeAir, 24.6), (GaugeTrack, 28)] `shouldBe` "Temperatura Aire 24.6 · Pista 28.0"
+    W.plotCaption humidity [(GaugeHumidity, 58.3)] `shouldBe` "Humedad % 58.3"
+
+  it "spanLabels: inicio y fin del eje" $
+    W.spanLabels 0 (9 * 3600 + 6 * 60, 11 * 3600 + 30 * 60) `shouldBe` ("09:06", "11:30")
   where
     withTrack w x = w {weReading = (weReading w) {wrTrackTemp = x}}
 
