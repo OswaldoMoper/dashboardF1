@@ -1261,3 +1261,195 @@ test('Live Timing con el feed: S1 a S3 tras Best Lap, con su color y su mejor ma
   expect(scroll).not.toBeNull();
   expect(scroll!.wide).toBe(page.viewportSize()!.width < 1500);
 });
+
+test.describe('los layouts propios', () => {
+  const RACE = [[0, 0, 60, 90], [60, 0, 60, 85], [0, 90, 60, 30], [60, 90, 60, 30]];
+  const FACTORY = ['Race Overview', 'Qualy', 'Strategy', 'Carrera'];
+  const LIST = 'dashboardF1.layouts';
+
+  test.beforeEach(async ({ page }) => {
+    await openDashboard(page);
+    await expect(page.locator('.widget--comparison')).toBeVisible();
+  });
+
+  const tabs = (page: Page) => page.locator('.layout-switcher__item button:visible');
+  const activeLayer = (page: Page) => page.locator('.canvas__layer:not(.canvas__layer--hidden)');
+  const edit = (page: Page) => page.getByRole('button', { name: '✎ Editar layout' }).click();
+  const rename = (page: Page) => page.locator('.layout-rename:visible');
+  const box = (page: Page) => page.locator('.layout-switcher__name');
+  const stored = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
+
+  // La página escribe lo guardado una vuelta del bucle después del clic.
+  async function finish(page: Page): Promise<void> {
+    await page.getByRole('button', { name: '✓ Terminar edición' }).click();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 0)));
+  }
+
+  async function addCopy(page: Page): Promise<void> {
+    await page.locator('.layout-add__btn').click();
+    await page.locator('.layout-add__copy').click();
+  }
+
+  // ✕ de la pestaña activa y «Sí» a su pregunta.
+  async function deleteActive(page: Page): Promise<void> {
+    await page.locator('.layout-delete:visible').click();
+    await page.locator('.confirm--layout-delete .confirm__question:visible')
+      .getByRole('button', { name: 'Sí', exact: true }).click();
+  }
+
+  // Pulsa la pestaña i y espera a que su capa se vea y a que ✎ y ✕ se pinten junto a ella.
+  async function pick(page: Page, i: number): Promise<void> {
+    await tabs(page).nth(i).click();
+    await expect(page.locator('.canvas__layer').nth(i)).not.toHaveClass(/canvas__layer--hidden/);
+    await expect(page.locator('.layout-delete:visible')).toHaveCount(1);
+    await expect(rename(page)).toHaveCount(1);
+  }
+
+  // Abre la caja de la pestaña activa, escribe `text` (la caja abre con todo seleccionado) y pulsa `key`.
+  async function typeName(page: Page, text: string, key: string): Promise<void> {
+    await rename(page).click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type(text);
+    await page.keyboard.press(key);
+  }
+
+  // Los rectángulos de la capa que se ve, en unidades del lienzo.
+  async function units(page: Page): Promise<number[][]> {
+    return activeLayer(page).evaluate((layer) => {
+      const c = layer.getBoundingClientRect();
+      return Array.from(layer.querySelectorAll(':scope > .widget-slot'), (el) => {
+        const r = el.getBoundingClientRect();
+        return [r.left - c.left, r.top - c.top, r.width, r.height].map((v, i) =>
+          Math.round((v / (i % 2 ? c.height : c.width)) * 120),
+        );
+      });
+    });
+  }
+
+  test('una copia de Race Overview se renombra, se guarda y sobrevive a recargar', async ({ page }) => {
+    await edit(page);
+    await addCopy(page);
+    await expect(tabs(page)).toHaveText([...FACTORY, 'Copia de «Race Overview»']);
+    await expect(page.locator('.canvas__layer').nth(4)).not.toHaveClass(/canvas__layer--hidden/);
+    await expect.poll(() => units(page)).toEqual(RACE);
+
+    await typeName(page, 'Mi carrera', 'Enter');
+    await expect(tabs(page)).toHaveText([...FACTORY, 'Mi carrera']);
+    await finish(page);
+    await expect.poll(() => stored(page, LIST)).toContain('Mi carrera');
+
+    await page.reload();
+    await expect(tabs(page)).toHaveText([...FACTORY, 'Mi carrera']);
+    await tabs(page).nth(4).click();
+    await expect(page.locator('.canvas__layer').nth(4)).not.toHaveClass(/canvas__layer--hidden/);
+    await expect.poll(() => units(page)).toEqual(RACE);
+  });
+
+  test('Esc en la caja deja el nombre y no llega a la ventana', async ({ page }) => {
+    await edit(page);
+    await page.evaluate(() => {
+      (window as unknown as { __esc: number }).__esc = 0;
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') (window as unknown as { __esc: number }).__esc++;
+      });
+    });
+    await typeName(page, 'Otra cosa', 'Escape');
+    await expect(box(page)).toHaveCount(0);
+    await expect(tabs(page)).toHaveText(FACTORY);
+    expect(await page.evaluate(() => (window as unknown as { __esc: number }).__esc)).toBe(0);
+  });
+
+  test('sin ningún layout, el lienzo ofrece las cuatro plantillas y «Carrera» crea la suya', async ({ page }) => {
+    await edit(page);
+    await addCopy(page);
+    await expect(tabs(page)).toHaveCount(5);
+    for (let left = 5; left > 0; left--) {
+      await deleteActive(page);
+      await expect(tabs(page)).toHaveCount(left - 1);
+    }
+    const empty = page.locator('div.canvas-empty:visible');
+    await expect(empty.locator('h2')).toHaveText('No tienes ningún layout');
+    await expect(empty.locator('button.canvas-empty__template')).toHaveCount(4);
+    await expect(empty.locator('.canvas-empty__name')).toHaveText(FACTORY);
+    await expect(page.locator('.widget-add__btn:visible')).toHaveCount(0);
+
+    await empty.locator('button.canvas-empty__template', { hasText: 'Carrera' }).click();
+    await expect(tabs(page)).toHaveText(['Carrera']);
+    const layer = activeLayer(page);
+    await expect(layer.locator('.widget--live-timing')).toBeVisible();
+    await expect(layer.locator('.widget--race-control')).toBeVisible();
+    await expect(layer.locator('.widget--radio')).toBeVisible();
+    await expect(layer.locator('.widget--weather')).toBeVisible();
+    await expect(layer.locator(':scope > .widget-slot')).toHaveCount(4);
+
+    await finish(page);
+    await expect.poll(() => stored(page, LIST)).toContain('Carrera');
+    await page.reload();
+    await expect(tabs(page)).toHaveText(['Carrera']);
+    await expect(activeLayer(page).locator('.widget--live-timing')).toBeVisible();
+  });
+
+  test('lo guardado de hoy se lee tal cual, sin escribir la lista', async ({ page }) => {
+    const moved = [[0, 0, 60, 90], [60, 30, 60, 85], [0, 90, 60, 30], [60, 0, 60, 30]];
+    const ids = ['live-timing', 'lap-comparison', 'driver-stats', 'constructor-stats'];
+    const seeded = JSON.stringify(moved.map(([x, y, w, h], i) => (
+      { savedId: ids[i], savedX: x, savedY: y, savedW: w, savedH: h }
+    )));
+    await page.evaluate((s) => localStorage.setItem('dashboardF1.layout.race-overview', s), seeded);
+    await page.reload();
+    await expect(page.locator('.widget--comparison')).toBeVisible();
+    await expect(tabs(page)).toHaveText(FACTORY);
+    await expect.poll(() => units(page)).toEqual(moved);
+    await page.waitForTimeout(600);
+    expect(await stored(page, LIST)).toBeNull();
+  });
+
+  test('«Cancelar» deshace crear, renombrar y borrar, y no escribe la lista', async ({ page }) => {
+    await edit(page);
+    await addCopy(page);
+    await expect(tabs(page)).toHaveCount(5);
+    await pick(page, 1);
+    await typeName(page, 'Otro nombre', 'Enter');
+    await expect(tabs(page).nth(1)).toHaveText('Otro nombre');
+    await pick(page, 2);
+    await deleteActive(page);
+    await expect(tabs(page)).toHaveText(['Race Overview', 'Otro nombre', 'Carrera', 'Copia de «Race Overview»']);
+
+    await page.getByRole('button', { name: '✗ Cancelar' }).click();
+    await page.locator('.confirm--cancel .confirm__question:visible')
+      .getByRole('button', { name: 'Sí', exact: true }).click();
+    await expect(tabs(page)).toHaveText(FACTORY);
+    await page.waitForTimeout(600);
+    expect(await stored(page, LIST)).toBeNull();
+  });
+
+  test('un nombre vacío deja el de antes y salir de la caja guarda lo escrito, recortado', async ({ page }) => {
+    await edit(page);
+    await rename(page).click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Enter');
+    await expect(box(page)).toHaveCount(0);
+    await expect(tabs(page)).toHaveText(FACTORY);
+
+    await rename(page).click();
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type('  Otra  ');
+    await page.locator('.canvas').click({ position: { x: 200, y: 300 } });
+    await expect(box(page)).toHaveCount(0);
+    await expect(tabs(page)).toHaveText(['Otra', 'Qualy', 'Strategy', 'Carrera']);
+  });
+
+  test('borrar cae a la pestaña de la izquierda', async ({ page }) => {
+    await edit(page);
+    await tabs(page).nth(1).click();
+    await expect(page.locator('.canvas__layer').nth(1)).not.toHaveClass(/canvas__layer--hidden/);
+    await page.locator('.layout-delete:visible').click();
+    const question = page.locator('.confirm--layout-delete .confirm__question:visible');
+    await expect(question).toContainText('¿Borrar «Qualy»?');
+    await question.getByRole('button', { name: 'Sí', exact: true }).click();
+    await expect(tabs(page)).toHaveText(['Race Overview', 'Strategy', 'Carrera']);
+    await expect(page.locator('.canvas__layer').nth(0)).not.toHaveClass(/canvas__layer--hidden/);
+    await expect(activeLayer(page)).toHaveCount(1);
+  });
+});
