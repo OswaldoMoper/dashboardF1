@@ -46,7 +46,7 @@ import           Common.Origin                 (Sourced (..))
 import           Common.OwnLayouts             (OwnLayout (..), Template (..),
                                                 addCopy, addFromTemplate,
                                                 copyName, deleteOwn, layoutsKey,
-                                                ownLayout, readOwnLayouts,
+                                                ownLayout, readOwnLayouts, renameOwn,
                                                 saveOwnLayouts, templates)
 import           Common.Pair                   (CardPair (..), Junction (..),
                                                 alignColumns,
@@ -92,6 +92,7 @@ import           Common.Types                  (BandFlag (..), BandPiece,
                                                 pieceSeparator, pieceWord,
                                                 sessionTitle, shownClock,
                                                 shownNext, tickClock)
+import           Control.Applicative           ((<|>))
 import           Control.Concurrent            (threadDelay)
 import           Control.Monad                 (forM_, join, mfilter, when)
 import           Control.Monad.IO.Class        (liftIO)
@@ -113,7 +114,8 @@ import qualified GHCJS.DOM.Element             as DOM (closest,
                                                        removeAttribute,
                                                        setAttribute)
 import qualified GHCJS.DOM.EventM              as DOM (event, mouseClientXY, on,
-                                                       preventDefault, target)
+                                                       preventDefault, stopPropagation,
+                                                       target)
 import qualified GHCJS.DOM.GlobalEventHandlers as DOM (blur, click, keyDown, keyUp,
                                                        mouseDown, mouseMove,
                                                        mouseUp)
@@ -1265,6 +1267,12 @@ data Edit t = Edit
 -- «Cancelar» vuelve a las pestañas de la entrada (y a la activa, si la de ahora no estaba) y
 -- quita lo guardado de las creadas.
 --
+-- __Renombrar también__ (2026-12-02 (v) y (x)): ✎, junto a la ✕ de la pestaña activa y solo al
+-- editar, vuelve la pestaña una caja con el nombre ('nameBox'); mientras está abierta, ✎ y ✕ se
+-- esconden. Enter o salir de la caja ponen el nombre escrito, sin espacios a los lados; vacío o
+-- Esc dejan el de antes. Como lo demás de la lista, se guarda al «Terminar» y «Cancelar» lo
+-- devuelve.
+--
 -- @unfit@ dice qué layouts volvieron al de fábrica porque lo guardado no encajaba: cada uno
 -- lleva un asterisco, y hay __una sola nota__ para todos, bajo el primero de ellos, abierta al cargar.
 -- Pulsarla la cierra y pasar el ratón por un botón con asterisco la vuelve a
@@ -1286,10 +1294,16 @@ layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = d
   editing <- holdDyn False $ leftmost [False <$ cancel, not <$> tag (current editing) toggled]
   let finish = gate (current editing) toggled
   createdIds <- foldDyn ($) [] $ leftmost [const [] <$ entering, (:) . ownId <$> created]
+  renaming <- holdDyn Nothing $ leftmost
+    [ Just <$> pens
+    , Nothing <$ boxClosed
+    , Nothing <$ updated editing
+    ]
   tabs <- foldDyn ($) tabs0 $ leftmost
     [ const <$> tag (current entryTabs) cancel
     , (\o ts -> Map.insert (nextOrder ts, ownId o) o ts) <$> created
     , (\i -> Map.filter ((/= i) . ownId)) <$> deletes
+    , (\(i, n) ts -> Map.fromList (zip (Map.keys ts) (renameOwn i n (Map.elems ts)))) <$> renamed
     ]
   active <- holdDyn first $ leftmost
     [ Just <$> clicks
@@ -1302,21 +1316,39 @@ layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = d
   activeAtEntry <- holdDyn first (tag (current active) entering)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
-  open  <- holdDyn True (False <$ switchDyn (leftmost . map (\(_, _, x, _) -> x) . Map.elems <$> items))
-  hover <- holdDyn False (switchDyn (leftmost . map (\(_, h, _, _) -> h) . Map.elems <$> items))
-  let shown   = (&&) <$> noted <*> ((||) <$> open <*> hover)
-      ordered = Map.elems <$> tabs
-      names   = map ownName . filter (unfit . ownId) <$> ordered
-      holder  = listToMaybe . filter unfit . map ownId <$> ordered
-      clicks  = switchDyn (leftmost . map (\(c, _, _, _) -> c) . Map.elems <$> items)
-      deletes = switchDyn (leftmost . map (\(_, _, _, d) -> d) . Map.elems <$> items)
+  open  <- holdDyn True (False <$ fromItems tabCloses items)
+  hover <- holdDyn False (fromItems tabHovers items)
+  let shown     = (&&) <$> noted <*> ((||) <$> open <*> hover)
+      ordered   = Map.elems <$> tabs
+      names     = map ownName . filter (unfit . ownId) <$> ordered
+      holder    = listToMaybe . filter unfit . map ownId <$> ordered
+      clicks    = fromItems tabClicks items
+      deletes   = fromItems tabDeletes items
+      pens      = fromItems tabPens items
+      boxClosed = fromItems tabRenames items
+      -- Lo que dice la caja abierta: «Terminar» lo pone aunque la caja aún no se haya cerrado.
+      typedNow  = join (foldr (\e r -> (<|>) <$> tabTyped e <*> r) (constDyn Nothing) . Map.elems <$> items)
+      pending   = (>>= \(i, t) -> validName (i, Just t)) <$> typedNow
+      renamed   = leftmost [fmapMaybe validName boxClosed, fmapMaybe id (tag (current pending) finish)]
   items <- listHoldWithKey tabs0 (keyChanges tabs) $ \k@(_, i) o -> do
-    holds <- sample (current ((== Just i) <$> holder))
-    note  <- sample (current (unfitNote <$> names))
-    let name = ownName . fromMaybe o . Map.lookup k <$> tabs
-    (c, h, x) <- layoutButton noted shown (unfit i) holds note name
-    d <- confirmButton (deleteConfirm name) ((&&) <$> editing <*> ((== Just i) <$> active)) (constDyn True)
-    pure (i <$ c, h, x, i <$ d)
+    holds  <- sample (current ((== Just i) <$> holder))
+    note   <- sample (current (unfitNote <$> names))
+    typing <- holdUniqDyn ((== Just i) <$> renaming)
+    let name  = ownName . fromMaybe o . Map.lookup k <$> tabs
+        tools = (\e a t -> e && a == Just i && not t) <$> editing <*> active <*> typing
+    (c, h, x) <- layoutButton typing noted shown (unfit i) holds note name
+    boxes <- widgetHold (pure (never, constDyn Nothing)) (nameBox name <$> updated typing)
+    (p, _) <- elDynAttr' "button" (penAttrs <$> tools) $ text "✎"
+    d <- confirmButton (deleteConfirm name) tools (constDyn True)
+    pure TabEvents
+      { tabClicks  = i <$ c
+      , tabHovers  = h
+      , tabCloses  = x
+      , tabDeletes = i <$ d
+      , tabPens    = i <$ domEvent Click p
+      , tabRenames = (,) i <$> gate (current typing) (switchDyn (fst <$> boxes))
+      , tabTyped   = fmap ((,) i) <$> (snd =<< boxes)
+      }
   (copyAsked, templateAsked) <- layoutAdd editing (fmap ownName <$> activeTab)
   let used      = (\ts es -> map snd (Map.keys ts ++ Map.keys es)) <$> tabs <*> entryTabs
       activeTab = (\a os -> a >>= \i -> find ((== i) . ownId) os) <$> active <*> ordered
@@ -1327,7 +1359,8 @@ layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = d
   copied <- performEvent ((\(n, s) -> n <$ liftJSM (writeStored (savedKey (ownId n)) (saveLayout s))) <$> copyWanted)
   fresh  <- performEvent ((\n -> n <$ liftJSM (removeStored (savedKey (ownId n)))) <$> templateWanted)
   let created = leftmost [copied, fresh]
-  performEvent_ (liftJSM . finishList <$> tag ((,,) <$> current ordered <*> current entryTabs <*> current createdIds) finish)
+  let kept = pendingIn <$> current pending <*> current ordered
+  performEvent_ (liftJSM . finishList <$> tag ((,,) <$> kept <*> current entryTabs <*> current createdIds) finish)
   performEvent_ (liftJSM . mapM_ (removeStored . savedKey) <$> tag (current createdIds) cancel)
   toggled <- editToggle editing
   add    <- addMenu editing cardsNow
@@ -1339,22 +1372,78 @@ layoutSwitcher owned unfit atFactoryNow movedNow countsNow cardsNow shownNow = d
     resetConfirm  = Confirm "reset" "reset-button" "↺ Restablecer" (uncurry resetQuestion <$> countsNow)
     cancelConfirm = Confirm "cancel" "cancel-button" "✗ Cancelar" (constDyn "¿Descartar los cambios?")
     deleteConfirm name = Confirm "layout-delete" "layout-delete" "✕" ((\n -> "¿Borrar «" <> n <> "»?") <$> name)
+    penAttrs on =
+      "type" =: "button" <> "class" =: "switcher__btn layout-rename" <> "title" =: "Renombrar"
+        <> (if on then mempty else "hidden" =: "")
     nextOrder ts = maybe 0 ((+ 1) . fst . fst) (Map.lookupMax ts)
     leftOf i os = case takeWhile ((/= i) . ownId) os of
       []     -> ownId <$> listToMaybe (deleteOwn i os)
       before -> Just (ownId (last before))
+    pendingIn p os = maybe os (\(i, n) -> renameOwn i n os) p
     finishList (kept, es, cs) = do
       when (kept /= Map.elems es) $ writeStored layoutsKey (saveOwnLayouts kept)
       mapM_ (removeStored . savedKey) [i | i <- map ownId (Map.elems es) ++ cs, i `notElem` map ownId kept]
 
+-- | Lo que sale de la pestaña de un layout: su clic, el ratón sobre el asterisco, el clic en la
+-- nota, «Sí» a su ✕, su ✎, cómo se cerró su caja del nombre ('nameBox') y lo que dice mientras
+-- está abierta.
+data TabEvents t = TabEvents
+  { tabClicks  :: Event t LayoutId
+  , tabHovers  :: Event t Bool
+  , tabCloses  :: Event t ()
+  , tabDeletes :: Event t LayoutId
+  , tabPens    :: Event t LayoutId
+  , tabRenames :: Event t (LayoutId, Maybe Text)
+  , tabTyped   :: Dynamic t (Maybe (LayoutId, Text))
+  }
+
+-- | Lo que da cualquiera de las pestañas montadas.
+fromItems :: Reflex t => (v -> Event t a) -> Dynamic t (Map k v) -> Event t a
+fromItems f items = switchDyn (leftmost . map f . Map.elems <$> items)
+
+-- | La caja del nombre de la pestaña (con 'True'; con 'False', nada): arranca con @name@, enfocada
+-- y con el texto seleccionado, y con la pista de las teclas a su derecha. Devuelve el texto al
+-- pulsar Enter o salir de ella, y 'Nothing' con Esc, que no llega a la página; y lo que dice la
+-- caja mientras está montada.
+nameBox :: MonadWidget t m => Dynamic t Text -> Bool -> m (Event t (Maybe Text), Dynamic t (Maybe Text))
+nameBox _ False = pure (never, constDyn Nothing)
+nameBox name True = do
+  shown <- sample (current name)
+  box <- inputElement $ def
+    & inputElementConfig_initialValue .~ shown
+    & inputElementConfig_elementConfig . elementConfig_initialAttributes
+        .~ ("class" =: "layout-switcher__name" <> "aria-label" =: "Nombre del layout"
+              <> "size" =: T.pack (show (max 12 (T.length shown + 2))))
+  elClass "span" "layout-switcher__hint" $ text "Enter guarda · Esc deja el nombre"
+  let raw = _inputElement_raw box
+  mounted <- delay 0 =<< getPostBuild
+  performEvent_ (liftJSM (focusWhenMounted raw) <$ mounted)
+  keys <- wrapDomEvent raw (`DOM.on` DOM.keyDown) $ do
+    k <- Key.getKey =<< DOM.event
+    when (k == ("Escape" :: Text)) DOM.stopPropagation
+    v <- Input.getValue raw
+    pure (k, v)
+  leaves <- wrapDomEvent raw (`DOM.on` DOM.blur) (Input.getValue raw)
+  let closed = leftmost
+        [ Just . snd <$> ffilter ((== "Enter") . fst) keys
+        , Nothing <$ ffilter ((== "Escape") . fst) keys
+        , Just <$> leaves
+        ]
+  pure (closed, Just <$> _inputElement_value box)
+
+-- | El nombre nuevo de una pestaña, sin espacios a los lados; 'Nothing' si es Esc o queda vacío.
+validName :: (LayoutId, Maybe Text) -> Maybe (LayoutId, Text)
+validName (i, t) = (,) i <$> (mfilter (not . T.null) . fmap T.strip) t
+
 -- | El botón de un layout: con asterisco mientras @noted@ si su guardado no encajó
 -- (@unfit@), y con la nota debajo si es quien la lleva (@holds@), enseñada mientras
 -- @shown@. Devuelve el clic, si el ratón entra o sale del botón con asterisco, y el
--- clic en la nota.
+-- clic en la nota. Mientras @hidden@, no se ve.
 layoutButton :: MonadWidget t m
-             => Dynamic t Bool -> Dynamic t Bool -> Bool -> Bool -> T.Text -> Dynamic t T.Text
+             => Dynamic t Bool -> Dynamic t Bool -> Dynamic t Bool -> Bool -> Bool -> T.Text
+             -> Dynamic t T.Text
              -> m (Event t (), Event t Bool, Event t ())
-layoutButton noted shown unfit holds note label = elClass "span" "layout-switcher__item" $ do
+layoutButton hidden noted shown unfit holds note label = elDynAttr "span" (itemAttrs <$> hidden) $ do
   let marked = (&& unfit) <$> noted
   (b, _) <- elDynClass' "button" (buttonClass <$> marked) $ dynText (buttonLabel <$> marked <*> label)
   closes <- if holds
@@ -1372,6 +1461,7 @@ layoutButton noted shown unfit holds note label = elClass "span" "layout-switche
     buttonLabel m l
       | m         = l <> "*"
       | otherwise = l
+    itemAttrs h = "class" =: "layout-switcher__item" <> (if h then "hidden" =: "" else mempty)
     noteClass s
       | s         = "layout-note layout-note--open"
       | otherwise = "layout-note"

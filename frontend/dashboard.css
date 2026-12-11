@@ -1638,6 +1638,29 @@ body {
   color: var(--c-warn);
 }
 
+/* ✎ junto a la ✕ de la pestaña activa, y la caja del nombre en el sitio de la pestaña, de su
+   alto y con el borde de foco, con la pista de las teclas en gris (2026-12-02 (v)). */
+.layout-rename {
+  padding: 0 7px;
+}
+
+.layout-switcher__name {
+  padding: var(--sp-1) var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-bg);
+  border: 1px solid var(--c-text);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 1px var(--c-text);
+  outline: none;
+}
+
+.layout-switcher__hint {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+
 /* «Restablecer» se pinta de amarillo solo al pasar el ratón. */
 .reset-button:hover {
   border-color: var(--c-warn);
@@ -1684,6 +1707,10 @@ body {
 .layout-switcher__item {
   position: relative;
   display: inline-flex;
+}
+
+.layout-switcher__item[hidden] {
+  display: none;
 }
 
 .switcher__btn--noted {
