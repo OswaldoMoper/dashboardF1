@@ -14,6 +14,9 @@ module Common.Weather
   , shownGaugesKey
   , plottedGaugesKey
   , bandGaugesKey
+  , carouselKey
+  , pickedIndex
+  , stepIndex
   , storedGauges
   , gaugesFromStored
   , jumpLimit
@@ -136,6 +139,27 @@ shownGaugesKey, plottedGaugesKey, bandGaugesKey :: Text
 shownGaugesKey   = "dashboardF1.tiempo.ver"
 plottedGaugesKey = "dashboardF1.tiempo.graficar"
 bandGaugesKey    = "dashboardF1.banda.tiempo"
+
+-- | La clave con que el navegador recuerda la gráfica elegida cuando se ve una a la vez;
+-- guarda el título de la gráfica ('plotTitle'), no su posición.
+carouselKey :: Text
+carouselKey = "dashboardF1.tiempo.una"
+
+-- | El índice de la gráfica cuyo título es el guardado. Sin dato, con un texto que no es
+-- título de ninguna o sin gráficas, 0.
+pickedIndex :: Maybe Text -> [Plot] -> Int
+pickedIndex saved ps = case saved of
+  Nothing -> 0
+  Just t  -> case [i | (i, p) <- zip [0 ..] ps, plotTitle p == t] of
+    (i : _) -> i
+    []      -> 0
+
+-- | @stepIndex n i d@: el índice @i@ movido @d@ entre @n@ gráficas, dando la vuelta por
+-- los dos extremos. Con @n <= 0@, 0.
+stepIndex :: Int -> Int -> Int -> Int
+stepIndex n i d
+  | n <= 0    = 0
+  | otherwise = (i + d) `mod` n
 
 -- | Los datos elegidos, como se guardan: sus nombres cortos separados por comas, en el
 -- orden de 'gauges'; sin ninguno, el texto vacío.

@@ -317,12 +317,14 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               stintTitle, tyreSets)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
-                                              bandGaugesKey, compassPoint,
-                                              gaugeSeries, gaugeText, gauges,
-                                              gaugesFromStored, plotLines,
-                                              plotRange, plots, plottedGauges,
-                                              plottedGaugesKey, shownGaugesKey,
-                                              shownReadings, steadyReadings,
+                                              bandGaugesKey, carouselKey,
+                                              compassPoint, gaugeSeries,
+                                              gaugeText, gauges,
+                                              gaugesFromStored, pickedIndex,
+                                              plotLines, plotRange, plots,
+                                              plottedGauges, plottedGaugesKey,
+                                              shownGaugesKey, shownReadings,
+                                              steadyReadings, stepIndex,
                                               stepPoints, storedGauges)
 import           Config                      (Config (..), openF1Log,
                                               telemetrySocket)
@@ -7552,6 +7554,37 @@ main = hspec $ do
     it "la banda recuerda lo suyo aparte de los dos menús del widget" $ do
       let keys = [shownGaugesKey, plottedGaugesKey, bandGaugesKey]
       length (nub keys) `shouldBe` length keys
+
+    it "la gráfica elegida tiene su clave, distinta de las otras tres" $ do
+      let keys = [shownGaugesKey, plottedGaugesKey, bandGaugesKey, carouselKey]
+      length (nub keys) `shouldBe` length keys
+
+    it "pickedIndex: sin dato, 0" $
+      pickedIndex Nothing plots `shouldBe` 0
+
+    it "pickedIndex: el índice del título guardado" $
+      pickedIndex (Just "Presión") plots `shouldBe` 2
+
+    it "pickedIndex: un texto que no es título, 0" $
+      pickedIndex (Just "Lluvia") plots `shouldBe` 0
+
+    it "pickedIndex: sin gráficas, 0" $
+      pickedIndex (Just "Viento") [] `shouldBe` 0
+
+    it "stepIndex: de la última, da la vuelta a la primera" $
+      stepIndex 4 3 1 `shouldBe` 0
+
+    it "stepIndex: de la primera, da la vuelta a la última" $
+      stepIndex 4 0 (-1) `shouldBe` 3
+
+    it "stepIndex: avanza una" $
+      stepIndex 4 1 1 `shouldBe` 2
+
+    it "stepIndex: sin gráficas, 0" $
+      stepIndex 0 5 1 `shouldBe` 0
+
+    it "stepIndex: con una sola, 0" $
+      stepIndex 1 0 1 `shouldBe` 0
 
     it "steadyReadings: la pista a 0 °C entre dos de 30 se quita, y las de alrededor no" $
       tracks (steadyReadings [track 1 30, track 2 0, track 3 30.5])
