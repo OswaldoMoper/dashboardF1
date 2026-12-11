@@ -8,7 +8,8 @@
 -- ('Common.Weather.plots') con las líneas de «Graficar ▾» en escalón y el eje de horas,
 -- del navegador, compartido abajo. Si eso no cabe en la tarjeta, las cifras van en una línea
 -- y las gráficas en columnas según 'Widgets.Weather.Helper.weatherMode', con una línea gris
--- que nombra las que no caben. Cada menú se recuerda en el navegador en su clave.
+-- que nombra las que no caben, o una a la vez con «‹ Nombre i/N ›». Cada menú y la gráfica
+-- elegida se recuerdan en el navegador en su clave.
 --
 -- __Cada uno pide sus lecturas él__ (@GET \/api\/weather@), como dice
 -- 'Widgets.Fetched.sessionPoll'. Lo que enseñan son las de
@@ -24,22 +25,32 @@ import           Common.Route                (weatherPathFor)
 import           Common.Session              (SessionKey)
 import           Common.Shown                (delayWaitLabel)
 import           Common.Weather              (Gauge, Plot (..), Weather,
-                                              bandGaugesKey, gaugeLabel,
-                                              gaugeSeries, gaugeText, gauges,
-                                              gaugesFromStored, plotLines,
-                                              plotRange, plots, plottedGauges,
-                                              plottedGaugesKey, shownGaugesKey,
+                                              bandGaugesKey, carouselKey,
+                                              gaugeLabel, gaugeSeries,
+                                              gaugeText, gauges,
+                                              gaugesFromStored, pickedIndex,
+                                              plotLines, plotRange, plots,
+                                              plottedGauges, plottedGaugesKey,
+                                              shownGaugesKey, stepIndex,
                                               storedGauges)
 import           Control.Monad               (forM_, unless, when)
 import qualified Data.Map                    as Map
-import           Data.Maybe                  (isJust)
+import           Data.Maybe                  (isJust, listToMaybe)
 import           Data.Set                    (Set)
 import qualified Data.Set                    as Set
 import           Data.Text                   (Text)
 import qualified Data.Text                   as T
 import qualified GHCJS.DOM.DOMRectReadOnly   as DOM (getHeight, getWidth)
-import qualified GHCJS.DOM.Element           as DOM (getBoundingClientRect)
-import           Language.Javascript.JSaddle (liftJSM)
+import qualified GHCJS.DOM.Element           as DOM (getBoundingClientRect,
+                                                     matches)
+import qualified GHCJS.DOM.EventM            as DOM (event, on, preventDefault,
+                                                     target)
+import qualified GHCJS.DOM.GlobalEventHandlers as DOM (keyDown)
+import qualified GHCJS.DOM.KeyboardEvent     as Key (getKey)
+import qualified GHCJS.DOM.ParentNode        as DOM (querySelector)
+import qualified GHCJS.DOM.Types             as DOM (Element (..), HTMLElement (..),
+                                                     uncheckedCastTo)
+import           Language.Javascript.JSaddle (JSM, liftJSM)
 import           Reflex.Dom
 import           Stored                      (readStored, writeStored)
 import           Widgets.Card                (closeButton)
@@ -76,34 +87,78 @@ weatherReadings session live = do
   pure (fetched, view)
 
 -- | La tarjeta de la sesión que se ve, con el directo para su etiqueta, su diferido y su
--- «● Live».
+-- «● Live». Se enfoca (@tabindex@); con una gráfica a la vez, ←/→ con el foco en ella o en
+-- sus ‹ › cambian de gráfica, y la elegida se recuerda en 'Common.Weather.carouselKey'.
 weatherWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> m ()
-weatherWidget session live = divClass "widget widget--weather" $ do
+weatherWidget session live = do
   savedShown   <- liftJSM (readStored shownGaugesKey)
   savedPlotted <- liftJSM (readStored plottedGaugesKey)
-  (fetched, view) <- weatherReadings session live
-  zone <- zoneOf (newestAt <$> fetched)
-  (shown, plotted) <- divClass "widget__head" $ do
-    el "h2" $ text "Tiempo"
-    elClass "span" "weather__session" $ dynText (sessionLabel . sessionOf <$> lvPoll live)
-    s <- checksMenu "Ver ▾" gauges gaugeLabel Nothing (gaugesFromStored gauges savedShown)
-    p <- checksMenu "Graficar ▾" plottedGauges gaugeLabel Nothing (gaugesFromStored plottedGauges savedPlotted)
-    liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
-    closeButton
-    pure (s, p)
-  performEvent_ (liftJSM . writeStored shownGaugesKey . storedGauges <$> updated shown)
-  performEvent_ (liftJSM . writeStored plottedGaugesKey . storedGauges <$> updated plotted)
-  rec (body, _) <- elAttr' "div" ("class" =: "weather__body") $
-        dyn_ (renderView <$> zone <*> shown <*> plotted <*> view <*> mode)
-      changes  <- boxChanges (_element_raw body)
-      measured <- performEvent (measure body <$ changes)
-      box      <- holdUniqDyn =<< holdDyn Nothing (Just <$> ffilter (\(w, h) -> w > 0 && h > 0) measured)
-      mode     <- holdUniqDyn (modeOf <$> box <*> shown <*> plotted <*> view)
-  pure ()
+  savedPick    <- liftJSM (readStored carouselKey)
+  rec (card, (drawn, clicks)) <- elAttr' "div" ("class" =: "widget widget--weather" <> "tabindex" =: "0") $ do
+        (fetched, view) <- weatherReadings session live
+        zone <- zoneOf (newestAt <$> fetched)
+        (shown, plotted) <- divClass "widget__head" $ do
+          el "h2" $ text "Tiempo"
+          elClass "span" "weather__session" $ dynText (sessionLabel . sessionOf <$> lvPoll live)
+          s <- checksMenu "Ver ▾" gauges gaugeLabel Nothing (gaugesFromStored gauges savedShown)
+          p <- checksMenu "Graficar ▾" plottedGauges gaugeLabel Nothing (gaugesFromStored plottedGauges savedPlotted)
+          liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+          closeButton
+          pure (s, p)
+        performEvent_ (liftJSM . writeStored shownGaugesKey . storedGauges <$> updated shown)
+        performEvent_ (liftJSM . writeStored plottedGaugesKey . storedGauges <$> updated plotted)
+        rec (body, steps) <- elAttr' "div" ("class" =: "weather__body") $
+              switchHold never =<< dyn ((\z s p v m -> renderView z s p v m pick) <$> zone <*> shown <*> plotted <*> view <*> mode)
+            changes  <- boxChanges (_element_raw body)
+            measured <- performEvent (measure body <$ changes)
+            box      <- holdUniqDyn =<< holdDyn Nothing (Just <$> ffilter (\(w, h) -> w > 0 && h > 0) measured)
+            mode     <- holdUniqDyn (modeOf <$> box <*> shown <*> plotted <*> view)
+        ps <- holdUniqDyn (map fst <$> (drawnOf <$> plotted <*> (readingsOf <$> view)))
+        pure (ps, steps)
+      keys <- cardKeys (DOM.uncheckedCastTo DOM.HTMLElement (_element_raw card))
+      remembered <- hold savedPick (Just <$> fmapMaybe id (updated chosen))
+      pick <- foldDyn movePick 0 $ leftmost
+        [ attachWith (\(old, t) new -> Redrawn old new t) ((,) <$> current drawn <*> remembered)
+            (updated drawn)
+        , attachWith (Step . length) (current drawn) (leftmost [clicks, keys])
+        ]
+      chosen <- holdUniqDyn (titleAt <$> drawn <*> pick)
+  performEvent_ (liftJSM . writeStored carouselKey <$> fmapMaybe id (updated chosen))
   where
     measure e = liftJSM $ do
       r <- DOM.getBoundingClientRect (_element_raw e)
       (,) <$> DOM.getWidth r <*> DOM.getHeight r
+    titleAt ps i = plotTitle <$> listToMaybe (drop i ps)
+
+-- | Lo que mueve la gráfica elegida: @Step n d@, @d@ pasos entre @n@ gráficas; @Redrawn
+-- antes después recordada@, las gráficas que se pintan cambian.
+data CarouselMove = Step Int Int | Redrawn [Plot] [Plot] (Maybe Text)
+
+-- | El índice tras ese movimiento. Al cambiar las gráficas, si antes no había ninguna o el
+-- índice se sale, el de la recordada ('pickedIndex'; sin ella, 0); si no, el mismo.
+movePick :: CarouselMove -> Int -> Int
+movePick (Step n d) i = stepIndex n i d
+movePick (Redrawn old new t) i
+  | null old || i >= length new = pickedIndex t new
+  | otherwise                   = i
+
+-- | ←/→ en la tarjeta: −1 y +1, con @preventDefault@, sólo si el foco está en la tarjeta o
+-- en sus ‹ › y la tarjeta enseña una gráfica a la vez.
+cardKeys :: MonadWidget t m => DOM.HTMLElement -> m (Event t Int)
+cardKeys card = fmapMaybe id <$> wrapDomEvent card (`DOM.on` DOM.keyDown) arrow
+  where
+    arrow = do
+      k  <- Key.getKey =<< DOM.event
+      ok <- maybe (pure False) (liftJSM . steers) =<< DOM.target
+      case (k :: Text) of
+        "ArrowLeft"  | ok -> Just (-1) <$ DOM.preventDefault
+        "ArrowRight" | ok -> Just 1 <$ DOM.preventDefault
+        _                 -> pure Nothing
+    steers :: DOM.HTMLElement -> JSM Bool
+    steers t = do
+      own <- DOM.matches t (".widget--weather, .weather__step" :: Text)
+      bar <- DOM.querySelector card (".weather__carousel-bar" :: Text)
+      pure (own && isJust bar)
 
 -- | El modo del cuerpo de ese (ancho, alto) en px con esos datos de «Ver ▾» y «Graficar ▾»;
 -- 'Stacked' mientras no se ha medido.
@@ -149,17 +204,20 @@ weatherBand session live = do
       "class" =: "session-band__weather-item" <> (if on then mempty else "hidden" =: "")
 
 -- | El cuerpo de la tarjeta, con la zona del navegador (segundos al este de UTC), los
--- datos de «Ver ▾», los de «Graficar ▾» y el modo que cabe ('modeOf').
-renderView :: MonadWidget t m => Int -> Set Gauge -> Set Gauge -> WeatherView -> WeatherMode -> m ()
-renderView _ _ _ Loading _ =
-  elClass "p" "status status--loading" $ text "Cargando…"
-renderView _ _ _ Broken _ =
-  elClass "p" "status status--error" $ text "Error al cargar /api/weather"
-renderView _ _ _ (Waiting l) _ =
-  elClass "p" "status status--loading" $ text l
-renderView _ _ _ NoReadings _ =
-  elClass "p" "status status--empty" $ text "Sin datos del tiempo en esta sesión."
-renderView zone shown plotted (Readings ws) Stacked = do
+-- datos de «Ver ▾», los de «Graficar ▾», el modo que cabe ('modeOf') y el índice de la
+-- gráfica elegida. Da los pasos de ‹ › (−1 y +1); nunca fuera de 'OneAtATime'.
+renderView
+  :: MonadWidget t m
+  => Int -> Set Gauge -> Set Gauge -> WeatherView -> WeatherMode -> Dynamic t Int -> m (Event t Int)
+renderView _ _ _ Loading _ _ =
+  never <$ elClass "p" "status status--loading" (text "Cargando…")
+renderView _ _ _ Broken _ _ =
+  never <$ elClass "p" "status status--error" (text "Error al cargar /api/weather")
+renderView _ _ _ (Waiting l) _ _ =
+  never <$ elClass "p" "status status--loading" (text l)
+renderView _ _ _ NoReadings _ _ =
+  never <$ elClass "p" "status status--empty" (text "Sin datos del tiempo en esta sesión.")
+renderView zone shown plotted (Readings ws) Stacked _ = do
   divClass "weather__tiles" $
     forM_ (shownOf shown) $ \g ->
       divClass "weather__tile" $ do
@@ -174,7 +232,8 @@ renderView zone shown plotted (Readings ws) Stacked = do
         forM_ (axisTicks axis) $ \t ->
           svgEl "text" (Map.fromList [("x", formatFixed 1 (xAt w axis t)), ("y", "12"), ("text-anchor", tickAnchor axis t)]) $
             text (tickLabel zone t)
-renderView zone shown plotted (Readings ws) mode = do
+  pure never
+renderView zone shown plotted (Readings ws) mode pick = do
   divClass "weather__figures" $
     forM_ (shownOf shown) $ \g ->
       elClass "span" "weather__figure" $ do
@@ -182,13 +241,45 @@ renderView zone shown plotted (Readings ws) mode = do
         el "b" $ text (gaugeText g ws)
   let drawn = drawnOf plotted ws
       axis  = timeSpan ws
-  case mode of
-    Columns c k ->
+  steps <- case mode of
+    Columns c k -> do
       elAttr "div" ("class" =: "weather__columns" <> "style" =: ("grid-template-columns: repeat(" <> T.pack (show c) <> ", minmax(0, 1fr))")) $
         forM_ (take k drawn) $ \(p, ls) -> plotColumn zone axis ws p ls
-    _ -> blank
+      pure never
+    OneAtATime h | not (null drawn) -> carousel zone axis ws h drawn pick
+    _ -> pure never
   forM_ (notFitNotice (map fst (hiddenPlots mode drawn))) $
     elClass "p" "weather__notice" . text
+  pure steps
+
+-- | Una gráfica a la vez, de ese alto en px, de esas (no vacías): la barra «‹ Nombre i/N ›»,
+-- la gráfica elegida con su última cifra al final de cada línea y debajo la primera y la
+-- última hora del eje. Un índice fuera de rango enseña la primera. Da −1 por ‹ y +1 por ›.
+carousel
+  :: MonadWidget t m
+  => Int -> (Int, Int) -> [Weather] -> Double -> [(Plot, [Gauge])] -> Dynamic t Int -> m (Event t Int)
+carousel zone axis ws h drawn pick = divClass "weather__carousel" $ do
+  let n       = length drawn
+      inRange i = if i >= 0 && i < n then i else 0
+  at <- holdUniqDyn (inRange <$> pick)
+  steps <- divClass "weather__carousel-bar" $ do
+    back <- stepButton "‹" "Gráfica anterior"
+    elClass "span" "weather__carousel-name" $ do
+      dynText ((\i -> plotTitle (fst (drawn !! i)) <> " ") <$> at)
+      elClass "span" "weather__carousel-count" $
+        dynText ((\i -> T.pack (show (i + 1)) <> "/" <> T.pack (show n)) <$> at)
+    next <- stepButton "›" "Gráfica siguiente"
+    pure (leftmost [(-1) <$ back, 1 <$ next])
+  dyn_ ((\i -> let (p, ls) = drawn !! i in plotSvg h True axis ws p ls) <$> at)
+  let (from, to) = spanLabels zone axis
+  divClass "weather__hours" $ do
+    el "span" $ text from
+    el "span" $ text to
+  pure steps
+  where
+    stepButton label name = do
+      (b, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "weather__step" <> "aria-label" =: name) $ text label
+      pure (domEvent Click b)
 
 -- | Una gráfica con su título: esas líneas en escalón, su rango a la izquierda y, al final
 -- de cada una, su nombre y su última cifra.
