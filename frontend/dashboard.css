@@ -1283,6 +1283,79 @@ body {
   fill: var(--c-muted);
 }
 
+/* La tarjeta en columna: el cuerpo ocupa lo que deja la cabecera y no desliza; su alto lo
+   mide `weatherMode`, y las alturas de abajo son las de sus constantes en px. */
+.widget--weather {
+  display: flex;
+  flex-direction: column;
+}
+
+.weather__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Las cifras en una línea, como en la banda (30 px, `figuresLineHeight`). */
+.weather__figures {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 30px;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.weather__figures b,
+.weather__column .weather__plot-title b {
+  color: var(--c-text);
+  font-weight: 500;
+  font-family: var(--font-mono);
+}
+
+/* Cada columna mide 120 px con el hueco (`columnBlockHeight`): título 16 + 2, gráfica 80,
+   horas 14 y el hueco de 8 entre filas. */
+.weather__columns {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-2);
+}
+
+.weather__column .weather__plot-title {
+  height: 16px;
+  margin: 0 0 2px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.weather__hours {
+  display: flex;
+  justify-content: space-between;
+  height: 14px;
+  padding: 0 var(--sp-1);
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--c-muted);
+}
+
+/* Las gráficas que no caben, en una línea gris (18 px, `noticeHeight`). */
+.weather__notice {
+  height: 18px;
+  margin: var(--sp-1) 0 0;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--c-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .weather__series--air {
   color: var(--c-sample);
 }
