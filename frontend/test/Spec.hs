@@ -177,22 +177,22 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
 
   describe "slotAttrs" $ do
     it "sin nada cogido, su clase y el rectángulo con el que la pinta la escena" $
-      D.slotAttrs lap (Scene [moved] Nothing Nothing)
+      D.slotAttrs lap (Scene [moved] Nothing Nothing Nothing)
         `shouldBe` Map.fromList [("class", D.slotClass moved), ("style", slotStyle moved)]
 
     it "sin estar en la escena, su propio rectángulo" $
-      D.slotAttrs lap (Scene [] Nothing Nothing)
+      D.slotAttrs lap (Scene [] Nothing Nothing Nothing)
         `shouldBe` Map.fromList [("class", D.slotClass lap), ("style", slotStyle lap)]
 
     it "la que se lleva sigue al puntero, y si ahí no se deja va marcada" $ do
       let held fits = Held (widgetId lap) 1 2 30 40 fits
-      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just (held f)) Nothing)) | f <- [True, False] ]
+      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just (held f)) Nothing Nothing)) | f <- [True, False] ]
         `shouldBe` map Just ["widget-slot widget-slot--held", "widget-slot widget-slot--held widget-slot--blocked"]
-      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just (held True)) Nothing)) `shouldBe` Just (heldStyle (held True))
+      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just (held True)) Nothing Nothing)) `shouldBe` Just (heldStyle (held True))
 
     it "otra cogida no cambia la suya" $
-      D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing)
-        `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing)
+      D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing Nothing)
+        `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing Nothing)
 
   describe "addCard y dropCard" $ do
     let boards = map widgets [raceOverview, qualy, strategy, race]
