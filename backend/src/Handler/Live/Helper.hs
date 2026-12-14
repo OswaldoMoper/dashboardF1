@@ -75,6 +75,10 @@ module Handler.Live.Helper
   , sessionClock
   , freezeClock
   , finaliseBox
+  , Handover (..)
+  , handover
+  , handoverPhotoPeriod
+  , handoverPhotoDue
   , inheritFinalised
   , openf1MinGap
   , stillRecent
@@ -128,8 +132,11 @@ import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl (..), inSessionWindow,
                                               sessionMessages)
 import           Common.Radio                (RadioMessage (..), sessionRadio)
-import           Common.Session              (SessionCode (..), SessionKey (..),
-                                              feedName)
+import           Common.Session              (SeasonRace (..),
+                                              SeasonSession (..),
+                                              SessionCode (..), SessionKey (..),
+                                              feedName, latestStartedKey,
+                                              sessionStarted)
 import           Common.Types                (Countdown (..), DriverEntry (..),
                                               DriverStatus (..),
                                               LapProgress (..), LiveTable (..),
@@ -1328,8 +1335,9 @@ upNext now shown sessions
 data FeedVerdict
   = FeedServes LiveTable  -- ^ Sesión en marcha y con filas: esto es el directo.
   | FeedEmpty             -- ^ Contestó sin filas, o sea que no hay sesión rodando.
-  | FeedFinalised StateReading
-    -- ^ Trae filas, pero de una sesión que ya terminó; con el estado que lo dice.
+  | FeedFinalised StateReading LiveTable
+    -- ^ Trae filas, pero de una sesión que ya terminó; con el estado que lo dice y la
+    -- tabla tal como llegó, sin ese estado puesto.
   deriving (Eq, Show)
 
 -- | La decisión de la escalera sobre el feed, sin efectos.
@@ -1354,11 +1362,11 @@ data FeedVerdict
 feedVerdict :: UTCTime -> FeedLive -> FeedVerdict
 feedVerdict now live
   | null (flRows live) = FeedEmpty
-  | keepsGoing         =
-      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing)
-  | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session))
+  | keepsGoing         = FeedServes table
+  | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session)) table
   where
     session   = feedSession now <$> flSession live
+    table     = LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing
     -- Sin sesión que lo desmienta se sirve, y sin estado dentro de ella también: la
     -- ausencia de la señal no es la señal contraria, que es el mismo criterio que
     -- 'Common.Types.sessionIsLive' aplica al desconocido. Los dos huecos se aplanan
@@ -1400,6 +1408,57 @@ finaliseBox reading (fetchedAt, Feed, table) =
   where
     finalised s = s { siState = Just reading }
 finaliseBox _ entry = entry
+
+-- | Qué hacer entre sesiones ('handover') con lo guardado y la foto del feed.
+data Handover
+  = HandoverStore (UTCTime, Source, LiveTable)
+    -- ^ Guardar esto en lugar de lo guardado: la tabla del feed.
+  | HandoverFastF1 SessionKey
+    -- ^ Pedir a FastF1 la tabla entera de esta sesión.
+  | HandoverNothing
+    -- ^ Dejar lo guardado como está.
+  deriving (Eq, Show)
+
+-- | Qué hacer entre sesiones, con la ventana del feed cerrada, a esa hora, con el
+-- calendario, lo guardado y la foto del feed. En orden:
+--
+-- * __lo guardado es de FastF1__ → 'HandoverNothing', diga lo que diga la foto;
+-- * __el feed trae filas__ → 'HandoverStore' con su tabla, sellada a esa hora y, si la
+--   sesión terminó, finalizada con su estado ('finaliseBox');
+-- * __el feed está vacío__ → 'HandoverFastF1' con la sesión de lo guardado
+--   ('Common.Session.latestStartedKey' con su nombre) o, sin nada guardado, con la
+--   última sesión del calendario que ya empezó; 'HandoverNothing' si no casan o no
+--   hay ninguna.
+handover :: UTCTime -> [SeasonRace] -> Maybe (UTCTime, Source, LiveTable) -> FeedVerdict -> Handover
+handover now races box verdict = case verdict of
+  _ | fmap source box == Just FastF1 -> HandoverNothing
+  FeedServes table                   -> HandoverStore (now, Feed, table)
+  FeedFinalised reading table        -> HandoverStore (finaliseBox reading (now, Feed, table))
+  FeedEmpty                          -> maybe HandoverNothing HandoverFastF1 relayKey
+  where
+    source (_, s, _) = s
+    seconds = floor (utcTimeToPOSIXSeconds now)
+    relayKey = case box of
+      Just (_, _, table) -> latestStartedKey seconds races (liveSession table)
+      Nothing            ->
+        ssnKey . maximumBy (comparing ssnStart)
+          <$> nonEmpty (filter (sessionStarted seconds) (concatMap raceSessions races))
+
+-- | Cada cuánto se pide la foto del feed entre sesiones ('handoverPhotoDue').
+handoverPhotoPeriod :: NominalDiffTime
+handoverPhotoPeriod = 5 * 60
+
+-- | Si toca pedir la foto del feed entre sesiones, a esa hora, con la de la última foto
+-- pedida (@Nothing@: ninguna) y la fuente de lo guardado (@Nothing@: nada guardado).
+--
+-- Nunca si lo guardado es de FastF1; si no, cada 'handoverPhotoPeriod'. Una última foto
+-- del futuro (el reloj retrocedió) cuenta como vieja.
+handoverPhotoDue :: UTCTime -> Maybe UTCTime -> Maybe Source -> Bool
+handoverPhotoDue now lastPhoto source
+  | source == Just FastF1 = False
+  | otherwise             = maybe True stale lastPhoto
+  where
+    stale at = let elapsed = diffUTCTime now at in elapsed < 0 || elapsed >= handoverPhotoPeriod
 
 -- | La sesión que trae OpenF1, con el «finalizada» que el feed ya dijo de ella.
 --

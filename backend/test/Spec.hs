@@ -395,7 +395,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               FastF1Session (..),
                                               FastF1Stints (..),
                                               FastF1Weather (..),
-                                              FeedVerdict (..), Notice (..),
+                                              FeedVerdict (..), Handover (..),
+                                              Notice (..),
                                               Of1Interval, Of1Lap (..),
                                               Of1Listed (..), Of1Meeting (..),
                                               Of1Position (..), Of1Result (..),
@@ -415,7 +416,10 @@ import           Handler.Live.Helper         (Announced (..),
                                               feedVerdict, feedWindowLead,
                                               feedWindowOpen, fetchFailure,
                                               finaliseBox, formatLap,
-                                              freezeClock, inheritFinalised,
+                                              freezeClock, handover,
+                                              handoverPhotoDue,
+                                              handoverPhotoPeriod,
+                                              inheritFinalised,
                                               lapProgress, latestByDriver,
                                               matchSession, meetingNames,
                                               needsOpenF1Stints,
@@ -2145,8 +2149,10 @@ main = hspec $ do
     it "con filas pero la sesión finalizada, NO sirve el feed" $
       -- El feed sigue devolviendo la clasificación final durante horas, y servirla
       -- como `fresh` es afirmar que es de ahora.
-      fmap (feedVerdict raceServedAt) (tryLive feedLiveFinalised)
-        `shouldBe` Right (FeedFinalised finalisedHeard')
+      let finalisedParts (FeedFinalised r t) = Just (r, liveRows t)
+          finalisedParts _                   = Nothing
+       in fmap (finalisedParts . feedVerdict raceServedAt) (tryLive feedLiveFinalised)
+            `shouldBe` Right (Just (finalisedHeard', feedRowsFixture))
 
     it "sin filas no hay tabla, anuncie lo que anuncie la sesión" $
       -- Se mira antes que el estado: la sesión que venga al lado no cambia que no
@@ -2376,6 +2382,80 @@ main = hspec $ do
               , liveTableFixture
                   { liveSession = Just raceSessionFixture { siState = Just derived } }
               )
+
+  -- Entre sesiones: la tabla del feed mientras la dé y, cuando se vacía, la de FastF1
+  -- (2026-12-11 (n)); la foto cada 5 min mientras lo guardado sea del feed, y ninguna
+  -- tras el relevo (2026-12-14 (c), O-P2 b).
+  describe "handover" $ do
+    let raceAt   = floor (utcTimeToPOSIXSeconds raceStartsAt) :: Int
+        season   =
+          [ SeasonRace 18 "Spanish Grand Prix"
+              [ SeasonSession (SessionKey 2026 18 Qualifying) (raceAt - 86400)
+              , SeasonSession (SessionKey 2026 18 Race) raceAt ] ]
+        raceKey  = SessionKey 2026 18 Race
+        after h  = addUTCTime (h * 3600) raceStartsAt
+        finalised = liveTableFixture { liveSession = Just raceSessionFixture { siState = Just finalisedHeard' } }
+        rowsPhoto = FeedFinalised finalisedHeard' liveTableFixture
+        fastTable = liveTableFixture { liveStints = [borStint] }
+    it "feed con filas, filas, vacío, FastF1 sin la sesión y FastF1 entera" $
+      let box2 = Just (after 3, Feed, finalised)
+          box4 = Just (after 30, FastF1, fastTable)
+       in [ handover (after 2) season Nothing rowsPhoto
+          , handover (after 3) season (Just (after 2, Feed, finalised)) rowsPhoto
+          , handover (after 29) season box2 FeedEmpty
+          , handover (after 30) season box2 FeedEmpty
+          , handover (after 31) season box4 FeedEmpty
+          , handover (after 32) season box4 rowsPhoto
+          ]
+            `shouldBe`
+              [ HandoverStore (after 2, Feed, finalised)
+              , HandoverStore (after 3, Feed, finalised)
+              , HandoverFastF1 raceKey
+              , HandoverFastF1 raceKey
+              , HandoverNothing
+              , HandoverNothing
+              ]
+
+    it "al arrancar sin nada guardado y con el feed vacío, la última sesión empezada del calendario" $
+      [ handover (after 30) season Nothing FeedEmpty
+      , handover (addUTCTime (-3600) raceStartsAt) season Nothing FeedEmpty
+      ]
+        `shouldBe` [HandoverFastF1 raceKey, HandoverFastF1 (SessionKey 2026 18 Qualifying)]
+
+    it "sin calendario o sin ninguna sesión empezada, nada" $
+      [ handover (after 30) [] Nothing FeedEmpty
+      , handover (addUTCTime (-2 * 86400) raceStartsAt) season Nothing FeedEmpty
+      ]
+        `shouldBe` [HandoverNothing, HandoverNothing]
+
+    it "lo guardado del feed que no casa con el calendario no se releva" $
+      let qualyBox = Just (after 3, Feed, liveTableFixture { liveSession = Just raceSessionFixture { siName = "Qualifying" } })
+          bareBox  = Just (after 3, Feed, liveTableFixture { liveSession = Nothing })
+       in [handover (after 30) season qualyBox FeedEmpty, handover (after 30) season bareBox FeedEmpty]
+            `shouldBe` [HandoverNothing, HandoverNothing]
+
+    it "lo que el feed aún da por en marcha se guarda tal cual" $
+      handover (after 2) season Nothing (FeedServes liveTableFixture)
+        `shouldBe` HandoverStore (after 2, Feed, liveTableFixture)
+
+    it "la foto: sin ninguna, ya; luego cada 5 min mientras lo guardado sea del feed" $
+      let photo = after 2
+       in [ handoverPhotoDue photo Nothing (Just Feed)
+          , handoverPhotoDue photo Nothing Nothing
+          , handoverPhotoDue (addUTCTime 299 photo) (Just photo) (Just Feed)
+          , handoverPhotoDue (addUTCTime handoverPhotoPeriod photo) (Just photo) (Just Feed)
+          , handoverPhotoDue (addUTCTime handoverPhotoPeriod photo) (Just photo) Nothing
+          ]
+            `shouldBe` [True, True, False, True, True]
+
+    it "la foto: ninguna tras el relevo, pase lo que pase" $
+      [ handoverPhotoDue (after 40) Nothing (Just FastF1)
+      , handoverPhotoDue (after 40) (Just (after 30)) (Just FastF1)
+      ]
+        `shouldBe` [False, False]
+
+    it "la foto: una última del futuro (el reloj retrocedió) cuenta como vieja" $
+      handoverPhotoDue (after 2) (Just (after 3)) (Just Feed) `shouldBe` True
 
   -- La bandera a cuadros, con los avisos REALES de control de carrera de la
   -- clasificación de Malasia (2026-10-03): la foto de las 07:50 aún traía la bandera

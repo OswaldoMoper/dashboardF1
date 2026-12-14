@@ -567,11 +567,11 @@ fromFeed env live = do
         keepRadio env fs previous radio
         keepWeather env now fs
   case feedVerdict now live of
-    FeedServes table      -> do
+    FeedServes table        -> do
       keepSession
       serveFresh env now Feed (withLapSectors memory table)
-    FeedEmpty             -> fromOpenF1 env
-    FeedFinalised reading -> do
+    FeedEmpty               -> fromOpenF1 env
+    FeedFinalised reading _ -> do
       keepSession
       atomically $ modifyTVar' (envLiveCache env) (fmap (finaliseBox reading))
       when (closesFeedWindow reading) (noteFinalised env now)
