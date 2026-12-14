@@ -7,8 +7,7 @@ el feed en vivo:
 * ``GET /fastf1/live`` — la tabla de live timing de la sesión **en marcha**, con
   las claves de ``Common.Types.LiveTimingRow``. No sale de FastF1 sino del feed
   que alimenta la web de la F1, y es la única fuente que responde durante una
-  sesión: OpenF1 devuelve 401 en todo mientras hay una en directo. Ver
-  ``_live_snapshot``.
+  sesión. Ver ``_live_snapshot``.
 
 Los tres de FastF1:
 
@@ -1075,7 +1074,7 @@ def _results_rows(session: Any) -> List[Dict[str, Any]]:
 
 @app.get("/fastf1/results/{session_key}")
 def results(session_key: str) -> List[Dict[str, Any]]:
-    """La clasificación de la sesión con la forma de OpenF1 ``/session_result``:
+    """La clasificación de la sesión con la forma de ``/session_result``:
     ``position``, ``driver_number``, ``number_of_laps``, ``dnf``, ``dns``, ``dsq``,
     ``duration`` y ``gap_to_leader``. Qué significa cada una según la sesión, en
     ``results.py``.
@@ -1203,7 +1202,7 @@ def _session_cut(session: Any) -> Optional[Dict[str, Any]]:
 
 @app.get("/fastf1/stints/{session_key}")
 def stints(session_key: str) -> Dict[str, Any]:
-    """Los stints de la sesión con la forma de OpenF1 ``/stints``, en ``stints``, y en
+    """Los stints de la sesión con la forma de ``/stints``, en ``stints``, y en
     ``complete`` si la sesión llegó entera (``stints.complete``). Una sesión sin vueltas
     da ``{"complete": false, "stints": []}``, **no un error**."""
     session = _resolve_session(session_key)
@@ -1330,8 +1329,7 @@ def weather(session_key: str) -> Dict[str, Any]:
 #
 # Lo de arriba sale de FastF1 sobre datos ya archivados. Esto sale del feed que
 # alimenta la web de la F1, y es la única fuente que responde **durante** una
-# sesión: OpenF1 devuelve 401 en todos sus endpoints mientras hay una en marcha
-# —«including past sessions»— y abrirlo es de pago.
+# sesión.
 
 _LIVE_FEED_URL = "wss://livetiming.formula1.com/signalrcore"
 _LIVE_NEGOTIATE_URL = "https://livetiming.formula1.com/signalrcore/negotiate"

@@ -1,5 +1,5 @@
 """``stints.session_stints`` y ``stints.complete``: los stints de FastF1 con la forma de
-OpenF1 ``/stints``, con casos de las carreras de 2026 (Australia, México, São Paulo) y los
+``/stints``, con casos de las carreras de 2026 (Australia, México, São Paulo) y los
 estados de sus sesiones tal como los guarda la caché."""
 
 from hypothesis import given
@@ -21,8 +21,8 @@ def por_tramo(salida):
             for s in salida]
 
 
-# Australia: el 1 entra en boxes en la 11 y sale en la 12 (OpenF1 pone el cambio una
-# vuelta antes); FastF1 numera el stint y el cambio cae en la vuelta buena.
+# Australia: el 1 entra en boxes en la 11 y sale en la 12; FastF1 numera el stint y el
+# cambio cae en la 12.
 AUSTRALIA_1 = tramo("1", 1, 11, 1.0, "MEDIUM", 1) + tramo("1", 12, 58, 2.0, "HARD", 1)
 
 ESTADOS_SAO_PAULO = ["Inactive", "Started", "Finished", "Finalised", "Ends"]
