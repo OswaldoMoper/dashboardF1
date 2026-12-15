@@ -44,6 +44,8 @@ module Handler.Live.Helper
   , sectorsAddingUp
   , rememberSectors
   , withLapSectors
+  , rememberEnd
+  , withEndedAgo
   , sessionBestLap
   , feedStatus
   , feedSession
@@ -111,7 +113,8 @@ module Handler.Live.Helper
   , orderedPositions
   ) where
 
-import           App                         (PastPending (..),
+import           App                         (EndMemory (..),
+                                              PastPending (..),
                                               ScheduledSession (..),
                                               SectorMemory (..),
                                               WeatherHistory (..))
@@ -456,6 +459,40 @@ withLapSectors memory table = table { liveRows = map fill (liveRows table) }
        in r { ltLastSectors     = if null (ltLastSectors r) then of_ (ltLastLap r) else ltLastSectors r
             , ltBestSectors     = of_ (ltBestLap r)
             , ltPartBestSectors = map of_ (ltPartBests r) }
+
+-- | Apunta cuándo dejó de rodar la sesión de la tabla. Una tabla sin sesión no la
+-- cambia; una que nombra otra sesión empieza de cero. La primera bandera a cuadros o
+-- el primer @Finalised@ __oídos en el feed__ ('Common.Types.Heard') apuntan @now@ y los
+-- siguientes no lo mueven; uno derivado no apunta. Un arranque o una bandera roja lo
+-- borran, porque rueda otra parte.
+rememberEnd :: UTCTime -> LiveTable -> EndMemory -> EndMemory
+rememberEnd now table memory = case liveSession table of
+  Nothing -> memory
+  Just s  ->
+    let named = Just (siMeeting s, siName s)
+        fresh
+          | named /= emSession memory = EndMemory named Nothing
+          | otherwise = memory
+     in case siState s of
+          Just reading
+            | st `elem` [SessionChequered, SessionFinalised]
+            , srBasis reading == Heard ->
+                fresh { emEndedAt = emEndedAt fresh <|> Just now }
+            | st `elem` [SessionStarted, SessionRedFlag] ->
+                fresh { emEndedAt = Nothing }
+            where st = srState reading
+          _ -> fresh
+
+-- | Pone en la tabla los segundos desde que su sesión dejó de rodar, si es la
+-- apuntada y hay instante; si no, 'Nothing'.
+withEndedAgo :: UTCTime -> EndMemory -> LiveTable -> LiveTable
+withEndedAgo now memory table = table { liveEndedAgo = ago }
+  where
+    named = (\s -> (siMeeting s, siName s)) <$> liveSession table
+    ago
+      | isJust named && named == emSession memory =
+          (\at -> floor (diffUTCTime now at)) <$> emEndedAt memory
+      | otherwise = Nothing
 
 -- | La mejor vuelta de la sesión de una fila del feed: la menor entre la que trae y
 -- la de cada parte. __En una clasificación el feed vacía la suya al empezar cada

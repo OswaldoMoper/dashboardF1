@@ -682,6 +682,50 @@ test.describe('el arrastre', () => {
       await page.mouse.move(1500, 600);
       await expect(note).toHaveCount(0);
     });
+
+    test('con una sola tarjeta su ✕ va en gris y no la saca; al terminar se guarda y vuelve así', async ({ page }) => {
+      const cards = page.locator('.canvas__layer').first().locator(':scope > .widget-slot');
+      const close = (n: number) => cards.nth(n).locator('.widget__close');
+      // El color de la ✕ y el de `--c-muted`, medidos en la página.
+      const colors = (button: Locator) =>
+        button.evaluate((el) => {
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--c-muted)';
+          el.parentElement!.appendChild(probe);
+          const muted = getComputedStyle(probe).color;
+          probe.remove();
+          return { color: getComputedStyle(el).color, muted };
+        });
+      await edit(page);
+      for (const left of [3, 2, 1]) {
+        await expect(close(0)).toBeEnabled();
+        await close(0).click();
+        await expect(cards).toHaveCount(left);
+      }
+      await expect(cards.first().locator('.widget--constructor-stats')).toBeVisible();
+      await expect(close(0)).toBeDisabled();
+      const last = await colors(close(0));
+      expect(last.color).toBe(last.muted);
+      await close(0).click({ force: true });
+      await expect(cards).toHaveCount(1);
+
+      await page.getByRole('button', { name: '+ Widget ▾' }).click();
+      await page.locator('.widget-add__item', { hasText: 'Live Timing' }).click();
+      await expect(cards).toHaveCount(2);
+      await expect(close(0)).toBeEnabled();
+      await expect(close(1)).toBeEnabled();
+      expect((await colors(close(0))).color).not.toBe(last.muted);
+      await close(1).click();
+      await expect(cards).toHaveCount(1);
+      await expect(close(0)).toBeDisabled();
+
+      await finish(page);
+      expect(await stored(page)).toContain('constructor-stats');
+      await page.reload();
+      await expect(cards.first().locator('.widget--constructor-stats')).toBeVisible();
+      await expect(cards).toHaveCount(1);
+      await expect(page.getByRole('button', { name: 'Race Overview', exact: true })).toBeVisible();
+    });
   });
 });
 

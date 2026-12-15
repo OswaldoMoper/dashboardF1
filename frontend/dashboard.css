@@ -1480,6 +1480,14 @@ body {
   display: none;
 }
 
+/* La de la única tarjeta del tablero, en gris: no se saca (2026-12-08 (a)). */
+.widget__close:disabled,
+.widget__close:disabled:hover {
+  color: var(--c-muted);
+  border-color: var(--c-border);
+  cursor: default;
+}
+
 /* «Restablecer» se pinta de amarillo solo al pasar el ratón. */
 .reset-button:hover {
   border-color: var(--c-warn);
@@ -1638,6 +1646,128 @@ body {
   box-sizing: border-box;
   border: 1px dashed var(--c-fastest);
   border-radius: var(--r-md);
+}
+
+/* El contorno común de un bloque emparejado: el rectángulo de sus slots, con la línea
+   entre el borde de las tarjetas y el del slot. Dentro y fuera de la edición. */
+.canvas__pair {
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvas__pair::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--c-muted);
+  border-radius: calc(var(--r-md) + 4px);
+}
+
+/* El separador de dos emparejadas, a lo largo del tramo que comparten: una línea con un
+   asa por encima (o a la izquierda) del eslabón. Solo en edición; se coge por todo su
+   grosor. */
+.canvas__strip {
+  display: none;
+}
+
+.canvas--editing .canvas__strip {
+  position: absolute;
+  z-index: 6;
+  display: block;
+  transition: left 0.15s, top 0.15s, width 0.15s, height 0.15s;
+}
+
+.canvas--editing .canvas__strip--beside {
+  width: 12px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.canvas--editing .canvas__strip--above {
+  height: 12px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.canvas__strip::before,
+.canvas__strip::after {
+  content: "";
+  position: absolute;
+  background: var(--c-muted);
+  border-radius: 3px;
+}
+
+.canvas__strip--beside::before {
+  top: var(--sp-2);
+  bottom: var(--sp-2);
+  left: 5px;
+  width: 2px;
+}
+
+.canvas__strip--above::before {
+  left: var(--sp-2);
+  right: var(--sp-2);
+  top: 5px;
+  height: 2px;
+}
+
+.canvas__strip--beside::after {
+  top: calc(50% - 56px);
+  left: 3px;
+  width: 6px;
+  height: 32px;
+}
+
+.canvas__strip--above::after {
+  left: calc(50% - 56px);
+  top: 3px;
+  width: 32px;
+  height: 6px;
+}
+
+.canvas--editing .canvas__strip:hover::before,
+.canvas--editing .canvas__strip:hover::after,
+.canvas--editing .canvas__strip--held::before,
+.canvas--editing .canvas__strip--held::after {
+  background: var(--c-text);
+}
+
+.canvas__layer--junction .widget-slot,
+.canvas__layer--junction .canvas__strip,
+.canvas__layer--junction .canvas__link {
+  transition: none;
+}
+
+/* El eslabón de una junta, centrado en ella: solo en edición. */
+.canvas__link {
+  display: none;
+}
+
+.canvas--editing .canvas__link {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  color: var(--c-muted);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.canvas--editing .canvas__link:hover {
+  color: var(--c-text);
+  border-color: var(--c-muted);
+}
+
+.canvas--editing .canvas__link--paired {
+  color: var(--c-text);
+  border-color: var(--c-text);
 }
 
 .car-selector__select {

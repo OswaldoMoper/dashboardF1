@@ -45,10 +45,10 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (Env (..), PastPending (..),
+import           App                         (EndMemory (..), Env (..), PastPending (..),
                                               ScheduledSession (..),
                                               WeatherHistory (..),
-                                              emptySectorMemory,
+                                              emptyEndMemory, emptySectorMemory,
                                               emptyWeatherHistory, mkEnv)
 import           Auto.Context                (pieceProcess)
 import qualified Auto.Helper                 as Auto
@@ -184,6 +184,9 @@ import           Common.Origin               (Origin (..), Source (..),
                                               sourceFrom, sourceHeader,
                                               sourceLabel, sourceName,
                                               sourcedFrom, sourcedHeaders)
+import           Common.Pair                 (CardPair (..), Junction (..),
+                                              alignColumns, junctionOf,
+                                              keepPaired, moveJunction)
 import           Common.Pilots               (Inks (..), highlightEdge,
                                               highlightFill, inksOr, pilotInks,
                                               pilotTable, pilotTeams)
@@ -349,8 +352,8 @@ import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import           E2eDatos                    (feedP3, harJson)
-import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
-                                              threadStatus)
+import           GHC.Conc                    (ThreadStatus (..), atomically,
+                                              readTVarIO, threadStatus, writeTVar)
 import           GHC.TypeLits                (symbolVal)
 import qualified Handler.Comparison.Context  as Comparison
 import           Handler.Comparison.Helper   (RawComparison, assembleComparison,
@@ -414,7 +417,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               parseRemaining, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors,
+                                              readWeatherLines, rememberSectors, rememberEnd,
                                               rememberWeather, schedule,
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
@@ -422,7 +425,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, weatherFile, weatherLine,
-                                              withLapSectors)
+                                              withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
 import           Handler.OpenF1.Helper       (Answer (..), Of1Driver (..),
@@ -445,7 +448,8 @@ import           Network.HTTP.Req            (HttpException (..),
 import qualified Network.HTTP.Req            as Req
 import qualified Network.Socket              as Socket
 import qualified Network.Socket.ByteString   as SocketBS
-import           Outcome                    (Rejection (..), rejectionFor)
+import           Outcome                    (Outcome (..), Rejection (..),
+                                              rejectionFor)
 import           Provenance                  (FetchedAtHeaderName,
                                               OriginHeaderName,
                                               Provenanced (..),
@@ -1471,6 +1475,70 @@ main = hspec $ do
     it "no da por buena una foto con el S1 de la vuelta siguiente, aunque sume casi la vuelta" $
       -- Medido en la carrera del 2026-10-04: el 63 con 1:49.122, su S1 de verdad 28.133.
       sectorsAddingUp "1:49.122" ["28.174", "37.060", "43.929"] `shouldBe` Nothing
+
+  describe "rememberEnd y withEndedAgo" $ do
+    let t0 = UTCTime (fromGregorian 2026 11 8) 66000
+        at s = addUTCTime s t0
+        tableIn info st = liveTableFixture {liveSession = Just info {siState = flip StateReading Heard <$> st}}
+        race = tableIn raceSessionFixture
+        other = tableIn raceSessionFixture {siName = "Sprint"}
+        bare = liveTableFixture {liveSession = Nothing}
+        served now memory table = liveEndedAgo (withEndedAgo now memory table)
+        steps = scanl (\m (now, t) -> rememberEnd now t m) emptyEndMemory
+        started = rememberEnd t0 (race (Just SessionStarted)) emptyEndMemory
+        chequered = rememberEnd t0 (race (Just SessionChequered)) started
+        again = rememberEnd (at 40) (race (Just SessionChequered)) chequered
+        q2 = rememberEnd (at 60) (race (Just SessionStarted)) again
+
+    it "mientras rueda no hay fin" $
+      served t0 started (race (Just SessionStarted)) `shouldBe` Nothing
+
+    it "la bandera a cuadros apunta su instante" $
+      served (at 30) chequered (race (Just SessionChequered)) `shouldBe` Just 30
+
+    it "otra bandera no mueve el instante de la primera" $
+      served (at 40) again (race (Just SessionChequered)) `shouldBe` Just 40
+
+    it "el arranque de la parte siguiente lo borra" $
+      served (at 70) q2 (race (Just SessionStarted)) `shouldBe` Nothing
+
+    it "Finalised sin bandera antes apunta su instante" $
+      served (at 100) (rememberEnd (at 90) (race (Just SessionFinalised)) q2) (race (Just SessionFinalised))
+        `shouldBe` Just 10
+
+    it "otra sesión empieza de cero" $ do
+      let moved = rememberEnd (at 50) (other (Just SessionStarted)) chequered
+      served (at 60) moved (other (Just SessionStarted)) `shouldBe` Nothing
+      served (at 60) moved (race (Just SessionChequered)) `shouldBe` Nothing
+
+    it "una tabla sin sesión no la cambia y sale sin fin" $ do
+      rememberEnd (at 50) bare chequered `shouldBe` chequered
+      served (at 50) chequered bare `shouldBe` Nothing
+
+    it "un estado que no es ni fin ni arranque no la cambia" $
+      last (steps [(t0, race (Just SessionChequered)), (at 20, race Nothing), (at 25, race (Just SessionInactive))])
+        `shouldBe` chequered
+
+    it "un Finalised derivado no apunta, y tras un reinicio con la sesión acabada no hay fin" $ do
+      let derived = flip StateReading Derived
+          derivedRace st = liveTableFixture {liveSession = Just raceSessionFixture {siState = Just (derived st)}}
+          memory = rememberEnd (at 50) (derivedRace SessionFinalised) emptyEndMemory
+      emEndedAt memory `shouldBe` Nothing
+      served (at 60) memory (derivedRace SessionFinalised) `shouldBe` Nothing
+      emEndedAt (rememberEnd (at 70) (derivedRace SessionChequered) chequered) `shouldBe` Just t0
+
+    it "una visita a una sesión pasada no cambia la memoria del fin" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        let key = SessionKey 2026 21 Practice3
+        atomically $ do
+          writeTVar (envSessionEnd env) chequered
+          writeTVar (envPastCache env) (Map.singleton key (t0, Feed, other (Just SessionChequered)))
+        result <- LiveContext.getPastTiming env key
+        readTVarIO (envSessionEnd env) `shouldReturn` chequered
+        case result of
+          Served r -> liveEndedAgo (pvBody r) `shouldBe` Nothing
+          Refused _ -> expectationFailure "la sesión guardada debe servirse"
 
   describe "rememberSectors y withLapSectors" $ do
     it "la fila del feed lleva los de su última vuelta solo si suman" $
@@ -5079,6 +5147,104 @@ main = hspec $ do
     it "el atributo points, en px con dos decimales" $
       pointsAttr [(0, 0), (12.346, 6)] `shouldBe` "0.00,0.00 12.35,6.00"
 
+  describe "Common.Pair" $ do
+    let lapCard = rectNamed "lap" LapComparison (0, 0, 60, 90)
+        tyres   = rectNamed "tyres" TyreStrategy (60, 0, 60, 85)
+        lt      = CardPair (WidgetId "lap") (WidgetId "tyres")
+        dims w  = (wcX w, wcY w, wcW w, wcH w)
+
+    it "lado a lado con solape vertical: Beside" $
+      junctionOf lapCard tyres `shouldBe` Just Beside
+
+    it "una sobre otra con solape horizontal: Above" $
+      junctionOf (rect TyreStrategy (60, 0, 60, 60)) (rect TyreStrategy (60, 60, 60, 60))
+        `shouldBe` Just Above
+
+    it "separadas 5 u: Nothing" $
+      junctionOf lapCard (rect TyreStrategy (65, 0, 55, 85)) `shouldBe` Nothing
+
+    it "tocarse solo por una esquina: Nothing" $
+      junctionOf lapCard (rect TyreStrategy (60, 90, 60, 30)) `shouldBe` Nothing
+
+    it "mover la junta +10: anchos 70 y 50, altos 90 y 85 sin tocar" $
+      fmap (map dims) (moveJunction [lapCard, tyres] [lt] lt 10)
+        `shouldBe` Just [(0, 0, 70, 90), (70, 0, 50, 85)]
+
+    it "dejar Lap Comparison por debajo de 25 de ancho: Nothing" $
+      moveJunction [lapCard, tyres] [lt] lt (-40) `shouldBe` Nothing
+
+    it "keepPaired deshace la que deja de tocarse al estrecharla" $
+      keepPaired [lapCard { wcW = 50 }, tyres] [lt] `shouldBe` []
+
+    it "keepPaired conserva la que sigue tocándose" $
+      keepPaired [lapCard, tyres] [lt] `shouldBe` [lt]
+
+    describe "una columna de dos emparejada con otra tarjeta" $ do
+      let left   = rectNamed "left" TyreStrategy (0, 0, 60, 120)
+          top    = rectNamed "top" TyreStrategy (60, 0, 60, 60)
+          bottom = rectNamed "bottom" TyreStrategy (60, 60, 60, 60)
+          inner  = CardPair (WidgetId "top") (WidgetId "bottom")
+          lTop   = CardPair (WidgetId "left") (WidgetId "top")
+          lBot   = CardPair (WidgetId "bottom") (WidgetId "left")
+          pairs  = [lTop, inner, lBot]
+
+      it "mover la junta interna de la columna no toca la de la izquierda" $
+        fmap (map dims) (moveJunction [left, top, bottom] pairs inner 10)
+          `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 70), (60, 70, 60, 50)]
+
+      it "mover su costado mueve las dos de la columna, alineadas" $
+        fmap (map dims) (moveJunction [left, top, bottom] pairs lTop (-10))
+          `shouldBe` Just [(0, 0, 50, 120), (50, 0, 70, 60), (50, 60, 70, 60)]
+
+      it "sin el emparejado interno no hay columna: mover un costado encima la otra" $
+        moveJunction [left, top, bottom] [lTop, lBot] lTop 10 `shouldBe` Nothing
+
+      it "al emparejar, la de al lado toma el alto de la columna" $
+        fmap (map dims) (alignColumns [left { wcH = 110 }, top, bottom] pairs)
+          `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 60), (60, 60, 60, 60)]
+
+      it "al estirar la de abajo, la de al lado la sigue" $
+        fmap (map dims) (alignColumns [left, top, bottom { wcH = 70 }] pairs)
+          `shouldBe` Just [(0, 0, 60, 130), (60, 0, 60, 60), (60, 60, 60, 70)]
+
+      it "sin columna, alinear deja el layout tal cual" $
+        alignColumns [left { wcH = 110 }, top, bottom] [lTop, lBot]
+          `shouldBe` Just [left { wcH = 110 }, top, bottom]
+
+      it "alinear que encimaría una tercera: Nothing" $
+        alignColumns
+          [left, top, bottom { wcH = 70 }, rectNamed "c" TyreStrategy (0, 120, 60, 30)]
+          pairs
+          `shouldBe` Nothing
+
+      it "mover un costado que despega una tercera que la toca: Nothing" $
+        moveJunction [left, top, bottom] [lTop] lTop (-10) `shouldBe` Nothing
+
+      it "una tercera que sigue tocando, sin encimarse, no frena" $
+        fmap (map dims)
+          (moveJunction
+             [left, top, bottom, rectNamed "d" TyreStrategy (0, 120, 120, 20)]
+             pairs lTop 10)
+          `shouldBe` Just
+            [ (0, 0, 70, 120), (70, 0, 50, 60), (70, 60, 50, 60), (0, 120, 120, 20) ]
+
+      it "el par se normaliza: el orden de los ids no importa" $ do
+        CardPair (WidgetId "top") (WidgetId "bottom") `shouldBe` inner
+        moveJunction [left, top, bottom] pairs (CardPair (WidgetId "bottom") (WidgetId "top")) 10
+          `shouldBe` moveJunction [left, top, bottom] pairs inner 10
+
+      describe "una tarjeta ya bajo su mínimo" $ do
+        let top'    = top { wcH = 65 }
+            weather = rectNamed "bottom" TrackWeather (60, 65, 60, 55)
+            ws      = [left, top', weather]
+
+        it "crecer sin llegar al mínimo se acepta" $
+          fmap (map dims) (moveJunction ws pairs inner (-3))
+            `shouldBe` Just [(0, 0, 60, 120), (60, 0, 60, 62), (60, 62, 60, 58)]
+
+        it "encoger más: Nothing" $
+          moveJunction ws pairs inner 1 `shouldBe` Nothing
+
   describe "Common.Group" $ do
     let grp i ds s = CardGroup (GroupId i) i ds s
         lec = grp "leclerc" ["LEC"] Nothing
@@ -5966,7 +6132,7 @@ main = hspec $ do
         lapCard f  = Map.adjust f (WidgetId "lap-comparison")
         rightSides = lapCard (\c -> c { ccSide = SideRight }) raceSides
         -- Sin grupos, como todo lo guardado antes de que existieran.
-        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty }
+        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty, shownPairs = [] }
         saveWith c ws = saveLayout (seen (c, ws))
         back ws c     = FromSaved (seen (c, ws))
         factoryAt c ws = atFactory Fixed.raceOverview (seen (c, ws))
@@ -5983,7 +6149,7 @@ main = hspec $ do
         joining wid gs = map (\w -> if widgetId w == WidgetId wid then w { widgetGroups = map GroupId gs } else w)
         grouped   = joining "live-timing" ["g1"] (joining "lap-comparison" ["g1", "g2"] moved)
         withGroups = Shown { shownControls = rightSides, shownGroups = [leclerc, contraP1], shownCards = grouped
-                           , shownTableColumns = Map.empty }
+                           , shownTableColumns = Map.empty, shownPairs = [] }
 
     it "sin nada guardado, el de fábrica y sin aviso" $
       restoreLayout raceOverviewCards Nothing `shouldBe` FromFactory
@@ -6018,10 +6184,10 @@ main = hspec $ do
 
     it "un layout con grupos no es el de fábrica, aunque las tarjetas estén en su sitio" $
       map (atFactory Fixed.raceOverview)
-          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
+          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty, shownPairs = [] }
           , Shown { shownControls = raceSides, shownGroups = [], shownCards = joining "live-timing" ["g1"] raceOverviewCards
-                  , shownTableColumns = Map.empty }
-          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
+                  , shownTableColumns = Map.empty, shownPairs = [] }
+          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty, shownPairs = [] }
           ]
         `shouldBe` [False, False, True]
 
@@ -6083,7 +6249,7 @@ main = hspec $ do
       save moved `shouldSatisfy` T.isPrefixOf "["
       save moved `shouldSatisfy` (not . T.isInfixOf "savedGroups")
       decodeStrictText (saveLayout (Shown { shownControls = factoryControls qualyCards, shownGroups = [contraP1], shownCards = qualyCards
-                                           , shownTableColumns = Map.empty }))
+                                           , shownTableColumns = Map.empty, shownPairs = [] }))
         `shouldBe` (decodeStrictText
           "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}],\
           \\"savedLayoutGroups\":[{\"groupId\":\"g2\",\"groupName\":\"Contra P1\",\"groupDrivers\":[],\"groupSession\":\"FP1\"}]}"
@@ -6132,12 +6298,43 @@ main = hspec $ do
       restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
     it "la pregunta de «Restablecer» dice cuántos grupos se quitan, si hay alguno" $
-      map resetQuestion [0, 1, 2, 5]
+      map (`resetQuestion` 0) [0, 1, 2, 5]
         `shouldBe` [ "¿Volver a la configuración predeterminada?"
                    , "¿Volver a la configuración predeterminada? Se quita 1 grupo."
                    , "¿Volver a la configuración predeterminada? Se quitan 2 grupos."
                    , "¿Volver a la configuración predeterminada? Se quitan 5 grupos."
                    ]
+
+    it "la pregunta de «Restablecer» dice, en otra frase, cuántos emparejados se deshacen" $ do
+      resetQuestion 1 1
+        `shouldBe` "¿Volver a la configuración predeterminada? Se quita 1 grupo. Se deshace 1 emparejado."
+      resetQuestion 0 2
+        `shouldBe` "¿Volver a la configuración predeterminada? Se deshacen 2 emparejados."
+
+    let besides   = CardPair (WidgetId "live-timing") (WidgetId "lap-comparison")
+        apart     = CardPair (WidgetId "driver-stats") (WidgetId "lap-comparison")
+        withPairs = (seen (raceSides, raceOverviewCards)) { shownPairs = [besides] }
+
+    it "ida y vuelta con un emparejado, que deja de ser el de fábrica" $ do
+      restoreLayout raceOverviewCards (Just (saveLayout withPairs)) `shouldBe` FromSaved withPairs
+      atFactory Fixed.raceOverview withPairs `shouldBe` False
+
+    it "lo guardado sin emparejados no tiene ninguno, y no los escribe" $ do
+      saveLayout withGroups `shouldSatisfy` (not . T.isInfixOf "savedPairs")
+      fmap shownPairs (fromSavedOf (restoreLayout raceOverviewCards (Just (saveLayout withGroups))))
+        `shouldBe` Just []
+
+    it "un emparejado guardado cuyas tarjetas no se tocan se descarta al leer" $
+      fmap shownPairs (fromSavedOf (restoreLayout raceOverviewCards
+          (Just (saveLayout withPairs { shownPairs = [apart, besides] }))))
+        `shouldBe` Just [besides]
+
+    it "los emparejados cuentan para ver igual, sin importar su orden ni el de sus ids" $
+      map (sameShown withPairs)
+        [ withPairs { shownPairs = [CardPair (WidgetId "lap-comparison") (WidgetId "live-timing")] }
+        , withPairs { shownPairs = [] }
+        ]
+        `shouldBe` [True, False]
 
     it "lo guardado vuelve tal cual, en los dos layouts" $ do
       restoreLayout raceOverviewCards (Just (save moved)) `shouldBe` back moved raceSides
@@ -9951,7 +10148,7 @@ savedDropRoundTrips
 savedDropRoundTrips factory start i corner magnet alt a b right =
   restoreLayout factory (Just (saveLayout shown)) == FromSaved shown
   where
-    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty }
+    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty, shownPairs = [] }
     (_, dropped) = dragOn start i corner magnet alt a b
     sides        = Map.map (\c -> if right then c { ccSide = otherSide (ccSide c) } else c)
                      (factoryControls factory)

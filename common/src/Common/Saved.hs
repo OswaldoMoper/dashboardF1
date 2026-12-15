@@ -2,8 +2,8 @@
 -- cuando lo guardado no encaja. Se guarda el rectángulo de cada tarjeta, por su id, y
 -- de cada Lap Comparison el lado de su tabla de mando, la banda, el modo, la vuelta y
 -- las gráficas ('Common.ComparisonCard.CardControl'); de cada Live Timing, Pilotos y
--- Constructores el orden y las cerradas de sus columnas; y los grupos del layout y en cuáles
--- está cada tarjeta.
+-- Constructores el orden y las cerradas de sus columnas; los grupos del layout y en cuáles
+-- está cada tarjeta, y los emparejados ('Common.Pair.CardPair').
 --
 -- Los parámetros y la visibilidad de cada tarjeta de fábrica salen siempre del layout
 -- de fábrica; el tipo guardado de cada tarjeta decide cuáles se sacaron y cuáles se
@@ -33,6 +33,7 @@ import           Common.ComparisonCard (CardControl (..), ChartMode, Side,
                                         defaultControl)
 import           Common.FixedLayouts   (cfg)
 import           Common.Layout         (fitsAt, overlaps)
+import           Common.Pair           (CardPair, keepPaired)
 import           Common.Traces         (Channel)
 import           Common.Types          (CardGroup, GroupId, Layout (..),
                                         LayoutId (..), WidgetConfig (..),
@@ -84,24 +85,31 @@ instance FromJSON SavedCard
 savedOptions :: Options
 savedOptions = defaultOptions { omitNothingFields = True }
 
--- | Lo que se guarda de un layout con grupos. Uno sin grupos se guarda como la lista
--- de sus tarjetas sola.
+-- | Lo que se guarda de un layout con grupos o emparejados. Uno sin ninguno se guarda
+-- como la lista de sus tarjetas sola.
 data SavedLayout = SavedLayout
   { savedCards        :: [SavedCard]
   , savedLayoutGroups :: [CardGroup]
+  , savedPairs        :: Maybe [CardPair]
+    -- ^ Ausente, ninguno.
   } deriving stock (Eq, Show, Generic)
 
-instance ToJSON SavedLayout
+instance ToJSON SavedLayout where
+  toJSON     = genericToJSON savedOptions
+  toEncoding = genericToEncoding savedOptions
+
 instance FromJSON SavedLayout
 
 -- | Lo que se ve de un layout y se guarda: lo de cada Lap Comparison, sus grupos, sus
--- tarjetas y las columnas de cada Live Timing, Pilotos o Constructores que no tiene las de
--- fábrica (en la forma de 'Common.Columns.menuToSaved'; las de fábrica no tienen entrada).
+-- tarjetas, las columnas de cada Live Timing, Pilotos o Constructores que no tiene las de
+-- fábrica (en la forma de 'Common.Columns.menuToSaved'; las de fábrica no tienen entrada) y
+-- sus emparejados.
 data Shown = Shown
   { shownControls     :: Map WidgetId CardControl
   , shownGroups       :: [CardGroup]
   , shownCards        :: [WidgetConfig]
   , shownTableColumns :: Map WidgetId ([Text], [Text])
+  , shownPairs        :: [CardPair]
   } deriving stock (Eq, Show)
 
 -- | De dónde sale un layout al abrir la página.
@@ -128,7 +136,7 @@ factoryControls ws =
 
 -- | Lo que se ve de un layout de fábrica.
 factoryShown :: Layout -> Shown
-factoryShown l = Shown (factoryControls (widgets l)) (layoutGroups l) (widgets l) Map.empty
+factoryShown l = Shown (factoryControls (widgets l)) (layoutGroups l) (widgets l) Map.empty []
 
 -- | Si lo que se ve ya es el de fábrica del layout ('sameShown').
 atFactory :: Layout -> Shown -> Bool
@@ -137,24 +145,26 @@ atFactory = sameShown . factoryShown
 -- | Si dos estados de un layout se ven igual: cada tarjeta en el mismo rectángulo y en
 -- los mismos grupos, sin importar el orden de las tarjetas; cada Lap Comparison con el
 -- mismo lado, banda, modo, vuelta y gráficas; cada tabla con las mismas columnas en
--- el mismo orden, y los mismos grupos. El imán no cuenta.
+-- el mismo orden, los mismos grupos y los mismos emparejados, en cualquier orden. El imán no
+-- cuenta.
 sameShown :: Shown -> Shown -> Bool
 sameShown a b =
   shownControls a == shownControls b && shownGroups a == shownGroups b && cards a == cards b
-    && columns a == columns b
+    && columns a == columns b && within a b && within b a
   where
+    within s t = all (`elem` shownPairs t) (shownPairs s)
     columns s = Map.restrictKeys (shownTableColumns s) (Set.fromList (map widgetId (shownCards s)))
     cards s = Map.fromList
       [(widgetId w, (wcX w, wcY w, wcW w, wcH w, widgetGroups w)) | w <- shownCards s]
 
 -- | Lo que se escribe para un layout: el rectángulo de cada tarjeta y, si la tiene en
 -- el mapa, lo de su Lap Comparison, siempre entero, y sus columnas. Si ni el layout ni sus
--- tarjetas tienen grupos, la lista de tarjetas sola; si no, las tarjetas, con sus grupos, y
--- los grupos ('SavedLayout').
+-- tarjetas tienen grupos y no hay emparejados, la lista de tarjetas sola; si no, las
+-- tarjetas, con sus grupos, los grupos y los emparejados, si hay ('SavedLayout').
 saveLayout :: Shown -> Text
-saveLayout (Shown controls groups ws columns)
-  | null groups && all (null . widgetGroups) ws = encode cards
-  | otherwise                                    = encode (SavedLayout cards groups)
+saveLayout (Shown controls groups ws columns pairs)
+  | null groups && all (null . widgetGroups) ws && null pairs = encode cards
+  | otherwise = encode (SavedLayout cards groups (if null pairs then Nothing else Just pairs))
   where
     encode :: ToJSON a => a -> Text
     encode = LT.toStrict . encodeToLazyText
@@ -184,13 +194,15 @@ saveLayout (Shown controls groups ws columns)
 -- cada tarjeta son los guardados; lo guardado sin grupos no tiene ninguno. Cada Live
 -- Timing, Pilotos o Constructores lleva sus columnas guardadas leídas con
 -- 'Common.Columns.menuFromSaved' contra las de su tipo (los nombres que no conoce no
--- cuentan); sin ellas, o si quedan las de fábrica, sin entrada.
+-- cuentan); sin ellas, o si quedan las de fábrica, sin entrada. Los emparejados son los
+-- guardados cuyas tarjetas se siguen tocando ('Common.Pair.keepPaired'); lo guardado sin
+-- ellos no tiene ninguno.
 --
 -- Supone que los ids del de fábrica no se repiten.
 restoreLayout :: [WidgetConfig] -> Maybe Text -> Restored
 restoreLayout _ Nothing = FromFactory
 restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
-  (cards, groups) <- readCards
+  (cards, groups, pairs) <- readCards
   let isTyped = all (isJust . savedType) cards && not (null cards)
   placed <-
     if isTyped then typed cards
@@ -200,7 +212,8 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
       traverse (\w -> place w <$> find ((== widgetId w) . savedId) cards) factory
   guard (all fitsAt placed)
   guard (not (or [overlaps a b | a : rest <- tails placed, b <- rest]))
-  pure (Shown (controlsFor isTyped placed cards) groups placed (columnsFor placed cards))
+  pure (Shown (controlsFor isTyped placed cards) groups placed (columnsFor placed cards)
+              (keepPaired placed pairs))
   where
     columnsFor placed cards = Map.fromList
       [ (widgetId w, cols)
@@ -211,8 +224,9 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
     reread HistoricalStats  = again (columnsInOrder :: [DriverColumn])
     reread ConstructorStats = again (columnsInOrder :: [ConstructorColumn])
     reread _                = const Nothing
-    readCards     = (\cs -> (cs, [])) <$> decodeStrictText t
-                      <|> (\s -> (savedCards s, savedLayoutGroups s)) <$> decodeStrictText t
+    readCards     = (\cs -> (cs, [], [])) <$> decodeStrictText t
+                      <|> (\s -> (savedCards s, savedLayoutGroups s, fromMaybe [] (savedPairs s)))
+                            <$> decodeStrictText t
     typed cards   = do
       guard (Map.size (Map.fromList [(savedId c, ()) | c <- cards]) == length cards)
       let kept  = [ place w c | w <- factory, c <- take 1 (filter ((== widgetId w) . savedId) cards) ]
@@ -239,12 +253,20 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
           _               -> ccCharts defaultControl
       }
 
--- | La pregunta de «Restablecer»; si el layout tiene grupos, dice cuántos se quitan.
-resetQuestion :: Int -> Text
-resetQuestion n = "¿Volver a la configuración predeterminada?" <> case n of
-  _ | n <= 0 -> ""
-  1          -> " Se quita 1 grupo."
-  _          -> " Se quitan " <> T.pack (show n) <> " grupos."
+-- | La pregunta de «Restablecer», dados los grupos y los emparejados del layout: dice
+-- cuántos grupos se quitan y, en otra frase, cuántos emparejados se deshacen; sin
+-- ninguno de los dos, solo la pregunta.
+resetQuestion :: Int -> Int -> Text
+resetQuestion groups pairs = "¿Volver a la configuración predeterminada?" <> groupPart <> pairPart
+  where
+    groupPart = case groups of
+      _ | groups <= 0 -> ""
+      1               -> " Se quita 1 grupo."
+      _               -> " Se quitan " <> T.pack (show groups) <> " grupos."
+    pairPart = case pairs of
+      _ | pairs <= 0 -> ""
+      1              -> " Se deshace 1 emparejado."
+      _              -> " Se deshacen " <> T.pack (show pairs) <> " emparejados."
 
 -- | La nota de los layouts que volvieron al de fábrica, con sus nombres. Con uno solo
 -- no lo nombra, porque la nota va bajo su botón; sin ninguno, vacía.
