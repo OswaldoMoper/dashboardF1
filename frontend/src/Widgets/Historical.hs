@@ -44,6 +44,10 @@
 module Widgets.Historical where
 
 import           Client                    (fetchJsonWith, stillFor)
+import           Common.Columns            (ConstructorColumn (..),
+                                            DriverColumn (..), TableColumn (..),
+                                            shownColumns)
+import           Common.Highlight          (shortcutClickable)
 import           Common.Pilots             (highlightEdge, highlightFill)
 import           Common.Route              (historicalPathFor)
 import           Common.Session            (SessionKey, noStandingsNotice,
@@ -51,9 +55,13 @@ import           Common.Session            (SessionKey, noStandingsNotice,
 import           Common.Shown              (historicalRetrySeconds)
 import           Common.Types              (HistoricalStat (..),
                                             StatEntity (..))
+import           Control.Monad             (forM_)
+import           Data.Set                  (Set)
 import           Data.Text                 (Text)
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..))
+import           Widgets.Card              (CardExtras (..), closeButton,
+                                            tableRowsStyle)
+import           Widgets.Columns           (tableColumns)
 import           Widgets.Historical.Helper (onlyEntity, pointsLabel,
                                             positionLabel, winsLabel)
 
@@ -75,37 +83,59 @@ data HState
 --
 -- Lleva lo que quien la monta le pone dentro ('Widgets.Card.CardExtras'): junto al título,
 -- bajo la cabecera (lo que devuelve es lo que devuelve la tarjeta) y las filas que destaca.
-driverStatsWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> CardExtras t m a -> m a
-driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
-  divClass "widget__head" $ do
+-- Devuelve también la sigla de cada pulsación en la celda «Clave» (2026-11-24 (l)); la celda
+-- lleva cursor de mano solo si pulsarla cambia algo ('Common.Highlight.shortcutClickable').
+--
+-- «Columnas ▾» ('Widgets.Columns.tableColumns', con 'Common.Columns.DriverColumn') va en la
+-- cabecera y solo se ve con la tabla; sus columnas empiezan en @start@, cada @put@ las
+-- sustituye y se devuelve cada cambio, las tres en la forma de 'Common.Columns.menuToSaved'.
+-- Cada celda lleva la clase de su columna ('Common.Columns.columnClass').
+driverStatsWidget :: MonadWidget t m
+                  => Dynamic t (Maybe SessionKey) -> CardExtras t m a
+                  -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
+                  -> m (a, Event t Text, Event t (Maybe ([Text], [Text])))
+driverStatsWidget session extras start put = divClass "widget widget--driver-stats" $ do
+  state <- historicalState session
+  (chosen, changes) <- divClass "widget__head" $ do
     el "h2" $ text "Pilotos"
     cardBeside extras
+    c <- tableColumns (hasRows DriverStat <$> state) start put
+    closeButton
+    pure c
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
-  state <- historicalState session
-  dyn_ (renderState <$> marked <*> state)
-  pure out
+  grouped <- holdUniqDyn (cardGrouped extras)
+  taps <- switchHold never =<< dyn (renderState <$> chosen <*> marked <*> grouped <*> state)
+  pure (out, taps, changes)
   where
-    renderState :: DomBuilder t m => [Text] -> HState -> m ()
-    renderState _ Loading = loadingStatus
-    renderState _ Failed  = errorStatus
-    renderState marked (Loaded stats) = case onlyEntity DriverStat stats of
-      []   -> emptyStatus
-      rows -> elClass "table" "historical historical--drivers" $ do
+    renderState :: DomBuilder t m
+                => ([DriverColumn], Set DriverColumn) -> [Text] -> [Text] -> HState -> m (Event t Text)
+    renderState _ _ _ Loading = never <$ loadingStatus
+    renderState _ _ _ Failed  = never <$ errorStatus
+    renderState chosen marked grouped (Loaded stats) = case onlyEntity DriverStat stats of
+      []   -> never <$ emptyStatus
+      rows -> elAttr "table" ("class" =: "historical historical--drivers" <> tableRowsStyle (length rows + 1)) $ do
         el "thead" $ el "tr" $
-          mapM_ (el "th" . text) ["Pos", "Clave", "Piloto", "Puntos", "Victorias"]
-        el "tbody" $ mapM_ (row marked) rows
-
-    row :: DomBuilder t m => [Text] -> HistoricalStat -> m ()
-    row marked s = elAttr "tr" (lit highlightFill) $
-      mapM_ (\(i, v) -> elAttr "td" (if i == (0 :: Int) then lit highlightEdge else mempty) (text v)) $ zip [0 ..]
-        [ positionLabel s
-        , hsCode s
-        , hsGivenName s <> " " <> hsFamilyName s
-        , pointsLabel s
-        , winsLabel s
-        ]
+          forM_ cols $ \c -> elClass "th" (columnClass c) (text (columnLabel c))
+        el "tbody" $ leftmost <$> mapM (row cols marked grouped) rows
       where
+        cols = uncurry shownColumns chosen
+
+    row :: DomBuilder t m => [DriverColumn] -> [Text] -> [Text] -> HistoricalStat -> m (Event t Text)
+    row cols marked grouped s = elAttr "tr" (lit highlightFill) $ leftmost <$> mapM cell cols
+      where
+        cell DriverPos = never <$ elAttr "td" (classOf DriverPos <> lit highlightEdge) (text (positionLabel s))
+        cell DriverCode = do
+          (key, _) <- elAttr' "td" ("class" =: (columnClass DriverCode <> tapClass)) (text (hsCode s))
+          pure (hsCode s <$ domEvent Click key)
+        cell DriverName   = plain DriverName (hsGivenName s <> " " <> hsFamilyName s)
+        cell DriverPoints = plain DriverPoints (pointsLabel s)
+        cell DriverWins   = plain DriverWins (winsLabel s)
+        plain c t = never <$ elAttr "td" (classOf c) (text t)
+        classOf c = "class" =: columnClass c
+        tapClass
+          | shortcutClickable grouped (hsCode s) = " shortcut-tap"
+          | otherwise                            = ""
         lit f
           | hsCode s `elem` marked = "style" =: f (hsCode s)
           | otherwise              = mempty
@@ -116,29 +146,47 @@ driverStatsWidget session extras = divClass "widget widget--driver-stats" $ do
 -- equipo, y la convención del DTO deja 'hsCode' con el @constructorId@
 -- (@"red_bull"@), que es un identificador interno y no se muestra. La etiqueta es
 -- 'hsFamilyName', el nombre legible.
-constructorStatsWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> m ()
-constructorStatsWidget session = divClass "widget widget--constructor-stats" $ do
-  divClass "widget__head" $ el "h2" $ text "Constructores"
+--
+-- «Columnas ▾» como en 'driverStatsWidget', con 'Common.Columns.ConstructorColumn': devuelve
+-- cada cambio de sus columnas.
+constructorStatsWidget :: MonadWidget t m
+                       => Dynamic t (Maybe SessionKey)
+                       -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
+                       -> m (Event t (Maybe ([Text], [Text])))
+constructorStatsWidget session start put = divClass "widget widget--constructor-stats" $ do
   state <- historicalState session
-  dyn_ $ ffor state renderState
+  (chosen, changes) <- divClass "widget__head" $ do
+    el "h2" $ text "Constructores"
+    c <- tableColumns (hasRows ConstructorStat <$> state) start put
+    closeButton
+    pure c
+  dyn_ (renderState <$> chosen <*> state)
+  pure changes
   where
-    renderState :: DomBuilder t m => HState -> m ()
-    renderState Loading = loadingStatus
-    renderState Failed  = errorStatus
-    renderState (Loaded stats) = case onlyEntity ConstructorStat stats of
+    renderState :: DomBuilder t m => ([ConstructorColumn], Set ConstructorColumn) -> HState -> m ()
+    renderState _ Loading = loadingStatus
+    renderState _ Failed  = errorStatus
+    renderState chosen (Loaded stats) = case onlyEntity ConstructorStat stats of
       []   -> emptyStatus
-      rows -> elClass "table" "historical historical--constructors" $ do
+      rows -> elAttr "table" ("class" =: "historical historical--constructors" <> tableRowsStyle (length rows + 1)) $ do
         el "thead" $ el "tr" $
-          mapM_ (el "th" . text) ["Pos", "Constructor", "Puntos", "Victorias"]
-        el "tbody" $ mapM_ row rows
+          forM_ cols $ \c -> elClass "th" (columnClass c) (text (columnLabel c))
+        el "tbody" $ mapM_ (row cols) rows
+      where
+        cols = uncurry shownColumns chosen
 
-    row :: DomBuilder t m => HistoricalStat -> m ()
-    row s = el "tr" $ mapM_ (el "td" . text)
-      [ positionLabel s
-      , hsFamilyName s
-      , pointsLabel s
-      , winsLabel s
-      ]
+    row :: DomBuilder t m => [ConstructorColumn] -> HistoricalStat -> m ()
+    row cols s = el "tr" $ forM_ cols $ \c -> elClass "td" (columnClass c) (text (cell c))
+      where
+        cell ConstructorPos    = positionLabel s
+        cell ConstructorName   = hsFamilyName s
+        cell ConstructorPoints = pointsLabel s
+        cell ConstructorWins   = winsLabel s
+
+-- | Si la clasificación de @entity@ tiene filas: «Columnas ▾» solo se ve con la tabla.
+hasRows :: StatEntity -> HState -> Bool
+hasRows entity (Loaded stats) = not (null (onlyEntity entity stats))
+hasRows _ _                   = False
 
 -- | El estado de @\/api\/historical@ de la sesión de la página: se pide al montarse y con
 -- cada cambio de sesión, que vuelve a 'Loading'; la respuesta de una sesión que ya no es

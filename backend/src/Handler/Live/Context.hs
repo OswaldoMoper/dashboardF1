@@ -49,6 +49,7 @@ import           App                         (Env (..), FeedWindow (..),
                                               WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl)
+import           Common.Radio                (RadioMessage)
 import           Common.Session              (SessionKey (..), latestStartedKey,
                                               renderSessionKey)
 import           Common.Types                (DriverStatus (..), LiveTable (..),
@@ -87,7 +88,7 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
                                               fastf1Lap, fastf1Session,
-                                              feedRaceControl,
+                                              feedRaceControl, feedRadio,
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock, inheritFinalised,
@@ -97,13 +98,13 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               orderedPositions, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors,
+                                              readWeatherLines, rememberSectors, rememberEnd,
                                               rememberWeather, schedule,
                                               sessionStart, weatherFile, weatherLine,
                                               addedSamples,
                                               servedFromBox, settlePending,
                                               stillRecent, upNext,
-                                              withLapSectors)
+                                              withEndedAgo, withLapSectors)
 import qualified Handler.Live.Manager        as Manager
 import           Handler.OpenF1.Helper       (Of1Driver, Of1Stint,
                                               assembleStints)
@@ -155,7 +156,7 @@ getLiveTiming env = do
             :: IO (Either SomeException FeedLive)
         either (const (fromCache env)) (fromFeed env) feed
       else fromOpenF1 env
-  withUpNext env result
+  withUpNext env result >>= withEnd env
 
 -- | @\/api\/live@ con su @?session=@: sin él, 'getLiveTiming'; con una clave, la sesión
 -- pasada ('getPastTiming'); vacío, @latest@ o lo que no es una clave, el rechazo de
@@ -252,7 +253,7 @@ pastFromFastF1 env key = do
   (stints, whole) <- uncurry pastStints <$> pastStintsOf Manager.fetchFastF1Stints cfg key Nothing
   let drivers = mapMaybe rawDriverOf1 grid
       rows = assembleRows drivers (orderedPositions results) [] (mapMaybe fastf1Lap laps) results
-      table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown
+      table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown Nothing
   pure (table, whole && not (null rows))
 
 -- | Una sesión pasada de OpenF1: su @session_key@ ('matchSession', con el calendario de
@@ -280,7 +281,7 @@ pastFromOpenF1 env key = do
           answers <- pastStintsOf Manager.fetchFastF1Stints cfg key (Just session)
           let info = openf1Session now (lsSession found) (fromMaybe "" grandPrix)
               stints = fst (uncurry pastStints answers)
-          pure (Just ( LiveTable (Just info) rows (assembleStints drivers stints) NextUnknown
+          pure (Just ( LiveTable (Just info) rows (assembleStints drivers stints) NextUnknown Nothing
                      , uncurry (pastKeep drivers) answers ))
 
 -- | Lo que contestan sobre los stints de una sesión pasada ('Nothing', no contestó o no se
@@ -325,6 +326,18 @@ getRaceControl env param = case sessionKeyParam param of
   Left rejection   -> pure (Refused rejection)
   Right Nothing    -> Served <$> readTVarIO (envRaceControl env)
   Right (Just key) -> getPastRaceControl env key
+
+-- | Las radios de equipo. Sin @?session=@, las de la sesión en directo, o de la última
+-- que sirvió el feed, sin salir a la red ('envRadio'): vacío hasta la primera foto con
+-- sesión. __Con una clave, vacío__. Vacío, @latest@ o lo que no es una clave, el
+-- rechazo de 'Handler.Query.Helper.sessionKeyParam'.
+--
+-- Como 'getRaceControl', __no cuenta como alguien mirando__.
+getRadio :: Env -> Maybe Text -> IO (Outcome [RadioMessage])
+getRadio env param = case sessionKeyParam param of
+  Left rejection  -> pure (Refused rejection)
+  Right Nothing   -> Served <$> readTVarIO (envRadio env)
+  Right (Just _)  -> pure (Served [])
 
 -- | Los avisos de una sesión pasada, por el microservicio y con la ventana del directo
 -- ('pastRaceControl'), sin guardarlos. Lo que el microservicio rechaza (@404@ si no
@@ -414,6 +427,18 @@ withUpNext env result = do
       next = upNext now (liveSession table) (fwSessions window)
   pure result {pvBody = table {liveNext = next}}
 
+-- | Apunta en 'envSessionEnd' si la sesión del directo dejó de rodar y pone
+-- 'liveEndedAgo'. Solo lo llama el directo: una sesión pasada ('getPastTiming') ni
+-- escribe la memoria ni lee de ella.
+withEnd :: Env -> LiveResult -> IO LiveResult
+withEnd env result = do
+  now <- getCurrentTime
+  let table = pvBody result
+  ended <- atomically $ do
+    modifyTVar' (envSessionEnd env) (rememberEnd now table)
+    readTVar (envSessionEnd env)
+  pure result {pvBody = withEndedAgo now ended table}
+
 -- | Guarda cuándo se vio que el feed daba la sesión por finalizada, y vuelve a
 -- pedir el calendario.
 --
@@ -494,7 +519,7 @@ fetchSchedule cfg now = do
 -- si la foto no los trae ('withLapSectors').
 --
 -- __La que sirve o finaliza una sesión guarda también sus avisos de control de
--- carrera__ ('envRaceControl') __y su tiempo__ (en memoria y en disco, 'keepWeather');
+-- carrera__ ('envRaceControl'), __sus radios__ ('envRadio') __y su tiempo__ (en memoria y en disco, 'keepWeather');
 -- la vacía no, y así quedan los de la última sesión.
 fromFeed :: Env -> FeedLive -> IO LiveResult
 fromFeed env live = do
@@ -503,7 +528,9 @@ fromFeed env live = do
     modifyTVar' (envLapSectors env) (rememberSectors live)
     readTVar (envLapSectors env)
   let keepSession = forM_ (flSession live) $ \fs -> do
-        atomically $ writeTVar (envRaceControl env) (feedRaceControl fs)
+        atomically $ do
+          writeTVar (envRaceControl env) (feedRaceControl fs)
+          writeTVar (envRadio env) (feedRadio fs)
         keepWeather env now fs
   case feedVerdict now live of
     FeedServes table      -> do
@@ -738,7 +765,7 @@ askOpenF1 env = do
       let keptSession = (\(_, _, table) -> liveSession table) =<< kept
           heard = inheritFinalised keptSession <$> session
       stints <- latestStints env now drivers heard
-      serveFresh env now OpenF1 (LiveTable heard rows stints NextUnknown)
+      serveFresh env now OpenF1 (LiveTable heard rows stints NextUnknown Nothing)
     Right _                      -> fromCache env
     Left e                       -> noteFailure "las filas" e >> fromCache env
 
@@ -784,7 +811,7 @@ fromCache env = do
 
 -- | El dato de ejemplo, sin fuente ni sesión porque no salió de ninguna.
 sample :: LiveResult
-sample = Provenanced Sample Nothing Nothing (LiveTable Nothing dummy [] NextUnknown)
+sample = Provenanced Sample Nothing Nothing (LiveTable Nothing dummy [] NextUnknown Nothing)
 
 -- | Fetch de los 5 endpoints de OpenF1 y ensamblado puro a @[LiveTimingRow]@, con la
 -- parrilla que se pidió para ello.

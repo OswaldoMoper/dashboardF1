@@ -298,3 +298,21 @@ test('si la última sesión empezada no es del tipo del directo, ninguna lleva �
   await expect(panel.locator('.session-band__race-name')).toHaveText(['R21 Las Vegas Grand Prix', 'R20 São Paulo Grand Prix']);
   await expect(panel.locator('.session-band__live-dot')).toHaveCount(0);
 });
+
+test('con el directo rodando, Lap Comparison admite un tercer piloto y la vuelta de cada uno se cambia sola', async ({ page }) => {
+  await openDashboard(page);
+  await answerRollingLive(page);
+  await page.goto('/?retraso=0');
+  const card = page.locator('.canvas__layer').nth(0).locator('.widget--comparison');
+  await expect(card.locator('.comparison__lap')).toHaveCount(2);
+  await card.locator('select.car-selector__add').selectOption({ index: 1 });
+  await expect(card.locator('.comparison__lap')).toHaveCount(3);
+  const picks = card.locator('select.comparison__pick');
+  await expect(picks).toHaveCount(3);
+  for (const i of [0, 1, 2]) await expect(picks.nth(i)).toBeEnabled();
+  await expect(card.locator('.comparison__pick--differs')).toHaveCount(0);
+  await picks.nth(2).selectOption('last');
+  await expect(picks.nth(2)).toHaveClass(/comparison__pick--differs/);
+  await expect(card.locator('.comparison__pick--differs')).toHaveCount(1);
+  await expect(picks.nth(0)).toHaveValue('fastest');
+  await expect(picks.nth(1)).toHaveValue('fastest');});

@@ -1,6 +1,7 @@
 module Main (main) where
 
-import           Common.Carry                (Held (..), Scene (..), heldStyle)
+import           Common.Carry                (Hand (..), Held (..), Scene (..),
+                                              heldStyle)
 import           Common.Chart                (chartHeight)
 import           Common.Comparison           (Baseline (..), ChartType (..),
                                               LapChoice (..), LiveCard (..),
@@ -8,12 +9,17 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               chartTypesInOrder, defaultAxis,
                                               Added (..), WithGroups (..),
                                               Curve (..), Layer (..))
-import           Common.ComparisonCard       (rowHeight)
-import           Common.FixedLayouts         (cfg, qualy, raceOverview,
-                                              strategy)
-import           Common.Layout               (slotStyle)
+import           Common.ComparisonCard       (CardControl (..), defaultControl,
+                                              rowHeight)
+import           Common.FixedLayouts         (cfg, qualy, race,
+                                              raceOverview, strategy)
+import           Common.Layout               (catalog, minHeightFor,
+                                              minWidthFor, slotStyle)
+import           Common.Pair                 (CardPair (..), Junction (..))
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
+import           Common.Saved                (Shown (..), factoryShown,
+                                              sameShown)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
@@ -39,7 +45,7 @@ import           Common.TyreStrategy         (SetRow, setRows)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
                                               plots)
-import           Data.List                   (nub)
+import           Data.List                   (find, nub)
 import qualified Data.Map                    as Map
 import           Data.Maybe                  (isJust)
 import qualified Data.Set                    as Set
@@ -100,6 +106,69 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
       [ widgetId w | w <- fixed, D.slotClass w /= "widget-slot" ]
         `shouldBe` map WidgetId ["lap-comparison", "qualy-live-timing", "tyre-strategy"]
 
+  describe "junctionSpots y pairBlocks" $ do
+    let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
+        drivers = cfg (WidgetId "drivers") HistoricalStats (0, 90, 60, 30)
+        far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
+        joined  = CardPair (WidgetId "live") (WidgetId "lap-comparison")
+    it "el eslabón va en el centro del tramo que comparten, una vez por junta" $
+      D.junctionSpots [live, lap, drivers]
+        `shouldBe` [ (joined, Beside, (60, 42.5))
+                   , (CardPair (WidgetId "live") (WidgetId "drivers"), Above, (30, 90)) ]
+
+    it "un contorno por bloque, aunque el bloque lleve varios emparejados" $ do
+      D.pairBlocks [live, lap, drivers, far] [joined] `shouldBe` [(0, 0, 120, 90)]
+      D.pairBlocks [live, lap, drivers, far] [joined, CardPair (WidgetId "drivers") (WidgetId "live")]
+        `shouldBe` [(0, 0, 120, 120)]
+      D.pairBlocks [live, drivers] [joined] `shouldBe` [(0, 0, 60, 90)]
+
+  describe "el separador de la junta" $ do
+    let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
+        far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
+        joined  = CardPair (WidgetId "live") (WidgetId "lap-comparison")
+        board   = [live, lap, far]
+        -- Un lienzo de 1200 px: 10 px por unidad.
+        held    = D.JunctionHold joined Beside board [joined] (600, 400) (600, 400) (10, 10) False
+        at x    = held { D.holdAt = (600 + 10 * x, 400) }
+        rects ws = [ (wcX w, wcY w, wcW w, wcH w) | w <- ws ]
+    it "el tramo que comparten y su estilo; los que no se tocan no llevan separador" $ do
+      D.junctionStrips board [joined, CardPair (WidgetId "lap-comparison") (WidgetId "far")]
+        `shouldBe` [(joined, Beside, (60, 0, 85))]
+      D.stripStyle Beside (60, 0, 85)
+        `shouldBe` "left: calc(60 * 100% / 120); top: calc(0 * 100% / 120); height: calc(85 * 100% / 120)"
+
+    it "solo se coge el de un emparejado que se toca, en un lienzo con tamaño" $ do
+      D.grabJunction board [joined] joined (600, 400) (1200, 1200) `shouldBe` Just held
+      D.grabJunction board [] joined (0, 0) (1200, 1200) `shouldBe` Nothing
+      D.grabJunction board [joined] joined (0, 0) (0, 1200) `shouldBe` Nothing
+      D.grabJunction [live, lap {wcX = 65}] [joined] joined (0, 0) (1200, 1200) `shouldBe` Nothing
+
+    it "10 u a la derecha: anchos 70 y 50, altos sin tocar" $
+      rects (D.junctionLayout True (at 10))
+        `shouldBe` [(0, 0, 70, 90), (70, 0, 50, 85), (60, 90, 60, 30)]
+
+    it "con imán la junta cae en la rejilla; con Alt, de unidad en unidad" $ do
+      rects (take 2 (D.junctionLayout True (at 7))) `shouldBe` [(0, 0, 65, 90), (65, 0, 55, 85)]
+      rects (take 2 (D.junctionLayout True (at 8))) `shouldBe` [(0, 0, 70, 90), (70, 0, 50, 85)]
+      rects (take 2 (D.junctionLayout True (at 7) { D.holdAlt = True }))
+        `shouldBe` [(0, 0, 67, 90), (67, 0, 53, 85)]
+
+    it "pasado el mínimo se queda en el último que cabe, a cada lado" $ do
+      rects (take 2 (D.junctionLayout True (at 100)))
+        `shouldBe` [(0, 0, 95, 90), (95, 0, minWidthFor LapComparison, 85)]
+      rects (take 2 (D.junctionLayout False (at (-100))))
+        `shouldBe` [(0, 0, minWidthFor LiveTiming, 90), (30, 0, 90, 85)]
+
+    it "soltar deja la junta donde está; Esc, el tablero de cuando se cogió" $ do
+      D.stepJunction True Release (at 10) `shouldBe` (Nothing, D.junctionLayout True (at 10))
+      D.stepJunction True Cancel (at 10) `shouldBe` (Nothing, board)
+      D.stepJunction True (Point (700, 0) False) held
+        `shouldBe` (Just held { D.holdAt = (700, 0) }, D.junctionLayout True (at 10))
+
+    it "coger una emparejada por su cabecera la despega de todos sus emparejados" $
+      D.unpairCard (WidgetId "live") [joined, CardPair (WidgetId "far") (WidgetId "live"), CardPair (WidgetId "far") (WidgetId "lap-comparison")]
+        `shouldBe` [CardPair (WidgetId "far") (WidgetId "lap-comparison")]
+
   describe "slotAttrs" $ do
     it "sin nada cogido, su clase y el rectángulo con el que la pinta la escena" $
       D.slotAttrs lap (Scene [moved] Nothing Nothing)
@@ -118,6 +187,80 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
     it "otra cogida no cambia la suya" $
       D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing)
         `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing)
+
+  describe "addCard y dropCard" $ do
+    let boards = map widgets [raceOverview, qualy, strategy, race]
+    it "en Race Overview no cabe ninguna: el tablero no cambia" $
+      [ t | t <- catalog, D.addCard t (widgets raceOverview) /= widgets raceOverview ] `shouldBe` []
+
+    it "en un tablero vacío, arriba a la izquierda, con su mínimo y sin grupos" $
+      [ (wcX w, wcY w, wcW w, wcH w, widgetGroups w) | t <- catalog, w <- D.addCard t [] ]
+        `shouldBe` [ (0, 0, minWidthFor t, minHeightFor t, []) | t <- catalog ]
+
+    it "la nueva va al final, con un id que no usa ninguna, y las demás no se tocan" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest  = D.dropCard (widgetId w) ws
+            added = D.addCard (widgetType w) rest
+      , not (init added == rest && widgetId (last added) `notElem` map widgetId ws) ] `shouldBe` []
+
+    it "sacar una tarjeta de fábrica deja hueco para volver a meter su tipo" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest = D.dropCard (widgetId w) ws
+      , length (D.addCard (widgetType w) rest) /= length ws ] `shouldBe` []
+
+    it "dropCard quita solo la de ese id" $
+      [ map widgetId (D.dropCard (widgetId w) ws) | ws <- boards, w <- ws ]
+        `shouldBe` [ [ widgetId v | v <- ws, widgetId v /= widgetId w ] | ws <- boards, w <- ws ]
+
+    it "droppable: la última tarjeta y una que no está no se sacan" $ do
+      [ D.droppable [w] (widgetId w) | w <- widgets raceOverview ] `shouldBe` (Nothing <$ widgets raceOverview)
+      D.droppable (widgets raceOverview) (WidgetId "no-esta") `shouldBe` Nothing
+      [ D.droppable ws (widgetId w) | ws <- boards, w <- ws ]
+        `shouldBe` [ if length ws > 1 then Just (widgetId w) else Nothing | ws <- boards, w <- ws ]
+
+  describe "lo de cada tarjeta al sacarla y al montarla" $ do
+    -- Lo que hace la capa con la ✕, con «+ Widget ▾» y al montar una tarjeta.
+    let close i s = case D.droppable (shownCards s) i of
+          Nothing -> s
+          Just j  -> s { shownCards        = D.dropCard j (shownCards s)
+                       , shownControls     = D.forgetCard j (shownControls s)
+                       , shownTableColumns = D.forgetCard j (shownTableColumns s) }
+        add t s    = s { shownCards = D.addCard t (shownCards s) }
+        start s    = D.cardStart (shownControls s) (shownTableColumns s)
+        newest s   = widgetId (last (shownCards s))
+        idOf t s   = maybe (WidgetId "falta") widgetId (find ((== t) . widgetType) (shownCards s))
+        turn i s   = s { shownControls = Map.insert i turned (shownControls s) }
+        order i s  = s { shownTableColumns = Map.insert i cols (shownTableColumns s) }
+        turned     = defaultControl { ccBand = not (ccBand defaultControl) }
+        cols       = ([T.pack "POS", T.pack "GAP"], [T.pack "TYRE"])
+        loaded     = factoryShown raceOverview
+        lapId      = idOf LapComparison loaded
+        timingId   = idOf LiveTiming loaded
+
+    it "la que vuelve con «Cancelar» se monta con lo de la entrada; con «Restablecer», de fábrica" $ do
+      let entry = order timingId (turn lapId loaded)
+          out   = close timingId (close lapId entry)
+      (start out lapId, start out timingId) `shouldBe` ((defaultControl, Nothing), (defaultControl, Nothing))
+      (start entry lapId, start entry timingId) `shouldBe` ((turned, Nothing), (defaultControl, Just cols))
+      (start loaded lapId, start loaded timingId) `shouldBe` ((defaultControl, Nothing), (defaultControl, Nothing))
+
+    it "una nueva que reutiliza el id de una sacada nace de fábrica" $
+      [ (reused, start back i)
+      | t <- [LapComparison, LiveTiming]
+      , let room  = close (idOf t loaded) loaded
+            mine  = add t room
+            i     = newest mine
+            back   = add t (close i (order i (turn i mine)))
+            reused = newest back == i ]
+        `shouldBe` [ (True, (defaultControl, Nothing)) | _ <- [LapComparison, LiveTiming] ]
+
+    it "meter una, cambiarla y sacarla deja el tablero como al entrar" $
+      [ sameShown entry (close i (order i (turn i mine)))
+      | t <- [LapComparison, LiveTiming]
+      , let entry = close (idOf t loaded) loaded
+            mine  = add t entry
+            i     = newest mine ]
+        `shouldBe` [True, True]
 
 historicalSpec :: Spec
 historicalSpec = describe "Widgets.Historical.Helper" $ do
@@ -226,37 +369,64 @@ canvasSpec = do
       C.groupLaps p3 ["LEC"] (got (Just Sample)) `shouldBe` []
       C.groupLaps p3 ["LEC"] NotFetched `shouldBe` []
 
-  describe "shownItemsOf" $
+  describe "addedSource" $
+    it "«destacado» solo para el coche de una sigla marcada; lo demás, «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+      C.addedSource ["HAM"] (AddedCar "44" "HAM") `shouldBe` "destacado"
+      C.addedSource [] (AddedCar "44" "HAM") `shouldBe` "del grupo"
+      C.addedSource ["HAM"] (AddedLap p1 "HAM") `shouldBe` "del grupo"
+
+  describe "leftOutNotice" $
+    it "una línea por hueco que no cabe, con su origen; sin huecos, nada" $ do
+      let q  = SessionKey 2026 21 Qualifying
+          g  = WithGroups [] [] [AddedCar "44" "HAM"]
+      C.leftOutNotice (Just q) ["HAM"] g `shouldBe` ["HAM, destacado, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) [] g `shouldBe` ["HAM, del grupo, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) ["HAM"] (WithGroups [] [] []) `shouldBe` []
+
+  describe "shownItemsOf" $ do
+    it "con atajo, la sigla destacada dice «destacado» y la vuelta de otra sesión sigue «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+          q  = SessionKey 2026 21 Qualifying
+          e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
+          c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
+          g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
+          items = C.shownItemsOf (Just q) ["VER"] g [(p1, e "1" "VER")] (C.Loaded c)
+      map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
+        `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
+                   , ("VER", "VER, destacado", "VER", True, "3")
+                   , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
     it "la tarjeta, y detrás lo de los grupos en su orden: «VER, del grupo» y «VER · P1, del grupo»" $ do
       let p1 = SessionKey 2026 21 Practice1
           q  = SessionKey 2026 21 Qualifying
           e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
           g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
-          items = C.shownItemsOf (Just q) g [(p1, e "1" "VER")] (C.Loaded c)
+          items = C.shownItemsOf (Just q) [] g [(p1, e "1" "VER")] (C.Loaded c)
       map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
         `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
                    , ("VER", "VER, del grupo", "VER", True, "3")
                    , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
-      C.shownItemsOf (Just q) g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
-      C.shownItemsOf (Just q) g [] C.Loading `shouldBe` []
+      C.shownItemsOf (Just q) [] g [] (C.Loaded c) `shouldSatisfy` ((== 3) . length)
+      C.shownItemsOf (Just q) [] g [] C.Loading `shouldBe` []
       map (C.leftOutLabel (Just q)) (AddedLap (SessionKey 2025 22 Practice1) "LEC" : wgLeftOut g) `shouldBe` ["LEC · P1 2025", "HAM"]
 
   describe "rowItems" $ do
-    it "una fila por curva: en las trazas, la referencia y el primero de los demás; en el tipo 1, todas" $ do
+    it "una fila por curva: en las trazas, los coches de la tarjeta sin los de los grupos; en el tipo 1, todas" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "HAM" True, it' "LEC · P3" True]
       [ (t, map C.itKey (C.rowItems t False items)) | t <- [minBound .. maxBound] ]
-        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR"])
-                   , (LapDeltaBars, ["LEC", "NOR"]) ]
+        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR", "VER"])
+                   , (LapDeltaBars, ["LEC", "NOR", "VER"]) ]
       C.rowItems TelemetryTraces False [it' "LEC" False, it' "HAM" True] `shouldBe` [it' "LEC" False]
 
-    it "con una sola gráfica que no es la velocidad, todos los coches de la tarjeta, sin los de los grupos" $ do
+    it "en las trazas, las cinco de la tarjeta, con una gráfica o con varias, sin los de los grupos" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "RUS" False, it' "PIA" False, it' "HAM" True]
       map C.itKey (C.rowItems TelemetryTraces True items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
+      map C.itKey (C.rowItems TelemetryTraces False items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
       map C.itKey (C.rowItems SectorDelta True items) `shouldBe` map C.itKey items
 
   describe "edgeNotes" $
@@ -385,17 +555,38 @@ cardSpec = do
 
   describe "liveEntriesFor" $ do
     let live = Just (liveSession raceTable, liveRows raceTable)
-        rules = (Nothing, Nothing)
+        rules = [Nothing, Nothing]
     it "en directo y con los dos coches, uno por coche y en su orden" $
-      map (ceCar . leEntry) <$> C.liveEntriesFor live (Just "4", Just "16") FastestLap rules
+      map (ceCar . leEntry) <$> C.liveEntriesFor live ["4", "16"] FastestLap rules
         `shouldBe` Just ["4", "16"]
 
-    it "sin directo o sin uno de los dos coches, nada" $
-      [ C.liveEntriesFor Nothing (Just "4", Just "16") FastestLap rules
-      , C.liveEntriesFor live (Just "4", Nothing) FastestLap rules
-      , C.liveEntriesFor live (Nothing, Just "16") FastestLap rules
+    it "con tres coches, los tres en su orden; el que no está en las filas, sin vuelta" $
+      fmap (map (\le -> (ceCar (leEntry le), leShown le)))
+        (C.liveEntriesFor live ["16", "4", "1"] FastestLap [])
+        `shouldBe` Just [("16", "sin vuelta"), ("4", "sin vuelta"), ("1", "sin vuelta")]
+
+    it "sin directo o con menos de dos coches, nada" $
+      [ C.liveEntriesFor Nothing ["4", "16"] FastestLap rules
+      , C.liveEntriesFor live ["4"] FastestLap rules
+      , C.liveEntriesFor live [] FastestLap rules
       ]
         `shouldBe` [Nothing, Nothing, Nothing]
+
+  describe "keepExceptions" $ do
+    it "conserva la excepción solo si el coche de esa posición no cambia" $
+      C.keepExceptions ["4", "16", "1"] ["4", "44", "1"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Nothing, Just LastLap]
+
+    it "con la lista nueva más corta, se corta" $
+      C.keepExceptions ["4", "16", "1"] ["4", "16"] [Just LastLap, Just LastLap, Just LastLap]
+        `shouldBe` [Just LastLap, Just LastLap]
+
+  describe "setException" $ do
+    it "pone la excepción en su posición rellenando con Nothing" $
+      C.setException FastestLap (2, LastLap) [] `shouldBe` [Nothing, Nothing, Just LastLap]
+
+    it "la que coincide con la regla marcada no es excepción" $
+      C.setException FastestLap (0, FastestLap) [Just LastLap] `shouldBe` [Nothing]
 
   describe "markedRule" $ do
     it "con FastF1, la más rápida, sea cual sea la regla" $
@@ -796,6 +987,7 @@ raceTable =
                     , emptyLiveRow {ltPosition = 2, ltCar = "4", ltDriver = "NOR"} ]
     , liveStints  = []
     , liveNext    = NextUnknown
+    , liveEndedAgo = Nothing
     }
 
 -- | Una carrera sin estado ni nada más que su nombre: de ella salen las demás.

@@ -120,12 +120,12 @@ delayedLive reset delay poll = do
                 [ const [] <$ reset
                 , uncurry recordArrival <$> attach (current now) (fmapMaybe landed (updated poll))
                 ]
-  shown    <- holdUniqDyn (delayedPoll waiting <$> delay <*> now <*> arrivals <*> poll)
+  shown    <- holdUniqDyn ((\d -> delayedPoll (waiting d) d) <$> delay <*> now <*> arrivals <*> poll)
   wait     <- holdUniqDyn (delayWait <$> delay <*> now <*> arrivals)
   age      <- holdUniqDyn (shownAge <$> delay <*> now <*> arrivals)
   pure (LiveView shown delay wait age)
   where
-    waiting s = s {srcValue = waitingTable (srcValue s)}
+    waiting d s = s {srcValue = waitingTable d (srcValue s)}
 
 -- | Lo que enseña la página: sin sesión elegida, el directo con su diferido; con una, la
 -- elegida sin diferido, que es solo para el directo (2026-11-13 (n), 11b).

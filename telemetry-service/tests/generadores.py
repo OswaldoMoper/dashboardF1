@@ -208,6 +208,7 @@ def foto_del_feed(draw, tipo: str | None = None) -> Dict[str, Any]:
             ("AirTemp", "Humidity", "Pressure", "TrackTemp", "WindSpeed")} | {
             "Rainfall": st.sampled_from(["0", "1"]),
             "WindDirection": st.integers(0, 359).map(str), "_kf": st.just(True)})),
+        "TeamRadio": {"Captures": []},
     }
     if tipo == "Race":
         total = draw(st.integers(1, 78))

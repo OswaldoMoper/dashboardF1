@@ -22,11 +22,12 @@
 module Widgets.LiveTiming where
 
 import           Client                    (decodeXhr, getReq)
-import           Common.Columns            (LiveColumn (..), canClose,
+import           Common.Columns            (LiveColumn (..), SectorColour,
                                             liveColumnClass, liveColumnLabel,
-                                            menuColumns, shownColumns,
-                                            toggleColumn)
+                                            sectorCell, sectorClass,
+                                            shownColumns)
 import           Common.Group              (bestPerSession, fromTag)
+import           Common.Highlight          (shortcutClickable)
 import           Common.Pilots             (highlightEdge, highlightFill)
 import           Common.Route              (livePathFor)
 import           Common.Session            (SessionKey, notFoundNotice,
@@ -35,20 +36,21 @@ import           Common.Types              (DriverStatus (..), LiveTable (..),
                                             LiveTimingRow (..), RowBreak (..),
                                             bestLapMarks, cutOffLabel,
                                             lapSeconds, statusLabel)
-import           Control.Monad             (forM_, when)
+import           Control.Monad             (forM, forM_, when)
 import           Control.Monad.IO.Class    (liftIO)
 import           Data.List                 (zip4)
 import           Data.Map                  (Map)
 import qualified Data.Map                  as Map
-import           Data.Maybe                (fromMaybe, isJust)
+import           Data.Maybe                (fromMaybe, isJust, listToMaybe)
 import           Data.Set                  (Set)
-import qualified Data.Set                  as Set
 import           Data.Text                 (Text)
 import qualified Data.Text                 as T
-import qualified GHCJS.DOM.Types           as DOM (Element, liftJSM)
+import qualified GHCJS.DOM.Types           as DOM (Element (..), liftJSM)
 import qualified Language.Javascript.JSaddle as JS
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..))
+import           Widgets.Card              (CardExtras (..), closeButton,
+                                            tableRowsStyle)
+import           Widgets.Columns           (tableColumns)
 import           Widgets.Live              (LiveView (..), liveBadge)
 import           Widgets.Live.Helper       (indicatorOf, sessionOf)
 import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
@@ -59,49 +61,66 @@ import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
 -- cabecera (lo que devuelve es lo que devuelve la tarjeta), las filas que destaca
 -- ('Common.Pilots.highlightFill') y las sesiones que suma: con alguna, la Best Lap lleva una
 -- cifra por sesión ('bestCell'), lado a lado si la tabla cabe así en su ancho ('sideFits') y si
--- no una debajo de otra.
-liveTimingWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a -> m a
-liveTimingWidget session live extras = divClass "widget widget--live-timing" $ do
+-- no una debajo de otra. Devuelve también la sigla de cada pulsación en la celda del piloto
+-- (2026-11-24 (l)); la celda lleva cursor de mano solo si pulsarla cambia algo
+-- ('Common.Highlight.shortcutClickable').
+--
+-- Las columnas de «Columnas ▾» empiezan en @start@ y cada @put@ las sustituye, las dos en la
+-- forma de 'Common.Columns.liveColumnsToSaved' ('Nothing', las de fábrica); devuelve cada
+-- cambio en esa misma forma, también los que llegan por @put@ ('Widgets.Columns.tableColumns').
+liveTimingWidget :: MonadWidget t m
+                 => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a
+                 -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
+                 -> m (a, Event t Text, Event t (Maybe ([Text], [Text])))
+liveTimingWidget session live extras start put = divClass "widget widget--live-timing" $ do
   cutOff <- holdUniqDyn ((cutOffLabel =<<) . sessionOf <$> lvPoll live)
   state <- holdUniqDyn (liveViewOf <$> (isJust <$> session) <*> lvDelay live <*> lvWait live <*> lvPoll live)
-  closed <- divClass "widget__head" $ do
+  (chosen, changes) <- divClass "widget__head" $ do
     el "h2" $ do
       text "Live Timing"
       elClass "span" "live-timing__cutoff" $ dynText (fromMaybe "" <$> cutOff)
     cardBeside extras
-    c <- columnsMenu (hasTable <$> state)
+    c <- tableColumns (hasTable <$> state) start put
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
     pure c
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
+  grouped <- holdUniqDyn (cardGrouped extras)
   sessions <- holdUniqDyn (cardSessions extras)
   added <- addedTables (snd <$> sessions)
   let from = fromSessions <$> sessions <*> added
-  rec (box, _) <- elClass' "div" "live-timing__box" $
-        dyn_ (renderState <$> closed <*> marked <*> from <*> side <*> state)
+  rec (box, taps) <- elDynAttr' "div" (boxAttrs <$> state) $
+        switchHold never =<< dyn (renderState <$> chosen <*> marked <*> grouped <*> from <*> side <*> state)
       changed <- watchBox (_element_raw box)
       fits    <- performEvent (DOM.liftJSM (sideFits (_element_raw box)) <$ changed)
       side    <- holdUniqDyn =<< holdDyn False fits
-  pure out
+  pure (out, taps, changes)
   where
+    -- Las filas de la tabla: la cabecera, las de los pilotos y las rayas con texto.
+    boxAttrs (Loaded rows breaks _) =
+      "class" =: "live-timing__box"
+        <> tableRowsStyle (1 + length rows + length [() | Just (BreakKnockedOut _) <- breaks])
+    boxAttrs _ = "class" =: "live-timing__box"
+
     fromSessions (Just viewed, ks@(_ : _)) tables =
       Just (viewed, [(k, rows) | k <- ks, Just rows <- [Map.lookup k tables]])
     fromSessions _ _ = Nothing
 
     renderState :: DomBuilder t m
-                => Set LiveColumn -> [Text] -> Maybe (SessionKey, [(SessionKey, [LiveTimingRow])]) -> Bool
-                -> LiveState -> m ()
-    renderState _ _ _ _ Loading =
-      elClass "p" "status status--loading" $ text "Cargando…"
-    renderState _ _ _ _ Failed =
-      elClass "p" "status status--error" $ text "Error al cargar /api/live"
-    renderState _ _ _ _ (Waiting label) =
-      elClass "p" "status status--loading" $ text label
-    renderState _ _ _ _ NotRun =
-      elClass "p" "status status--empty" $ text notRunNotice
-    renderState _ _ _ _ NotFound =
-      elClass "p" "status status--empty" $ text notFoundNotice
-    renderState closed marked from side (Loaded rows breaks overs) =
+                => ([LiveColumn], Set LiveColumn) -> [Text] -> [Text] -> Maybe (SessionKey, [(SessionKey, [LiveTimingRow])]) -> Bool
+                -> LiveState -> m (Event t Text)
+    renderState _ _ _ _ _ Loading =
+      never <$ elClass "p" "status status--loading" (text "Cargando…")
+    renderState _ _ _ _ _ Failed =
+      never <$ elClass "p" "status status--error" (text "Error al cargar /api/live")
+    renderState _ _ _ _ _ (Waiting label) =
+      never <$ elClass "p" "status status--loading" (text label)
+    renderState _ _ _ _ _ NotRun =
+      never <$ elClass "p" "status status--empty" (text notRunNotice)
+    renderState _ _ _ _ _ NotFound =
+      never <$ elClass "p" "status status--empty" (text notFoundNotice)
+    renderState chosen marked grouped from side (Loaded rows breaks overs) =
       elClass "table" ("live-timing" <> if side then " live-timing--side" else "") $ do
         el "thead" $ el "tr" $
           forM_ cols $ \c -> elClass "th" (liveColumnClass c) $ do
@@ -110,9 +129,9 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
               (ColBestLap, Just (viewed, tables)) -> bestHeads viewed (map fst tables)
               _                                   -> blank
         el "tbody" $
-          mapM_ (row cols marked from) (zip4 rows (bestLapMarks rows) breaks overs)
+          leftmost <$> mapM (row cols marked grouped from) (zip4 rows (bestLapMarks rows) breaks overs)
       where
-        cols = shownColumns closed
+        cols = uncurry shownColumns chosen
 
     -- Las etiquetas de las sesiones de la Best Lap, una sobre cada cifra; solo se ven lado a
     -- lado, cuando las filas no las llevan (2026-11-21 (ag)).
@@ -123,22 +142,27 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
           elClass "span" "live-timing__head" $ fromLabel viewed k
 
     row :: DomBuilder t m
-        => [LiveColumn] -> [Text] -> Maybe (SessionKey, [(SessionKey, [LiveTimingRow])])
-        -> (LiveTimingRow, (Bool, Bool), Maybe RowBreak, Bool) -> m ()
-    row cols marked from (r, marks, brk, over) = do
+        => [LiveColumn] -> [Text] -> [Text] -> Maybe (SessionKey, [(SessionKey, [LiveTimingRow])])
+        -> (LiveTimingRow, (Bool, Bool), Maybe RowBreak, Bool) -> m (Event t Text)
+    row cols marked grouped from (r, marks, brk, over) = do
       case brk of
         Just (BreakKnockedOut label) ->
           elClass "tr" "live-timing__break" $
             elAttr "td" ("colspan" =: T.pack (show (length cols))) $ text label
         _ -> blank
       elAttr "tr" ("class" =: rowClass r brk <> lit highlightFill) $
-        forM_ (zip [0 :: Int ..] cols) $ \(i, c) ->
-          elAttr "td" ("class" =: cellClass c (if isJust from then (False, False) else marks)
-                         <> (if i == 0 then lit highlightEdge else mempty)) $
+        fmap leftmost $ forM (zip [0 :: Int ..] cols) $ \(i, c) -> do
+          (cell, _) <- elAttr' "td" ("class" =: tapClass c (cellClass c (if isJust from then (False, False) else marks) r)
+                                      <> sectorTitle c r
+                                      <> (if i == 0 then lit highlightEdge else mempty)) $
             case (c, from) of
               (ColBestLap, Just (viewed, tables)) -> bestCell viewed tables marks r
               _                                   -> text (cellText c over r)
+          pure (if c == ColDriver then ltDriver r <$ domEvent Click cell else never)
       where
+        tapClass ColDriver cls
+          | shortcutClickable grouped (ltDriver r) = cls <> " shortcut-tap"
+        tapClass _ cls = cls
         lit f
           | ltDriver r `elem` marked = "style" =: f (ltDriver r)
           | otherwise                = mempty
@@ -176,18 +200,40 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
     cellText ColInterval _ = ltInterval
     cellText ColLastLap _  = ltLastLap
     cellText ColBestLap _  = ltBestLap
+    cellText ColS1 _       = fst . sectorAt 0
+    cellText ColS2 _       = fst . sectorAt 1
+    cellText ColS3 _       = fst . sectorAt 2
     cellText ColState over = \r ->
       if over && ltStatus r == Running then ">107 %" else statusLabel (ltStatus r)
 
     -- La más rápida de la sesión, en negrita; la de la parte en curso, en morado
-    -- ('Common.Types.bestLapMarks').
-    cellClass :: LiveColumn -> (Bool, Bool) -> Text
-    cellClass ColBestLap (session, part) =
+    -- ('Common.Types.bestLapMarks'); un sector, con el modificador de su color
+    -- ('Common.Columns.sectorClass').
+    cellClass :: LiveColumn -> (Bool, Bool) -> LiveTimingRow -> Text
+    cellClass ColBestLap (session, part) _ =
       T.unwords $
         [liveColumnClass ColBestLap]
           <> ["live-timing__best--session" | session]
           <> ["live-timing__best--part" | part]
-    cellClass c _ = liveColumnClass c
+    cellClass c _ r = case sectorIndex c of
+      Just n  -> T.unwords (filter (not . T.null) [liveColumnClass c, sectorClass (snd (sectorAt n r))])
+      Nothing -> liveColumnClass c
+
+    -- La mejor marca del piloto en el sector, como @title@; nada si no la hay.
+    sectorTitle :: LiveColumn -> LiveTimingRow -> Map Text Text
+    sectorTitle c r = case sectorIndex c >>= \n -> listToMaybe (drop n (ltSectorBests r)) of
+      Just best | not (T.null best) -> "title" =: ("Mejor: " <> best)
+      _                             -> mempty
+
+    -- El sector @n@ (desde 0) de la fila; sin marca, «-» sin color.
+    sectorAt :: Int -> LiveTimingRow -> (Text, Maybe SectorColour)
+    sectorAt n = maybe ("-", Nothing) sectorCell . listToMaybe . drop n . ltSectorMarks
+
+    sectorIndex :: LiveColumn -> Maybe Int
+    sectorIndex ColS1 = Just 0
+    sectorIndex ColS2 = Just 1
+    sectorIndex ColS3 = Just 2
+    sectorIndex _     = Nothing
 
     -- Modificador solo cuando hay algo que señalar: 16 de las 22 filas de una
     -- carrera son 'Running', y emitir un modificador que no modifica nada
@@ -251,46 +297,3 @@ watchBox box = do
       \ new ResizeObserver(function () { cb(); }).observe(b);\
       \ new MutationObserver(function (ms) { if (ms.some(function (m) { return [].some.call(m.addedNodes, real)\
       \ || [].some.call(m.removedNodes, real); })) cb(); }).observe(b, { childList: true }); })"
-
--- | «Columnas ▾»: un botón en el título que abre, flotando encima de la tabla, una
--- casilla por columna que se puede cerrar ('Common.Columns.menuColumns'), y las
--- columnas cerradas. Se cierra con el botón o pulsando fuera: mientras está abierto,
--- una capa transparente fija cubre la página y pulsarla lo cierra (2026-10-02).
---
--- Una casilla se apaga cuando cerrarla dejaría sin ninguna de las que cuentan
--- ('Common.Columns.canClose'). Lo elegido no se recuerda al recargar (hasta el 18).
---
--- Con @shown@ falso ocupa su sitio sin verse, para que la cabecera no salte, y se cierra
--- si estaba abierto.
-columnsMenu :: MonadWidget t m => Dynamic t Bool -> m (Dynamic t (Set LiveColumn))
-columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
-  (btn, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "live-timing__columns-btn") $
-    text "Columnas ▾"
-  backdrop <- dyn (layer <$> open)
-  outside  <- switchHold never backdrop
-  open     <- foldDyn ($) False $
-    leftmost [not <$ domEvent Click btn, const False <$ outside, const False <$ ffilter not (updated shown)]
-  toggles  <- elDynAttr "div" (panelAttrs <$> open) $
-    leftmost <$> mapM (box closed) menuColumns
-  closed   <- foldDyn (\(c, on) -> toggleColumn c on) Set.empty toggles
-  pure closed
-  where
-    wrapClass True  = "live-timing__columns"
-    wrapClass False = "live-timing__columns live-timing__columns--hidden"
-    layer True = do
-      (e, _) <- elClass' "div" "live-timing__backdrop" blank
-      pure (domEvent Click e)
-    layer False = pure never
-    panelAttrs True  = "class" =: "live-timing__columns-panel"
-    panelAttrs False = "class" =: "live-timing__columns-panel" <> "hidden" =: ""
-    box closed c = elClass "label" "live-timing__column" $ do
-      input <- inputElement $
-        def
-          & inputElementConfig_initialChecked .~ True
-          & initialAttributes .~ ("type" =: "checkbox")
-          & inputElementConfig_elementConfig . elementConfig_modifyAttributes
-              .~ (disabledFor c <$> updated closed)
-      text (liveColumnLabel c)
-      pure ((,) c <$> _inputElement_checkedChange input)
-    disabledFor c closedNow =
-      "disabled" =: if Set.notMember c closedNow && not (canClose closedNow c) then Just "disabled" else Nothing

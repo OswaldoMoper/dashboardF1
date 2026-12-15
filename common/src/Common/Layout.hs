@@ -42,10 +42,17 @@ module Common.Layout
   , fitsAt
   , overlaps
   , touchesTopRight
+    -- * Catálogo y huecos
+  , catalog
+  , widgetTypeLabel
+  , firstHole
+  , freshWidgetId
   ) where
 
-import           Common.Types (WidgetConfig (..), WidgetType (..))
+import           Common.Types (WidgetConfig (..), WidgetId (..), WidgetType (..),
+                               noParams)
 import           Data.Text    (Text)
+import           Data.Maybe   (fromMaybe, listToMaybe)
 import qualified Data.Text    as T
 
 -- | Lado del lienzo, en sus propias unidades: __120__, en los dos ejes.
@@ -256,3 +263,56 @@ touchesTopRight w = wcY w == 0 && wcX w + wcW w == canvasSpan
 -- sanear posiciones a mano, que es justo lo que 'fitsAt' existe para no hacer.
 clampSpan :: Int -> Int
 clampSpan = max 0 . min canvasSpan
+
+-- | Los tipos de tarjeta que se pueden añadir, en el orden en que se ofrecen.
+-- No incluye 'Custom'.
+catalog :: [WidgetType]
+catalog =
+  [ LiveTiming, LapComparison, HistoricalStats, ConstructorStats
+  , TyreStrategy, RaceControlLog, TrackWeather ]
+
+-- | El título de la tarjeta de cada tipo.
+widgetTypeLabel :: WidgetType -> Text
+widgetTypeLabel LiveTiming       = "Live Timing"
+widgetTypeLabel LapComparison    = "Lap Comparison"
+widgetTypeLabel HistoricalStats  = "Pilotos"
+widgetTypeLabel ConstructorStats = "Constructores"
+widgetTypeLabel TyreStrategy     = "Tyre Strategy"
+widgetTypeLabel RaceControlLog   = "Control de carrera"
+widgetTypeLabel TrackWeather     = "Tiempo"
+widgetTypeLabel Custom           = "Custom"
+
+-- | El primer @(x, y)@ en orden de lectura (de arriba abajo y de izquierda a
+-- derecha, en pasos de 5 u) donde cabe una tarjeta del tipo dado con su ancho y
+-- alto mínimos: dentro del lienzo y sin solapar ninguna de las dadas.
+-- 'Nothing' si no hay hueco.
+firstHole :: [WidgetConfig] -> WidgetType -> Maybe (Int, Int)
+firstHole ws t = listToMaybe
+  [ (x, y)
+  | y <- [0, 5 .. canvasSpan]
+  , x <- [0, 5 .. canvasSpan]
+  , let cand = candidate x y
+  , fitsAt cand
+  , not (any (overlaps cand) ws)
+  ]
+  where
+    candidate x y = WidgetConfig
+      { widgetId      = WidgetId ""
+      , widgetType    = t
+      , params        = noParams
+      , widgetVisible = True
+      , widgetGroups  = []
+      , wcX           = x
+      , wcY           = y
+      , wcW           = minWidthFor t
+      , wcH           = minHeightFor t
+      }
+
+-- | Un 'WidgetId' que no usa ninguna de las tarjetas dadas.
+freshWidgetId :: WidgetType -> [WidgetConfig] -> WidgetId
+freshWidgetId _ ws = fromMaybe (WidgetId "widget") $ listToMaybe
+  [ i
+  | n <- [1 :: Int ..]
+  , let i = WidgetId ("widget-" <> T.pack (show n))
+  , i `notElem` map widgetId ws
+  ]

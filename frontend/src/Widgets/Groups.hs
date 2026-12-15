@@ -38,6 +38,7 @@ import           Common.Group              (GroupDraft (..), GroupEdit (..),
                                             seasonOptions, sessionChoices,
                                             sessionTag)
 import           Common.Comparison         (GroupPick (..))
+import           Common.Highlight          (withShortcut)
 import           Common.Pilots             (Inks (..), inksOr, pilotTeams,
                                             unknownInk)
 import           Common.Route              (driversPathFor, seasonPath)
@@ -87,6 +88,8 @@ data GroupContext t = GroupContext
     -- ^ La sesión que se ve, también con «Ahora»; 'Nothing' si no se sabe.
   , gcRounds  :: Dynamic t [CircuitRound]
     -- ^ Los grandes premios de otros años en el circuito que se ve ('Common.Session.sameCircuit').
+  , gcShortcut :: Dynamic t [Text]
+    -- ^ El atajo para destacar, uno para toda la página ('Common.Highlight').
   }
 
 -- | El nombre con el que la fila nombra a la tarjeta, o 'Nothing' si no lleva fila
@@ -159,16 +162,20 @@ myGroups wid ctx = mine <$> gcGroups ctx <*> gcCards ctx
 
 -- | Lo que los grupos le ponen a la tarjeta @wid@, que se llama @title@: sus puntos junto al
 -- título ('groupDots'), su fila bajo la cabecera ('groupRow'), los pilotos que destacan
--- (2026-11-20 (h), (v)) y las sesiones que suman (2026-11-20 (i)).
+-- (2026-11-20 (h), (v)), con los del atajo detrás (2026-11-24 (l)), y las sesiones que suman
+-- (2026-11-20 (i)).
 cardExtras :: MonadWidget t m => Text -> WidgetId -> GroupContext t -> CardExtras t m (Event t GroupEdit)
 cardExtras title wid ctx = CardExtras
   { cardBeside    = groupDots wid ctx
   , cardUnder     = groupRow title wid ctx
-  , cardHighlight = highlightedDrivers <$> myGroups wid ctx
+  , cardHighlight = withShortcut <$> grouped <*> gcShortcut ctx
+  , cardGrouped   = grouped
   , cardSessions  = (\v rs gs -> (v, addedSessions v rs gs)) <$> gcViewed ctx <*> gcRounds ctx <*> myGroups wid ctx
   , cardPicks     = (\v rs gs -> [GroupPick (groupDrivers g) (listToMaybe (addedSessions v rs [g])) | g <- gs])
                       <$> gcViewed ctx <*> gcRounds ctx <*> myGroups wid ctx
   }
+  where
+    grouped = highlightedDrivers <$> myGroups wid ctx
 
 -- | Fuera de «Editar layout», los grupos de la tarjeta junto a su título (2026-11-20 (k),
 -- 2026-11-21 (j)): un punto por piloto, partido en sus dos tintas, juntos los de cada grupo

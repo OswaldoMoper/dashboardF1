@@ -100,11 +100,50 @@ data LiveTimingRow = LiveTimingRow
     -- (marcada antes de abrir, o antes de un reinicio del backend).
   , ltPartBestSectors :: [[Text]]
     -- ^ Los de cada una de 'ltPartBests', en su orden; vacía la de una parte sin ellos.
+  , ltSectorMarks     :: [SectorMark]
+    -- ^ Los tres sectores tal como los deja el feed; vacía fuera del feed.
+  , ltSectorBests     :: [Text]
+    -- ^ El mejor de cada sector del piloto, @"-"@ el que no tiene; vacía fuera del feed.
   }
   deriving stock (Eq, Show, Generic)
 
+-- | Un sector de la última vuelta con su marca del feed: valor, valor previo y si es
+-- el mejor de la sesión ('smOverall') o el mejor del piloto ('smPersonal').
+data SectorMark = SectorMark
+  { smValue    :: Text
+  , smPrevious :: Text
+  , smOverall  :: Bool
+  , smPersonal :: Bool
+  }
+  deriving stock (Eq, Show, Generic)
+
+instance ToJSON SectorMark
+instance FromJSON SectorMark
+
 instance ToJSON LiveTimingRow
-instance FromJSON LiveTimingRow
+
+-- | Las claves de 'ltSectorMarks' y 'ltSectorBests' pueden faltar (vacías).
+instance FromJSON LiveTimingRow where
+  parseJSON = withObject "LiveTimingRow" $ \o ->
+    LiveTimingRow
+      <$> o .: "ltPosition"
+      <*> o .: "ltCar"
+      <*> o .: "ltDriver"
+      <*> o .: "ltTeam"
+      <*> o .: "ltGap"
+      <*> o .: "ltInterval"
+      <*> o .: "ltLastLap"
+      <*> o .: "ltStatus"
+      <*> o .: "ltBestLap"
+      <*> o .: "ltPartBestLap"
+      <*> o .: "ltPartBests"
+      <*> o .: "ltKnockedOut"
+      <*> o .: "ltCutoff"
+      <*> o .: "ltLastSectors"
+      <*> o .: "ltBestSectors"
+      <*> o .: "ltPartBestSectors"
+      <*> o .:? "ltSectorMarks" .!= []
+      <*> o .:? "ltSectorBests" .!= []
 
 -- | Una fila sin nada, de la que se parte para construir otra por nombre: posición 0,
 -- 'Running', los textos vacíos, las listas vacías y las marcas apagadas.
@@ -127,6 +166,8 @@ emptyLiveRow =
     , ltLastSectors     = []
     , ltBestSectors     = []
     , ltPartBestSectors = []
+    , ltSectorMarks     = []
+    , ltSectorBests     = []
     }
 
 -- | Qué vueltas rápidas se marcan en cada fila, en el orden de entrada: la más rápida
@@ -648,7 +689,7 @@ data UpNext
 instance ToJSON UpNext
 instance FromJSON UpNext
 
--- | Una cuenta atrás a la hora que anunció control de carrera: @Q2 en 1:44 · 06:29@.
+-- | Una cuenta atrás a la hora que anunció control de carrera: @Q2 en 1:44 · 06:29 (anunciada)@.
 --
 -- __La etiqueta viene armada__, como en 'NextAfter': «Q2», «SQ3», «Reanuda», «Vuelta
 -- de formación», «Salida». __Los segundos viajan resueltos al responder__, como en
@@ -672,11 +713,11 @@ data StartNotice
 instance ToJSON StartNotice
 instance FromJSON StartNotice
 
--- | La cuenta en texto, con la hora local del final: @Q2 en 1:44 · 06:29@. Recibe los
+-- | La cuenta en texto, con la hora local del final: @Q2 en 1:44 · 06:29 (anunciada)@. Recibe los
 -- segundos del día locales de ahora; la hora da la vuelta a medianoche.
 countdownText :: Int -> Countdown -> Text
 countdownText nowOfDay c =
-  cdLabel c <> " en " <> formatClock ClockCompact (cdSeconds c) <> " · " <> hhmm
+  cdLabel c <> " en " <> formatClock ClockCompact (cdSeconds c) <> " · " <> hhmm <> " (anunciada)"
   where
     end        = (nowOfDay + max 0 (cdSeconds c)) `mod` 86400
     hhmm       = pad (end `div` 3600) <> ":" <> pad ((end `mod` 3600) `div` 60)
@@ -791,12 +832,14 @@ waitingSession s =
     , siTrack = Nothing, siCountdown = Nothing, siStart = Nothing
     , siCutOffTime = Nothing }
 
--- | La tabla mientras la página espera: la sesión según 'waitingSession', sin filas y sin
--- stints. __Lo que viene después sí se dice__: solo cuenta cómo acabó la sesión si la
--- página se abre en los segundos del retraso justo después de que acabe.
-waitingTable :: LiveTable -> LiveTable
-waitingTable t =
-  t {liveSession = waitingSession <$> liveSession t, liveRows = [], liveStints = []}
+-- | La tabla mientras la página espera con el diferido dado (en segundos): la sesión según
+-- 'waitingSession', sin filas y sin stints. Lo que viene después sí se dice, salvo si la
+-- sesión acabó hace menos del diferido ('liveEndedAgo'): entonces 'liveNext' es
+-- 'NextSilent', porque cómo acabó todavía no se enseña.
+waitingTable :: Int -> LiveTable -> LiveTable
+waitingTable delay t =
+  t { liveSession = waitingSession <$> liveSession t, liveRows = [], liveStints = []
+    , liveNext = if maybe False (< delay) (liveEndedAgo t) then NextSilent else liveNext t }
 
 -- | Qué significa un asterisco.
 --
@@ -829,6 +872,10 @@ data LiveTable = LiveTable
   , liveNext    :: UpNext
     -- ^ Qué viene después de 'liveSession', __ya resuelto al instante de
     -- responder__.
+  , liveEndedAgo :: Maybe Int
+    -- ^ Segundos desde que la sesión de 'liveSession' dejó de rodar, resueltos al
+    -- responder como 'liveNext'. 'Nothing' si rueda, si no se vio dejar de rodar o
+    -- tras un reinicio del servidor.
   }
   deriving stock (Eq, Show, Generic)
 
@@ -842,6 +889,7 @@ instance FromJSON LiveTable where
       <*> o .:  "liveRows"
       <*> o .:? "liveStints" .!= []
       <*> o .:  "liveNext"
+      <*> o .:? "liveEndedAgo"
 
 -- | La vuelta rápida de 1 a 5 coches de una sesión, __en el orden pedido__: el
 -- primero es la referencia. La Δ no viaja: se calcula con

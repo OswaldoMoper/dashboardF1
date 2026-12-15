@@ -36,6 +36,7 @@ import           Data.Text                   (Text)
 import           Language.Javascript.JSaddle (liftJSM)
 import           Reflex.Dom
 import           Stored                      (readStored, writeStored)
+import           Widgets.Card                (closeButton)
 import           Widgets.Checks              (checksMenu)
 import           Widgets.Comparison          (pxSvg, svgEl)
 import           Widgets.Fetched             (browserNow, sessionPoll, zoneOf)
@@ -78,6 +79,7 @@ weatherWidget session live = divClass "widget widget--weather" $ do
     s <- checksMenu "Ver ▾" gauges gaugeLabel Nothing (gaugesFromStored gauges savedShown)
     p <- checksMenu "Graficar ▾" plottedGauges gaugeLabel Nothing (gaugesFromStored plottedGauges savedPlotted)
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
     pure (s, p)
   performEvent_ (liftJSM . writeStored shownGaugesKey . storedGauges <$> updated shown)
   performEvent_ (liftJSM . writeStored plottedGaugesKey . storedGauges <$> updated plotted)

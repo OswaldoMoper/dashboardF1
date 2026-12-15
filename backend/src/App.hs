@@ -11,6 +11,7 @@ module App where
 
 import           Common.Origin           (Source)
 import           Common.RaceControl      (RaceControl)
+import           Common.Radio            (RadioMessage)
 import           Common.Session          (SeasonRace, SessionKey)
 import           Common.Types            (DriverEntry, HistoricalStat,
                                           LapComparison, LiveTable)
@@ -80,6 +81,24 @@ data SectorMemory = SectorMemory
 
 emptySectorMemory :: SectorMemory
 emptySectorMemory = SectorMemory Nothing Map.empty
+
+-- | Cuándo dejó de rodar la sesión en curso: la primera bandera a cuadros o el
+-- @Finalised@ visto tras el último arranque.
+--
+-- __Vive en memoria:__ un reinicio del backend la vacía, y hasta la siguiente bandera
+-- no se sabe cuánto hace que acabó. La llena 'Handler.Live.Helper.rememberEnd' y la
+-- lee 'Handler.Live.Helper.withEndedAgo'.
+data EndMemory = EndMemory
+  { emSession :: Maybe (Text, Text)
+    -- ^ El gran premio y la sesión a los que pertenece; 'Nothing' antes de la primera
+    -- tabla que nombre una.
+  , emEndedAt :: Maybe UTCTime
+    -- ^ El instante en que se vio dejar de rodar; 'Nothing' si rueda o no se vio.
+  }
+  deriving (Eq, Show)
+
+emptyEndMemory :: EndMemory
+emptyEndMemory = EndMemory Nothing Nothing
 
 -- | Una sesión pasada cuya tabla dio OpenF1 mientras FastF1 no contestaba: se guarda a
 -- medias, y la siguiente vez solo se pregunta a FastF1
@@ -241,11 +260,16 @@ data Env = Env
   , envLapSectors      :: TVar SectorMemory
     -- ^ Los sectores de las vueltas de la sesión en curso, para dar los de la mejor:
     -- la foto del feed solo trae los de la última.
+  , envSessionEnd      :: TVar EndMemory
+    -- ^ Cuándo dejó de rodar la sesión en curso, para dar 'Common.Types.liveEndedAgo'.
   , envRaceControl     :: TVar [RaceControl]
     -- ^ Los avisos de control de carrera de la última foto del feed que sirvió o
     -- finalizó una sesión ('Handler.Live.Helper.feedRaceControl'). Vacía hasta la
     -- primera. __Sale de la misma foto que 'envLiveCache'__: servirlos no abre otra
     -- conexión al feed.
+  , envRadio           :: TVar [RadioMessage]
+    -- ^ Las radios de equipo de las mismas fotos que 'envRaceControl'
+    -- ('Handler.Live.Helper.feedRadio'). Vacía hasta la primera.
   , envWeather         :: TVar WeatherHistory
     -- ^ El tiempo de la sesión del feed, de las mismas fotos que 'envRaceControl'.
     -- Va también al disco ('Handler.Live.Context.keepWeather'), y un reinicio lo recupera
@@ -272,7 +296,9 @@ mkEnv cfg = do
   liveTried <- newTVarIO Nothing
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
+  sessionEnd <- newTVarIO emptyEndMemory
   raceControl <- newTVarIO []
+  radio <- newTVarIO []
   weather <- newTVarIO emptyWeatherHistory
   pure
     Env
@@ -292,6 +318,8 @@ mkEnv cfg = do
       , envLiveGate        = liveGate
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors
+      , envSessionEnd      = sessionEnd
       , envRaceControl     = raceControl
+      , envRadio           = radio
       , envWeather         = weather
       }

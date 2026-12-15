@@ -31,11 +31,14 @@ library
         Common.FixedLayouts
         Common.Format
         Common.Group
+        Common.Highlight
         Common.Layout
         Common.Origin
+        Common.Pair
         Common.Pilots
         Common.Push
         Common.RaceControl
+        Common.Radio
         Common.Route
         Common.Saved
         Common.Session

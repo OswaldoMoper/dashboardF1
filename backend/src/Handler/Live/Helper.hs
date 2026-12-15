@@ -44,6 +44,8 @@ module Handler.Live.Helper
   , sectorsAddingUp
   , rememberSectors
   , withLapSectors
+  , rememberEnd
+  , withEndedAgo
   , sessionBestLap
   , feedStatus
   , feedSession
@@ -54,6 +56,7 @@ module Handler.Live.Helper
   , trackCondition
   , chequeredGrace
   , feedRaceControl
+  , feedRadio
   , sessionFinalised
   , sessionStart
   , parseGmtOffset
@@ -110,13 +113,15 @@ module Handler.Live.Helper
   , orderedPositions
   ) where
 
-import           App                         (PastPending (..),
+import           App                         (EndMemory (..),
+                                              PastPending (..),
                                               ScheduledSession (..),
                                               SectorMemory (..),
                                               WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
 import           Common.RaceControl          (RaceControl (..), inSessionWindow,
                                               sessionMessages)
+import           Common.Radio                (RadioMessage (..), sessionRadio)
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               feedName)
 import           Common.Types                (Countdown (..), DriverEntry (..),
@@ -164,9 +169,10 @@ import           GHC.Generics                (Generic)
 import           Handler.Drivers.Helper      (RawDriver (..))
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedNotice (..),
-                                              FeedRaceControl (..), FeedRow (..),
-                                              FeedSession (..), FeedStatus (..),
-                                              FeedTrack (..), FeedWeather (..))
+                                              FeedRaceControl (..), FeedRadio (..),
+                                              FeedRow (..), FeedSession (..),
+                                              FeedStatus (..), FeedTrack (..),
+                                              FeedWeather (..))
 import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
                                               assembleStints)
 import           Handler.Season.Helper       (JolpicaRace (..))
@@ -412,6 +418,8 @@ feedRows = map toRow . sortOn frPosition
         , ltLastSectors = fromMaybe [] (sectorsAddingUp (frLastLap r) (frLastSectors r))
         , ltBestSectors = []
         , ltPartBestSectors = map (const []) (frPartBests r)
+        , ltSectorMarks = frSectorMarks r
+        , ltSectorBests = frSectorBests r
         }
 
 -- | Los tres sectores de una vuelta, solo si suman su tiempo al milésimo (con uno de
@@ -451,6 +459,40 @@ withLapSectors memory table = table { liveRows = map fill (liveRows table) }
        in r { ltLastSectors     = if null (ltLastSectors r) then of_ (ltLastLap r) else ltLastSectors r
             , ltBestSectors     = of_ (ltBestLap r)
             , ltPartBestSectors = map of_ (ltPartBests r) }
+
+-- | Apunta cuándo dejó de rodar la sesión de la tabla. Una tabla sin sesión no la
+-- cambia; una que nombra otra sesión empieza de cero. La primera bandera a cuadros o
+-- el primer @Finalised@ __oídos en el feed__ ('Common.Types.Heard') apuntan @now@ y los
+-- siguientes no lo mueven; uno derivado no apunta. Un arranque o una bandera roja lo
+-- borran, porque rueda otra parte.
+rememberEnd :: UTCTime -> LiveTable -> EndMemory -> EndMemory
+rememberEnd now table memory = case liveSession table of
+  Nothing -> memory
+  Just s  ->
+    let named = Just (siMeeting s, siName s)
+        fresh
+          | named /= emSession memory = EndMemory named Nothing
+          | otherwise = memory
+     in case siState s of
+          Just reading
+            | st `elem` [SessionChequered, SessionFinalised]
+            , srBasis reading == Heard ->
+                fresh { emEndedAt = emEndedAt fresh <|> Just now }
+            | st `elem` [SessionStarted, SessionRedFlag] ->
+                fresh { emEndedAt = Nothing }
+            where st = srState reading
+          _ -> fresh
+
+-- | Pone en la tabla los segundos desde que su sesión dejó de rodar, si es la
+-- apuntada y hay instante; si no, 'Nothing'.
+withEndedAgo :: UTCTime -> EndMemory -> LiveTable -> LiveTable
+withEndedAgo now memory table = table { liveEndedAgo = ago }
+  where
+    named = (\s -> (siMeeting s, siName s)) <$> liveSession table
+    ago
+      | isJust named && named == emSession memory =
+          (\at -> floor (diffUTCTime now at)) <$> emEndedAt memory
+      | otherwise = Nothing
 
 -- | La mejor vuelta de la sesión de una fila del feed: la menor entre la que trae y
 -- la de cada parte. __En una clasificación el feed vacía la suya al empezar cada
@@ -606,14 +648,14 @@ countdownTo now label at
   | otherwise = Nothing
 
 -- | Con bandera a cuadros entre partes, cuándo sale la siguiente; con la roja, cuándo
--- se reanuda. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
+-- se reanuda o, si la parte no se reanuda, cuándo sale la siguiente. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
 -- ('lastTrackFlag') o, sin él, a la hora de inicio, porque la roja del topic llega sin
 -- aviso de pista; y manda el último.
 restartCountdown :: UTCTime -> FeedSession -> SessionInfo -> SessionState -> Maybe Countdown
 restartCountdown now fs info state = do
   wanted <- case state of
     SessionChequered -> Just isPart
-    SessionRedFlag   -> Just (== AnnouncedResume)
+    SessionRedFlag   -> Just (\w -> w == AnnouncedResume || isPart w)
     _                -> Nothing
   since <- fmap fst (lastTrackFlag fs) <|> sessionStart fs
   (what, at) <- listToMaybe
@@ -740,6 +782,18 @@ chequeredGrace = 12 * 60
 -- 'raceControlWithin' desde su inicio ('sessionStart').
 feedRaceControl :: FeedSession -> [RaceControl]
 feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fsRaceControl fs)
+
+-- | Las radios de equipo de la sesión del feed, con la misma ventana que
+-- 'feedRaceControl' ('Common.Radio.sessionRadio'). Sin inicio no sale ninguna, y
+-- tampoco una radio cuya hora no se lee.
+feedRadio :: FeedSession -> [RadioMessage]
+feedRadio fs =
+  sessionRadio (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
+    (mapMaybe radioOf (fsRadio fs))
+  where
+    radioOf r = do
+      at <- parseNaiveInstant (frdUtc r)
+      pure RadioMessage {rmAt = posixSecond at, rmCar = frdCar r, rmUrl = frdUrl r}
 
 -- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
 -- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.
@@ -1250,7 +1304,7 @@ feedVerdict :: UTCTime -> FeedLive -> FeedVerdict
 feedVerdict now live
   | null (flRows live) = FeedEmpty
   | keepsGoing         =
-      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown)
+      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing)
   | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session))
   where
     session   = feedSession now <$> flSession live
@@ -1633,6 +1687,8 @@ assembleRows drivers positions intervals laps results =
           , ltLastSectors = []
           , ltBestSectors = []
           , ltPartBestSectors = []
+          , ltSectorMarks = []
+          , ltSectorBests = []
           }
 
 -- | Una sesión de la lista de un año de OpenF1 (@\/sessions?year=@): su clave, si se

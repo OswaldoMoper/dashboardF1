@@ -558,7 +558,8 @@
             if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
               commit="$commit, con cambios sin commitear"
             fi
-            started="$(date '+%Y-%m-%d %H:%M %Z')"
+            # Start time in Mexico City time.
+            started="$(TZDIR=${pkgs.tzdata}/share/zoneinfo TZ=America/Mexico_City date '+%Y-%m-%d %H:%M %Z')"
             echo "dashboardF1-test en curso desde $started ($commit)" > "$summary"
 
             # Through tee the tools stop seeing a terminal; keep their colours.

@@ -21,6 +21,7 @@ module Common.Route
   , seasonPath
   , circuitSeasonsPathFor
   , raceControlPathFor
+  , radioPathFor
   , weatherPathFor
   , urlParam
   , queryParamSet
@@ -41,6 +42,7 @@ data ApiRoute
   | SeasonApi
   | CircuitSeasonsApi
   | RaceControlApi
+  | RadioApi
   | WeatherApi
   deriving stock (Eq, Show)
 
@@ -55,6 +57,7 @@ apiPath = \case
   SeasonApi       -> "/api/season"
   CircuitSeasonsApi -> "/api/circuit-seasons"
   RaceControlApi    -> "/api/race-control"
+  RadioApi          -> "/api/radio"
   WeatherApi        -> "/api/weather"
 
 -- | Atajo para el endpoint de live timing (primer consumidor).
@@ -212,6 +215,10 @@ circuitSeasonsPathFor session = pathWith (apiPath CircuitSeasonsApi) [("session"
 -- | Path de los avisos de control de carrera de esa sesión, u omitida (el directo).
 raceControlPathFor :: Maybe Text -> Text
 raceControlPathFor session = pathWith (apiPath RaceControlApi) [("session", session)]
+
+-- | Path de las radios de equipo de esa sesión, u omitida (el directo).
+radioPathFor :: Maybe Text -> Text
+radioPathFor session = pathWith (apiPath RadioApi) [("session", session)]
 
 -- | Path del tiempo de la pista de esa sesión, u omitida (el directo).
 weatherPathFor :: Maybe Text -> Text
