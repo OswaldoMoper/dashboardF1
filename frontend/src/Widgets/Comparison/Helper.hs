@@ -39,6 +39,7 @@ module Widgets.Comparison.Helper
   , groupLaps
   , Item (..)
   , shownItemsOf
+  , addedSource
   , rowItems
   , edgeNotes
   , leftOutLabel
@@ -390,15 +391,12 @@ leftOutNotice viewed marked g =
   | a <- wgLeftOut g ]
 
 -- | Las filas de tiempo según el tipo: una por curva (2026-11-21 (ad)). Los tipos con
--- trazas pintan la referencia y el primero de los demás (2026-11-23 (c)), así que solo esas
--- dos; con una sola gráfica que no es la velocidad (el segundo argumento,
--- Common.ComparisonCard.chartFirstFor), todos los coches de la tarjeta (2026-11-24); el
--- resto, todas.
+-- trazas pintan todos los coches de la tarjeta y ninguna vuelta de los grupos, así que las
+-- de esos coches; el resto, todas.
 rowItems :: ChartType -> Bool -> [Item] -> [Item]
-rowItems t first items
-  | chartTypeTraces t, first = [it | it <- items, not (itGroup it)]
-  | chartTypeTraces t        = take 2 [it | it <- items, not (itGroup it)]
-  | otherwise                = items
+rowItems t _ items
+  | chartTypeTraces t = [it | it <- items, not (itGroup it)]
+  | otherwise         = items
 
 -- | Las curvas que se salen del eje de 'Common.Comparison.axisValues' (2026-11-23 (h)), en su
 -- orden: si se pasan por arriba y su último valor, el que se escribe en el borde.

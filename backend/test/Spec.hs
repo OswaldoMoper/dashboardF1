@@ -77,10 +77,15 @@ import           Common.Chart                (SectorPace (..), SectorSpan (..),
                                               deltaRange, frontierCells,
                                               frontierCellsAt, sectorPace,
                                               sectorSpans, zeroLineY)
-import           Common.Columns              (LiveColumn (..), SectorColour (..),
-                                              canClose, liveColumnClass,
+import           Common.Columns              (ConstructorColumn (..),
+                                              DriverColumn (..),
+                                              LiveColumn (..), SectorColour (..),
+                                              canClose, columnsFromSaved,
+                                              liveColumnClass, liveColumnKey,
                                               liveColumnLabel,
-                                              liveColumnsInOrder, menuColumns,
+                                              liveColumnsFromSaved,
+                                              liveColumnsInOrder,
+                                              liveColumnsToSaved, menuColumns,
                                               moveTo, sectorCell, sectorClass,
                                               shownColumns, stepDown, stepUp,
                                               toggleColumn)
@@ -191,7 +196,8 @@ import           Common.RaceControl          (MessageKind (..), RaceControl (..)
                                               messageKinds, raceControlLead,
                                               sessionMessages, shownMessages,
                                               storedKinds)
-import           Common.Route                (comparisonPathFor,
+import           Common.Radio                (RadioMessage (..), sessionRadio, shownRadio)
+import           Common.Route               (comparisonPathFor,
                                               driverCodesParam, driversListParam,
                                               driversParam,
                                               driversPathFor, f1tvPath,
@@ -341,6 +347,7 @@ import qualified Data.Text.Encoding          as TE
 import           Data.Time.Calendar          (Day, fromGregorian)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, getCurrentTime)
+import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import           E2eDatos                    (feedP3, harJson)
 import           GHC.Conc                    (ThreadStatus (..), readTVarIO,
                                               threadStatus)
@@ -356,10 +363,11 @@ import qualified Handler.Drivers.Helper      as Drivers
 import qualified Handler.FastF1.Helper       as FastF1
 import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedNotice (..),
-                                              FeedRaceControl (..), FeedRow (..),
-                                              FeedSession (..), FeedStatus (..),
-                                              FeedTrack (..), FeedWeather (..))
-import           Handler.Feed.Manager        (feedTimeoutSeconds)
+                                              FeedRaceControl (..), FeedRadio (..),
+                                              FeedRow (..), FeedSession (..),
+                                              FeedStatus (..), FeedTrack (..),
+                                              FeedWeather (..))
+import           Handler.Feed.Manager       (feedTimeoutSeconds)
 import           Handler.Historical.Helper   (Root, StandingsAt (..),
                                               assembleConstructorStats,
                                               assembleStats, historicalFreshFor,
@@ -389,7 +397,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               driverEntryOf, endMargin,
                                               entryDriverOf1, fastf1Lap,
                                               fastf1Session, feedRaceControl,
-                                              feedRows,
+                                              feedRadio, feedRows,
                                               feedSession, feedStatus,
                                               feedVerdict, feedWindowLead,
                                               feedWindowOpen, fetchFailure,
@@ -1573,6 +1581,59 @@ main = hspec $ do
 
     it "sin hora de inicio, ninguno" $
       feedRaceControl p2 { fsGmtOffset = Nothing } `shouldBe` []
+
+  -- La Q de Brasil (2026-11-07, inicio 15:00 local, 18:00 UTC): la radio de las 17:55:48
+  -- es la de la grabación; la de las 14:25:39, de antes de la ventana, añadida.
+  describe "feedRadio" $ do
+    let q = either error id (trySession feedSessionBrazilQuali)
+        albonAt = floor (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 11 7) (17 * 3600 + 55 * 60 + 48)))
+
+    it "lee utc, car y url de cada radio" $
+      map (\r -> (frdUtc r, frdCar r)) (fsRadio q)
+        `shouldBe` [("2026-11-07T14:25:39", "1"), ("2026-11-07T17:55:48", "23")]
+
+    it "sin siRadio, ninguna" $
+      fmap fsRadio (trySession "{}") `shouldBe` Right []
+
+    it "deja solo las de la ventana de la sesión" $
+      feedRadio q
+        `shouldBe` [ RadioMessage
+                       { rmAt = albonAt, rmCar = "23"
+                       , rmUrl = "https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3" } ]
+
+    it "sin hora de inicio, ninguna" $
+      feedRadio q { fsStartDate = Nothing } `shouldBe` []
+
+  describe "Common.Radio.sessionRadio" $ do
+    let start = 1795795200
+        end   = start + 3600
+        radio at = RadioMessage {rmAt = at, rmCar = "23", rmUrl = ""}
+        ats = map rmAt
+
+    it "entra desde 30 min antes del inicio hasta el final, los dos bordes incluidos" $
+      ats (sessionRadio (Just start) (Just end) (map radio [start - 1801, start - 1800, end, end + 1]))
+        `shouldBe` [start - 1800, end]
+
+    it "sin hora de inicio, ninguna" $
+      sessionRadio Nothing (Just end) (map radio [start, end]) `shouldBe` []
+
+  describe "Common.Radio.shownRadio" $ do
+    let radio car at = RadioMessage {rmAt = at, rmCar = car, rmUrl = ""}
+        a = radio "1" 100
+        b = radio "2" 200
+        c = radio "3" 200
+
+    it "sin corte: lo más nuevo arriba; a la misma hora, arriba la que llegó después" $
+      shownRadio Nothing [a, b, c] `shouldBe` [c, b, a]
+
+    it "con corte, solo hasta él" $
+      shownRadio (Just 150) [a, b, c] `shouldBe` [a]
+
+    it "el corte es inclusivo" $
+      shownRadio (Just 200) [a, b, c] `shouldBe` [c, b, a]
+
+    it "lista vacía" $
+      shownRadio Nothing [] `shouldBe` []
 
   -- La respuesta de /fastf1/race-control para la P2 de Qatar 2026: el inicio, cinco
   -- estados y tres avisos son los de FastF1; el de antes de la ventana y el de después
@@ -4620,11 +4681,12 @@ main = hspec $ do
   -- Lap, Best Lap y Estado siempre queda una; Team, libre.
   describe "Common.Columns" $ do
     let countsForOne = [ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
-    it "las ocho columnas en orden, y en el menú todas menos Pos y Driver" $ do
+    it "las once columnas en orden, y en el menú todas menos Pos y Driver" $ do
       map liveColumnLabel liveColumnsInOrder
-        `shouldBe` ["Pos", "Driver", "Team", "Gap", "Interval", "Last Lap", "Best Lap", "Estado"]
-      menuColumns `shouldBe` [ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
-      length (nub (map liveColumnClass liveColumnsInOrder)) `shouldBe` 8
+        `shouldBe` ["Pos", "Driver", "Team", "Gap", "Interval", "Last Lap", "Best Lap", "S1", "S2", "S3", "Estado"]
+      menuColumns `shouldBe` [ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
+      -- Los tres sectores comparten clase.
+      length (nub (map liveColumnClass liveColumnsInOrder)) `shouldBe` 9
 
     it "Pos y Driver no se cierran nunca; Team, siempre" $ do
       map (canClose Set.empty) [ColPos, ColDriver, ColTeam] `shouldBe` [False, False, True]
@@ -4634,15 +4696,15 @@ main = hspec $ do
       let closed = Set.fromList (drop 1 countsForOne)
       canClose closed ColGap `shouldBe` False
       toggleColumn ColGap False closed `shouldBe` closed
-      shownColumns menuColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap]
+      shownColumns menuColumns closed `shouldBe` [ColPos, ColDriver, ColTeam, ColGap, ColS1, ColS2, ColS3]
 
     it "abrir una columna la vuelve a pintar en su sitio" $
       shownColumns menuColumns (toggleColumn ColInterval True (Set.fromList [ColInterval, ColTeam]))
-        `shouldBe` [ColPos, ColDriver, ColGap, ColInterval, ColLastLap, ColBestLap, ColState]
+        `shouldBe` [ColPos, ColDriver, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
 
     it "moveTo lleva una columna a su posición" $
       moveTo ColState 0 menuColumns
-        `shouldBe` [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
+        `shouldBe` [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
 
     it "stepUp no sube la primera" $
       stepUp ColTeam menuColumns `shouldBe` menuColumns
@@ -4652,18 +4714,68 @@ main = hspec $ do
 
     it "stepDown baja una posición" $
       stepDown ColTeam menuColumns
-        `shouldBe` [ColGap, ColTeam, ColInterval, ColLastLap, ColBestLap, ColState]
+        `shouldBe` [ColGap, ColTeam, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3, ColState]
 
     it "shownColumns respeta el orden dado y salta las cerradas" $
-      shownColumns [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap]
-                   (Set.fromList [ColTeam])
-        `shouldBe` [ColPos, ColDriver, ColState, ColGap, ColInterval, ColLastLap, ColBestLap]
+      shownColumns [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
+                   (Set.fromList [ColTeam, ColS2])
+        `shouldBe` [ColPos, ColDriver, ColState, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS3]
 
     prop "cierre lo que se cierre, en el orden que sea, siempre queda una de las que cuentan" $ \order ->
-      let cols = [toEnum (abs n `mod` 8) | n <- order :: [Int]]
+      let cols = [toEnum (abs n `mod` length liveColumnsInOrder) | n <- order :: [Int]]
           closed = foldl (\h c -> toggleColumn c False h) Set.empty cols
        in any (`Set.notMember` closed) countsForOne
             && Set.notMember ColPos closed && Set.notMember ColDriver closed
+
+    it "liveColumnKey: un nombre por columna" $
+      map liveColumnKey liveColumnsInOrder
+        `shouldBe` ["pos", "driver", "team", "gap", "interval", "last", "best", "s1", "s2", "s3", "state"]
+
+    it "columnsFromSaved: la que falta va tras su vecina anterior de fábrica" $
+      columnsFromSaved "abcd" T.singleton (["c", "a"], []) `shouldBe` ("cdab", [])
+
+    it "columnsFromSaved: la primera de fábrica que falta va delante" $
+      columnsFromSaved "abcd" T.singleton (["c", "b"], ["b"]) `shouldBe` ("acdb", ["b"])
+
+    it "columnsFromSaved: un nombre que no se conoce se ignora, en el orden y en las cerradas" $
+      columnsFromSaved "abcd" T.singleton (["d", "foo", "c", "b", "a"], ["foo", "b"])
+        `shouldBe` ("dcba", ["b"])
+
+    it "cerradas guardadas que cerrarían todas las que cuentan: queda abierta la última" $
+      liveColumnsFromSaved (Just (map liveColumnKey menuColumns, ["gap", "interval", "last", "best", "state"]))
+        `shouldBe` (menuColumns, Set.fromList [ColGap, ColInterval, ColLastLap, ColBestLap])
+
+    it "las de fábrica no se guardan, y lo guardado vuelve tal cual" $ do
+      liveColumnsToSaved (menuColumns, Set.empty) `shouldBe` Nothing
+      liveColumnsFromSaved Nothing `shouldBe` (menuColumns, Set.empty)
+      let moved = (moveTo ColState 0 menuColumns, Set.fromList [ColTeam])
+      liveColumnsToSaved moved
+        `shouldBe` Just (["state", "team", "gap", "interval", "last", "best", "s1", "s2", "s3"], ["team"])
+      liveColumnsFromSaved (liveColumnsToSaved moved) `shouldBe` moved
+
+    it "lo guardado sin sectores se lee con S1, S2 y S3 abiertas tras Best Lap" $ do
+      liveColumnsFromSaved (Just (["state", "team", "gap", "interval", "last", "best"], ["team"]))
+        `shouldBe` ( [ColState, ColTeam, ColGap, ColInterval, ColLastLap, ColBestLap, ColS1, ColS2, ColS3]
+                   , Set.fromList [ColTeam] )
+      liveColumnsFromSaved (Just (["best", "team", "gap", "interval", "last", "state"], []))
+        `shouldBe` ( [ColBestLap, ColS1, ColS2, ColS3, ColTeam, ColGap, ColInterval, ColLastLap, ColState]
+                   , Set.empty )
+
+    it "Pilotos: Piloto se cierra sin condición, de Puntos y Victorias queda una, y Pos y Clave son fijas" $ do
+      canClose Set.empty DriverName `shouldBe` True
+      canClose (Set.fromList [DriverPoints]) DriverWins `shouldBe` False
+      map (canClose (Set.fromList [DriverName])) [DriverPos, DriverCode] `shouldBe` [False, False]
+      menuColumns `shouldBe` [DriverName, DriverPoints, DriverWins]
+
+    it "Constructores: de Puntos y Victorias queda una, y Pos y Constructor son fijas" $ do
+      canClose Set.empty ConstructorPoints `shouldBe` True
+      canClose (Set.fromList [ConstructorPoints]) ConstructorWins `shouldBe` False
+      map (canClose Set.empty) [ConstructorPos, ConstructorName] `shouldBe` [False, False]
+      menuColumns `shouldBe` [ConstructorPoints, ConstructorWins]
+
+    it "Pilotos con Victorias delante y Piloto cerrada: Pos, Clave, Victorias y Puntos" $
+      shownColumns (moveTo DriverWins 0 menuColumns) (toggleColumn DriverName False Set.empty)
+        `shouldBe` [DriverPos, DriverCode, DriverWins, DriverPoints]
 
     it "sectorCell: valor con su color, previo sin color, y «-» si no hay nada" $ do
       sectorCell (SectorMark "26.050" "" True True) `shouldBe` ("26.050", Just SectorOverall)
@@ -5854,7 +5966,7 @@ main = hspec $ do
         lapCard f  = Map.adjust f (WidgetId "lap-comparison")
         rightSides = lapCard (\c -> c { ccSide = SideRight }) raceSides
         -- Sin grupos, como todo lo guardado antes de que existieran.
-        seen (c, ws)  = Shown c [] ws
+        seen (c, ws)  = Shown { shownControls = c, shownGroups = [], shownCards = ws, shownTableColumns = Map.empty }
         saveWith c ws = saveLayout (seen (c, ws))
         back ws c     = FromSaved (seen (c, ws))
         factoryAt c ws = atFactory Fixed.raceOverview (seen (c, ws))
@@ -5870,7 +5982,8 @@ main = hspec $ do
         contraP1  = CardGroup (GroupId "g2") "Contra P1" [] (Just "FP1")
         joining wid gs = map (\w -> if widgetId w == WidgetId wid then w { widgetGroups = map GroupId gs } else w)
         grouped   = joining "live-timing" ["g1"] (joining "lap-comparison" ["g1", "g2"] moved)
-        withGroups = Shown rightSides [leclerc, contraP1] grouped
+        withGroups = Shown { shownControls = rightSides, shownGroups = [leclerc, contraP1], shownCards = grouped
+                           , shownTableColumns = Map.empty }
 
     it "sin nada guardado, el de fábrica y sin aviso" $
       restoreLayout raceOverviewCards Nothing `shouldBe` FromFactory
@@ -5905,14 +6018,56 @@ main = hspec $ do
 
     it "un layout con grupos no es el de fábrica, aunque las tarjetas estén en su sitio" $
       map (atFactory Fixed.raceOverview)
-          [ Shown raceSides [contraP1] raceOverviewCards
-          , Shown raceSides [] (joining "live-timing" ["g1"] raceOverviewCards)
-          , Shown raceSides [] raceOverviewCards
+          [ Shown { shownControls = raceSides, shownGroups = [contraP1], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
+          , Shown { shownControls = raceSides, shownGroups = [], shownCards = joining "live-timing" ["g1"] raceOverviewCards
+                  , shownTableColumns = Map.empty }
+          , Shown { shownControls = raceSides, shownGroups = [], shownCards = raceOverviewCards, shownTableColumns = Map.empty }
           ]
         `shouldBe` [False, False, True]
 
     it "los grupos y los de cada tarjeta se guardan y vuelven tal cual" $
       restoreLayout raceOverviewCards (Just (saveLayout withGroups)) `shouldBe` FromSaved withGroups
+
+    let stateFirst = Map.singleton (WidgetId "live-timing")
+                       (["state", "team", "gap", "interval", "last", "best", "s1", "s2", "s3"], ["team"])
+        withColumns = (seen (raceSides, moved)) { shownTableColumns = stateFirst }
+        fromSavedOf (FromSaved s) = Just s
+        fromSavedOf _             = Nothing
+
+    it "las columnas de un Live Timing se guardan y vuelven tal cual" $ do
+      saveLayout withColumns `shouldSatisfy` T.isInfixOf "savedColumns"
+      restoreLayout raceOverviewCards (Just (saveLayout withColumns)) `shouldBe` FromSaved withColumns
+
+    it "las columnas de Pilotos y Constructores se guardan y vuelven, leídas contra las suyas" $ do
+      let tables = Map.fromList
+            [ (WidgetId "driver-stats", (["wins", "points", "name"], ["name"]))
+            , (WidgetId "constructor-stats", (["wins", "points"], [])) ]
+          withTables = (seen (raceSides, moved)) { shownTableColumns = tables }
+          liveNames = Map.fromList [(WidgetId "driver-stats", (["gap", "team"], ["gap"]))]
+      restoreLayout raceOverviewCards (Just (saveLayout withTables)) `shouldBe` FromSaved withTables
+      fmap shownTableColumns (fromSavedOf (restoreLayout raceOverviewCards
+          (Just (saveLayout ((seen (raceSides, moved)) { shownTableColumns = liveNames })))))
+        `shouldBe` Just Map.empty
+
+    it "lo guardado sin columnas vuelve con las de fábrica" $ do
+      save moved `shouldSatisfy` (not . T.isInfixOf "savedColumns")
+      fmap shownTableColumns (fromSavedOf (restoreLayout raceOverviewCards (Just (save moved))))
+        `shouldBe` Just Map.empty
+
+    it "las columnas guardadas se leen sin los nombres que no se conocen, y las de fábrica no cuentan" $ do
+      let with cols = T.replace "\"savedType\":\"LiveTiming\""
+                        ("\"savedType\":\"LiveTiming\",\"savedColumns\":" <> cols) (save moved)
+          columnsOf = fmap shownTableColumns . fromSavedOf . restoreLayout raceOverviewCards . Just . with
+      columnsOf "[[\"state\",\"foo\",\"team\",\"gap\",\"interval\",\"last\",\"best\"],[\"team\",\"foo\"]]"
+        `shouldBe` Just stateFirst
+      columnsOf "[[\"team\",\"gap\",\"interval\",\"last\",\"best\",\"state\"],[]]" `shouldBe` Just Map.empty
+
+    it "con una columna movida no es el de fábrica, ni lo mismo que al entrar" $ do
+      let atStart = seen (raceSides, raceOverviewCards)
+          movedCol = atStart { shownTableColumns = Map.singleton (WidgetId "live-timing")
+                                 (["state", "team", "gap", "interval", "last", "best"], []) }
+      map (atFactory Fixed.raceOverview) [atStart, movedCol] `shouldBe` [True, False]
+      sameShown atStart movedCol `shouldBe` False
 
     it "lo guardado antes de los grupos (una lista de tarjetas) se lee, sin grupos" $ do
       let old = "[{\"savedId\":\"lap-comparison\",\"savedX\":60,\"savedY\":0,\"savedW\":60,\"savedH\":85},\
@@ -5924,15 +6079,16 @@ main = hspec $ do
       restoreLayout raceOverviewCards (Just old) `shouldBe` back raceOverviewCards raceSides
 
     it "sin grupos se sigue escribiendo la lista de tarjetas; con alguno, tarjetas y grupos" $ do
-      saveLayout (Shown raceSides [] moved) `shouldBe` save moved
+      saveLayout (seen (raceSides, moved)) `shouldBe` save moved
       save moved `shouldSatisfy` T.isPrefixOf "["
       save moved `shouldSatisfy` (not . T.isInfixOf "savedGroups")
-      decodeStrictText (saveLayout (Shown (factoryControls qualyCards) [contraP1] qualyCards))
+      decodeStrictText (saveLayout (Shown { shownControls = factoryControls qualyCards, shownGroups = [contraP1], shownCards = qualyCards
+                                           , shownTableColumns = Map.empty }))
         `shouldBe` (decodeStrictText
           "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\"}],\
           \\"savedLayoutGroups\":[{\"groupId\":\"g2\",\"groupName\":\"Contra P1\",\"groupDrivers\":[],\"groupSession\":\"FP1\"}]}"
           :: Maybe Value)
-      decodeStrictText (saveLayout (Shown Map.empty [] (joining "qualy-live-timing" ["g1"] qualyCards)))
+      decodeStrictText (saveLayout (seen (Map.empty, joining "qualy-live-timing" ["g1"] qualyCards)))
         `shouldBe` (decodeStrictText
           "{\"savedCards\":[{\"savedId\":\"qualy-live-timing\",\"savedX\":0,\"savedY\":0,\"savedW\":120,\"savedH\":120,\"savedType\":\"LiveTiming\",\
           \\"savedGroups\":[\"g1\"]}],\"savedLayoutGroups\":[]}"
@@ -9795,7 +9951,7 @@ savedDropRoundTrips
 savedDropRoundTrips factory start i corner magnet alt a b right =
   restoreLayout factory (Just (saveLayout shown)) == FromSaved shown
   where
-    shown        = Shown sides [] dropped
+    shown        = Shown { shownControls = sides, shownGroups = [], shownCards = dropped, shownTableColumns = Map.empty }
     (_, dropped) = dragOn start i corner magnet alt a b
     sides        = Map.map (\c -> if right then c { ccSide = otherSide (ccSide c) } else c)
                      (factoryControls factory)
@@ -11286,6 +11442,18 @@ malaysiaQuali upTo field =
   decoded { fsState = field, fsFlags = filter ((<= upTo) . ffUtc) (fsFlags decoded) }
   where
     decoded = either error id (trySession feedSessionMalaysiaQuali)
+
+-- Con «São» en la dirección: el literal va por 'T.Text' y 'TE.encodeUtf8', porque un
+-- literal 'ByteString' recorta cada carácter a 8 bits.
+feedSessionBrazilQuali :: ByteString
+feedSessionBrazilQuali = TE.encodeUtf8
+  "{\"siType\":\"Qualifying\",\"siName\":\"Qualifying\",\"siMeeting\":\"São Paulo Grand Prix\",\
+  \\"siState\":\"Started\",\"siStartDate\":\"2026-11-07T15:00:00\",\"siGmtOffset\":\"-03:00:00\",\
+  \\"siRadio\":[\
+  \{\"utc\":\"2026-11-07T14:25:39\",\"car\":\"1\",\
+  \\"url\":\"https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/MAXVER01_1_20261107_112539.mp3\"},\
+  \{\"utc\":\"2026-11-07T17:55:48\",\"car\":\"23\",\
+  \\"url\":\"https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3\"}]}"
 
 feedSessionQatarP2 :: ByteString
 feedSessionQatarP2 =

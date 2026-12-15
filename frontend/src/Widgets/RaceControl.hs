@@ -34,7 +34,7 @@ import           Data.Text                  (Text)
 import           Language.Javascript.JSaddle (liftJSM)
 import           Reflex.Dom
 import           Stored                     (readStored, writeStored)
-import           Widgets.Card               (CardExtras (..))
+import           Widgets.Card               (CardExtras (..), closeButton)
 import           Widgets.Checks             (checksMenu)
 import           Widgets.Fetched            (browserNow, sessionPoll, zoneOf)
 import           Widgets.Fetched.Helper     (Fetched (..), delayCutoff,
@@ -61,6 +61,7 @@ raceControlWidget session live extras = divClass "widget widget--race-control" $
     cardBeside extras
     k <- checksMenu "Tipos ▾" messageKinds kindLabel (Just counts) (kindsFromStored saved)
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
     pure k
   performEvent_ (liftJSM . writeStored kindsKey . storedKinds <$> updated kinds)
   out     <- cardUnder extras

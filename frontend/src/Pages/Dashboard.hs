@@ -41,7 +41,8 @@ import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
 import           Common.Highlight              (shortcutFromStored, shortcutKey,
                                                 storedShortcut, toggleShortcut)
-import           Common.Layout                 (slotStyle)
+import           Common.Layout                 (catalog, firstHole, slotStyle,
+                                                widgetTypeLabel)
 import           Common.Origin                 (Sourced (..))
 import           Common.Route                  (circuitSeasonsPathFor, seasonPath)
 import           Common.Saved                  (Restored (..), Shown (..),
@@ -118,11 +119,11 @@ import qualified GHCJS.DOM.Window              as Window (getHistory,
 import qualified GHCJS.DOM.WindowEventHandlers as DOM (popState)
 import           Language.Javascript.JSaddle   (JSM, eval, jsNull, liftJSM,
                                                 valToNumber)
-import           Pages.Dashboard.Helper        (cardChanges, cardKeys,
-                                                slotAttrs)
+import           Pages.Dashboard.Helper        (addCard, cardChanges,
+                                                cardKeys, dropCard, slotAttrs)
 import           Reflex.Dom
 import           Stored                        (readStored, writeStored)
-import           Widgets.Card                  (CardExtras (..))
+import           Widgets.Card                  (CardExtras (..), closeButton)
 import           Widgets.Comparison            (comparisonWidget)
 import           Widgets.Groups                (GroupContext (..), cardExtras,
                                                 rowTitle)
@@ -203,7 +204,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
   (layoutDyn, live, polled, edit, picked, blend) <- divClass "top-bar" $ do
     (active, delay, blendNow, editing) <-
       dashboardHeader initial (blendOnOpen savedBlend) (isJust <$> session) openDyn unfit shownAtFactory anyMoved
-        shownGroupCount
+        shownGroupCount activeCards
     performEvent_ (liftJSM . rememberDelay <$> updated delay)
     performEvent_ (liftJSM . writeStored blendStoreKey . blendKey <$> updated blendNow)
     delayed <- delayedLive never delay poll
@@ -224,6 +225,7 @@ dashboardPage = divClass "page page--dashboard" $ mdo
           <$> layoutDyn <*> traverse (\(i, out) -> (,) i <$> pick out) layers
       shownAtFactory  = ofActive True layerAtFactory
       shownGroupCount = ofActive 0 layerGroupCount
+      activeCards     = ofActive [] layerCards
       anyMoved = or <$> traverse (layerMoved . snd) layers
   pure ()
   where
@@ -302,7 +304,8 @@ headerToggle = do
 -- retraso no se aplica ('delayField'). @atFactoryNow@ y @movedNow@ dicen si el layout que se
 -- ve ya es el de fábrica y si algo cambió desde que se entró en la edición, para que
 -- «Restablecer» y «Cancelar» no pregunten en balde; @groupsNow@, cuántos grupos tiene,
--- para que «Restablecer» diga cuántos quita.
+-- para que «Restablecer» diga cuántos quita; @cardsNow@, sus tarjetas, para que «+ Widget ▾»
+-- diga cuáles caben.
 --
 -- __Se pliega con una clase y no desmontando__, y la diferencia importa: con
 -- 'dyn' el contenido se re-monta en cada cambio, así que 'layoutSwitcher'
@@ -311,12 +314,13 @@ headerToggle = do
 -- por lo mismo, plegarla no saca de la edición.
 dashboardHeader :: MonadWidget t m
                 => Int -> Blend -> Dynamic t Bool -> Dynamic t Bool -> (Layout -> Bool) -> Dynamic t Bool
-                -> Dynamic t Bool -> Dynamic t Int -> m (Dynamic t Layout, Dynamic t Int, Dynamic t Blend, Edit t)
-dashboardHeader initial initialBlend chosenNow openDyn unfit atFactoryNow movedNow groupsNow =
+                -> Dynamic t Bool -> Dynamic t Int -> Dynamic t [WidgetConfig]
+                -> m (Dynamic t Layout, Dynamic t Int, Dynamic t Blend, Edit t)
+dashboardHeader initial initialBlend chosenNow openDyn unfit atFactoryNow movedNow groupsNow cardsNow =
   elDynClass "div" (headerClass <$> openDyn) $ do
     el "h1" $ text "F1 Functional Dashboard"
     divClass "dashboard-header__controls" $ do
-      (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow groupsNow
+      (active, edit) <- layoutSwitcher unfit atFactoryNow movedNow groupsNow cardsNow
       (blend, delay) <- divClass "dashboard-header__options" $
         (,) <$> blendField initialBlend <*> delayField initial chosenNow
       pure (active, delay, blend, edit)
@@ -702,15 +706,17 @@ sessionClock tick served = do
 --
 -- __Las tarjetas se montan desde el tablero, por su id__ ('Pages.Dashboard.Helper.cardKeys'):
 -- la que aparece en él se monta, la que desaparece se desmonta y las demás no se vuelven a
--- montar. Las de fábrica, en su orden, y las otras tras ellas.
+-- montar. Las de fábrica, en su orden, y las otras tras ellas. En edición, «+ Widget ▾» mete
+-- una en la capa que se ve ('Pages.Dashboard.Helper.addCard') y la ✕ de cada tarjeta la saca.
 --
 -- Arranca de lo guardado si encaja ('Common.Saved.restoreLayout') y si no, del de
--- fábrica, con los rectángulos, lo de cada Lap Comparison (lado, banda y modo) y los
--- grupos. Al terminar la edición guarda lo que se ve, esté activa o no, y al cancelarla
--- vuelve a como estaba al entrar, sin guardar; «Restablecer» devuelve al de fábrica solo
--- la activa, Lap Comparison y grupos incluidos, y se guarda al terminar como lo demás.
--- Fuera de la edición, lo que se turna en Lap Comparison se guarda al momento, salvo si
--- lo guardado no encajó: eso espera al siguiente «Terminar».
+-- fábrica, con los rectángulos, lo de cada Lap Comparison (lado, banda y modo), las
+-- columnas de cada Live Timing, Pilotos y Constructores y los grupos. Al terminar la edición
+-- guarda lo que se ve, esté activa o no, y al cancelarla vuelve a como estaba al entrar, sin
+-- guardar; «Restablecer» devuelve al de fábrica solo la activa, Lap Comparison, columnas y
+-- grupos incluidos, y se guarda al terminar como lo demás. Fuera de la edición, lo que se
+-- turna en Lap Comparison y las columnas de las tablas se guardan al momento, salvo si lo
+-- guardado no encajó: eso espera al siguiente «Terminar».
 --
 -- @shortcut@ es el atajo para destacar de la página; la capa no lo guarda ni lo toca al
 -- restablecer, cancelar o terminar: solo devuelve cada atajo nuevo que piden sus tarjetas.
@@ -728,9 +734,12 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
         _           -> factory
       startControls = shownControls begin
       reset    = gate (current active) (editReset edit)
+      added    = gate (current active) (editAdd edit)
       undone   = tag (current entry) (editCancel edit)
       controlOf w = Map.findWithDefault defaultControl (widgetId w)
       putControl w = leftmost [defaultControl <$ reset, controlOf w . shownControls <$> undone]
+      columnsOf w = Map.lookup (widgetId w) . shownTableColumns
+      putColumns w = leftmost [Nothing <$ reset, columnsOf w <$> undone]
       outside  =(\editing waits -> not editing && not waits) <$> editOn edit <*> unfitWaits
       keyed    = cardKeys (map widgetId (widgets l))
       cards    = keyed . boardLayout <$> board
@@ -756,16 +765,19 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
         , gcRounds  = rounds
         , gcShortcut = shortcut
         }
-  (layerEl, (presses, turns, groupEdits, toggled)) <- elDynClass' "div" (layerClass <$> active) $ do
+  (layerEl, (presses, turns, groupEdits, toggled, closed, reordered)) <- elDynClass' "div" (layerClass <$> active) $ do
     outs <- listHoldWithKey (keyed (shownCards begin))
               (ffilter (not . Map.null) (attachWith cardChanges (current cards) (updated cards)))
-              (\_ w -> slot blend session live polled revealed (controlOf w startControls) (putControl w) ctx shown w)
+              (\_ w -> slot blend session live polled revealed (controlOf w startControls) (putControl w)
+                                (columnsOf w begin) (putColumns w) ctx shown w)
     targetOutline shown
     let joined f = switchDyn (f . Map.elems <$> outs)
-    pure ( joined (\os -> leftmost [p | (p, _, _, _) <- os])
-         , joined (\os -> mconcat [t | (_, t, _, _) <- os])
-         , joined (\os -> leftmost [g | (_, _, g, _) <- os])
-         , joined (\os -> leftmost [s | (_, _, _, s) <- os]) )
+    pure ( joined (\os -> leftmost [p | (p, _, _, _, _, _) <- os])
+         , joined (\os -> mconcat [t | (_, t, _, _, _, _) <- os])
+         , joined (\os -> leftmost [g | (_, _, g, _, _, _) <- os])
+         , joined (\os -> leftmost [s | (_, _, _, s, _, _) <- os])
+         , joined (\os -> leftmost [c | (_, _, _, _, c, _) <- os])
+         , joined (\os -> mconcat [r | (_, _, _, _, _, r) <- os]) )
   let edited = attachWith (\(gs, ws) (wid, e) -> applyGroupEdit wid e (gs, ws))
                  ((,) <$> current groups <*> current (boardLayout <$> board)) groupEdits
   pressed <- performEvent (measure layerEl <$> gate (current (editOn edit)) presses)
@@ -775,6 +787,8 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
              [ const (boardOf (shownCards factory)) <$ reset
              , const . boardOf . shownCards <$> undone
              , (\ws b -> b { boardLayout = ws }) . snd <$> edited
+             , (\t b -> b { boardLayout = addCard t (boardLayout b) }) <$> added
+             , (\i b -> b { boardLayout = dropCard i (boardLayout b) }) <$> gate (current (editOn edit)) closed
              , (\(magnet, hand) -> stepBoard magnet hand)
                  <$> attach (current (editMagnet edit)) (leftmost [pressed, gate (current held) hands])
              ]
@@ -784,12 +798,18 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
                 , const . shownControls <$> undone
                 , Map.union <$> turns
                 ]
+  columns <- foldDyn ($) (shownTableColumns begin) $ leftmost
+                [ const (shownTableColumns factory) <$ reset
+                , const . shownTableColumns <$> undone
+                , (\m cur -> Map.foldrWithKey (\k v -> Map.alter (const v) k) cur m) <$> reordered
+                ]
   groups <- holdDyn (shownGroups begin) $ leftmost
               [ shownGroups factory <$ reset
               , shownGroups <$> undone
               , fst <$> edited
               ]
-  let saved = Shown <$> controls <*> groups <*> (boardLayout <$> board)
+  let saved = Shown <$> controls <*> groups <*> (boardLayout <$> board) <*> columns
+  onBoard <- holdUniqDyn (boardLayout <$> board)
   performEvent_ (liftJSM . writeSaved l <$> leftmost
     [ tag (current saved) (editFinish edit)
     , gate (current outside) (updated saved)
@@ -799,6 +819,7 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
     , layerMoved      = (\e s -> not (sameShown e s)) <$> entry <*> saved
     , layerGroupCount = length . shownGroups <$> saved
     , layerShortcut   = toggled
+    , layerCards      = onBoard
     }
   where
     layerClass a
@@ -822,6 +843,8 @@ data LayerState t = LayerState
     -- ^ Cuántos grupos tiene.
   , layerShortcut   :: Event t [Text]
     -- ^ El atajo para destacar tras cada sigla que se pulsa en sus tarjetas.
+  , layerCards      :: Dynamic t [WidgetConfig]
+    -- ^ Las tarjetas de su tablero.
   }
 
 -- | De dónde sale un layout al abrir la página, según lo guardado en el navegador. Si
@@ -910,44 +933,59 @@ targetOutline shown =
 -- que ocupa la esquina donde vive el botón de plegar, que es @fixed@ contra la
 -- ventana (2026-09-07 b); a quién le toca lo dice 'touchesTopRight'.
 --
--- Devuelve también cada cambio de grupos que se pide desde su fila, con su id, y el atajo
+-- Devuelve también cada cambio de grupos que se pide desde su fila, con su id, el atajo
 -- tras cada sigla que se pulsa en ella ('Common.Highlight.toggleShortcut', con los grupos de
--- esta tarjeta).
+-- esta tarjeta), su id cada vez que se pulsa su ✕ y cada cambio de sus columnas, con su id.
 slot :: MonadWidget t m
      => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
      -> Event t () -> CardControl -> Event t CardControl
+     -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
      -> GroupContext t -> Dynamic t Scene -> WidgetConfig
      -> m ( Event t (WidgetId, Grip, (Double, Double)), Event t (Map WidgetId CardControl), Event t (WidgetId, GroupEdit)
-          , Event t [Text] )
-slot blend session live polled revealed control put ctx shown wc = do
+          , Event t [Text], Event t WidgetId, Event t (Map WidgetId (Maybe ([Text], [Text]))) )
+slot blend session live polled revealed control put cols putCols ctx shown wc = do
   attrs  <- holdUniqDyn (slotAttrs wc <$> shown)
   let extras = maybe (CardExtras blank (pure never) (constDyn []) (constDyn []) (constDyn (Nothing, [])) (constDyn []))
                  (\title -> cardExtras title (widgetId wc) ctx)
                  (rowTitle (widgetType wc))
-  (e, (turns, edits, taps)) <- elDynAttr' "div" attrs $ do
-    t <- renderWidget blend session live polled revealed control put extras wc
+  (e, (turns, edits, taps, reordered)) <- elDynAttr' "div" attrs $ do
+    t <- renderWidget blend session live polled revealed control put cols putCols extras wc
     divClass "widget-slot__grip" $ text "◢"
     pure t
-  grabs  <- slotPresses (DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e))
+  let raw = DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e)
+  grabs  <- slotPresses raw
+  closes <- closePresses raw
   pure ( (\(g, p) -> (widgetId wc, g, p)) <$> grabs
        , Map.singleton (widgetId wc) <$> turns
        , (,) (widgetId wc) <$> edits
        , attachWith (\(gs, atajo) sigla -> toggleShortcut gs sigla atajo)
-           ((,) <$> current (cardGrouped extras) <*> current (gcShortcut ctx)) taps )
+           ((,) <$> current (cardGrouped extras) <*> current (gcShortcut ctx)) taps
+       , widgetId wc <$ closes
+       , Map.singleton (widgetId wc) <$> reordered )
 
--- | El modo edición: si se está editando, si el imán está encendido, y cuándo se
--- restablece, se termina (y se guarda) o se cancela (y no se guarda nada).
+-- | Los clics en la ✕ de la tarjeta ('Widgets.Card.closeButton').
+closePresses :: MonadWidget t m => DOM.HTMLElement -> m (Event t ())
+closePresses e = fmapMaybe id <$> wrapDomEvent e (`DOM.on` DOM.click)
+  (maybe (pure Nothing) (liftJSM . onClose) =<< DOM.target)
+  where
+    onClose :: DOM.HTMLElement -> JSM (Maybe ())
+    onClose t = (() <$) <$> DOM.closest t (".widget__close" :: Text)
+
+-- | El modo edición: si se está editando, si el imán está encendido, cuándo se
+-- restablece, se termina (y se guarda) o se cancela (y no se guarda nada), y cada tipo de
+-- tarjeta que se pide meter en la capa que se ve.
 data Edit t = Edit
   { editOn     :: Dynamic t Bool
   , editMagnet :: Dynamic t Bool
   , editReset  :: Event t ()
   , editFinish :: Event t ()
   , editCancel :: Event t ()
+  , editAdd    :: Event t WidgetType
   }
 
 -- | Barra de botones que conmutan entre los layouts fijos, con los del modo
--- edición a su derecha ('editToggle', 'magnetToggle', y «Restablecer» y «Cancelar»
--- con 'confirmButton'). Sostiene el layout activo (arranca en 'raceOverview') y el
+-- edición a su derecha ('editToggle', 'addMenu', 'magnetToggle', y «Restablecer» y
+-- «Cancelar» con 'confirmButton'). Sostiene el layout activo (arranca en 'raceOverview') y el
 -- modo edición; cambiar de layout no saca de la edición. @unfit@ dice qué layouts
 -- volvieron al de fábrica porque lo guardado no encajaba: cada uno lleva un
 -- asterisco, y hay __una sola nota__ para todos, bajo el primero, abierta al cargar.
@@ -955,11 +993,11 @@ data Edit t = Edit
 -- enseñar; asteriscos y nota se quitan al entrar en edición y vuelven si se cancela.
 -- «Restablecer» pregunta si lo que se ve no es el de fábrica (@atFactoryNow@), y dice
 -- cuántos grupos quita (@groupsNow@); «Cancelar», si algo cambió desde que se entró
--- (@movedNow@).
+-- (@movedNow@). «+ Widget ▾» mira las tarjetas de la capa que se ve (@cardsNow@).
 layoutSwitcher :: MonadWidget t m
-               => (Layout -> Bool) -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t Int
+               => (Layout -> Bool) -> Dynamic t Bool -> Dynamic t Bool -> Dynamic t Int -> Dynamic t [WidgetConfig]
                -> m (Dynamic t Layout, Edit t)
-layoutSwitcher unfit atFactoryNow movedNow groupsNow = divClass "layout-switcher" $ mdo
+layoutSwitcher unfit atFactoryNow movedNow groupsNow cardsNow = divClass "layout-switcher" $ mdo
   let entering = () <$ ffilter id (updated editing)
   notedAtEntry <- holdDyn True (tag (current noted) entering)
   noted <- holdDyn True $ leftmost [False <$ entering, tag (current notedAtEntry) cancel]
@@ -980,10 +1018,11 @@ layoutSwitcher unfit atFactoryNow movedNow groupsNow = divClass "layout-switcher
     , race         <$ raceClick
     ]
   (editing, finish) <- editToggle cancel
+  add    <- addMenu editing cardsNow
   magnet <- magnetToggle editing cancel
   reset  <- confirmButton resetConfirm editing (not <$> atFactoryNow)
   cancel <- confirmButton cancelConfirm editing movedNow
-  pure (active, Edit editing magnet reset finish cancel)
+  pure (active, Edit editing magnet reset finish cancel add)
   where
     resetConfirm  = Confirm "reset" "↺ Restablecer" (resetQuestion <$> groupsNow)
     cancelConfirm = Confirm "cancel" "✗ Cancelar" (constDyn "¿Descartar los cambios?")
@@ -1062,6 +1101,37 @@ clicksOutside selector = do
     away :: DOM.HTMLElement -> JSM (Maybe ())
     away t = (\hit -> if isJust hit then Nothing else Just ()) <$> DOM.closest t selector
 
+-- | «+ Widget ▾», solo visible en edición: abre la lista de 'catalog', cada uno con su
+-- título ('widgetTypeLabel'). El que no tiene hueco en @cards@ ('firstHole') va en gris con
+-- «no cabe: no hay hueco» y no se pulsa. Devuelve el tipo que se pulsa; pulsar uno, un clic
+-- fuera o salir de la edición cierran la lista.
+addMenu :: MonadWidget t m => Dynamic t Bool -> Dynamic t [WidgetConfig] -> m (Event t WidgetType)
+addMenu editing cards = elClass "span" "widget-add" $ mdo
+  (b, _) <- elDynAttr' "button" (buttonAttrs <$> editing <*> open) $ text "+ Widget ▾"
+  picked <- elDynAttr "div" (listAttrs <$> open) $ leftmost <$> mapM item catalog
+  outside <- clicksOutside ".widget-add"
+  open <- holdDyn False $ leftmost
+    [ not <$> tag (current open) (domEvent Click b)
+    , False <$ leftmost [() <$ picked, outside, () <$ ffilter not (updated editing)]
+    ]
+  pure picked
+  where
+    item t = do
+      let fits = (\ws -> isJust (firstHole ws t)) <$> cards
+      (e, _) <- elDynAttr' "button" (itemAttrs <$> fits) $ do
+        elClass "span" "widget-add__name" $ text (widgetTypeLabel t)
+        elDynAttr "span" (noteAttrs <$> fits) $ text "no cabe: no hay hueco"
+      pure (t <$ gate (current fits) (domEvent Click e))
+    buttonAttrs shown o =
+      "class" =: (if o then "switcher__btn widget-add__btn widget-add__btn--open" else "switcher__btn widget-add__btn")
+        <> "type" =: "button"
+        <> (if shown then mempty else "hidden" =: "")
+    listAttrs o = "class" =: "widget-add__list" <> (if o then mempty else "hidden" =: "")
+    itemAttrs f =
+      "type" =: "button"
+        <> (if f then "class" =: "widget-add__item" else "class" =: "widget-add__item widget-add__item--unfit" <> "disabled" =: "")
+    noteAttrs f = "class" =: "widget-add__note" <> (if f then "hidden" =: "" else mempty)
+
 -- | El interruptor del imán, solo visible en edición. Arranca encendido y recuerda
 -- cómo se dejó hasta recargar; @cancel@ lo devuelve a como estaba al entrar en la
 -- edición. Encendido queda marcado y lleva ✓.
@@ -1117,7 +1187,9 @@ editToggle cancel = mdo
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
 -- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
 -- devuelve sus cambios; las demás, 'never'. Live Timing, Pilotos y Tyre Strategy devuelven
--- además la sigla de cada pulsación para el atajo (2026-11-24 (l)); las demás, 'never'.
+-- además la sigla de cada pulsación para el atajo (2026-11-24 (l)); las demás, 'never'. Las
+-- columnas van igual: solo las usan Live Timing, Pilotos y Constructores, que devuelven sus
+-- cambios; las demás, 'never'.
 --
 -- @extras@ es lo que los grupos le ponen a la tarjeta ('Widgets.Groups.cardExtras'): los
 -- puntos, la fila bajo la cabecera y lo que destaca; lo que pide la fila se devuelve junto a
@@ -1128,19 +1200,20 @@ editToggle cancel = mdo
 renderWidget :: MonadWidget t m
              => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> (Dynamic t (Maybe SessionKey), LiveView t)
              -> Event t () -> CardControl -> Event t CardControl
+             -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
              -> CardExtras t m (Event t GroupEdit) -> WidgetConfig
-             -> m (Event t CardControl, Event t GroupEdit, Event t Text)
-renderWidget blend session live (fetched, fetchedLive) revealed control put extras wc = case widgetType wc of
-  LiveTiming       -> tapped <$> liveTimingWidget session live extras
-  LapComparison    -> (\(c, g) -> (c, g, never)) <$> comparisonWidget blend session live revealed control put extras
+             -> m (Event t CardControl, Event t GroupEdit, Event t Text, Event t (Maybe ([Text], [Text])))
+renderWidget blend session live (fetched, fetchedLive) revealed control put cols putCols extras wc = case widgetType wc of
+  LiveTiming       -> (\(g, taps, r) -> (never, g, taps, r)) <$> liveTimingWidget session live extras cols putCols
+  LapComparison    -> (\(c, g) -> (c, g, never, never)) <$> comparisonWidget blend session live revealed control put extras
   TyreStrategy     -> tapped <$> tyreStrategyWidget session live extras
-  HistoricalStats  -> tapped <$> driverStatsWidget session extras
-  ConstructorStats -> (never, never, never) <$ constructorStatsWidget session
-  RaceControlLog   -> (\g -> (never, g, never)) <$> raceControlWidget fetched fetchedLive extras
-  TrackWeather     -> (never, never, never) <$ weatherWidget fetched fetchedLive
-  Custom           -> (never, never, never) <$ placeholderWidget "Custom"
+  HistoricalStats  -> (\(g, taps, r) -> (never, g, taps, r)) <$> driverStatsWidget session extras cols putCols
+  ConstructorStats -> (\r -> (never, never, never, r)) <$> constructorStatsWidget session cols putCols
+  RaceControlLog   -> (\g -> (never, g, never, never)) <$> raceControlWidget fetched fetchedLive extras
+  TrackWeather     -> (never, never, never, never) <$ weatherWidget fetched fetchedLive
+  Custom           -> (never, never, never, never) <$ placeholderWidget "Custom"
   where
-    tapped (g, taps) = (never, g, taps)
+    tapped (g, taps) = (never, g, taps, never)
 
 -- | Widget aún no disponible: recuadro con etiqueta del tipo.
 placeholderWidget :: DomBuilder t m => T.Text -> m ()

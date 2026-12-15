@@ -22,6 +22,7 @@ module Handler.Feed.Helper
   , FeedRaceControl (..)
   , FeedStatus (..)
   , FeedWeather (..)
+  , FeedRadio (..)
   ) where
 
 import           Common.Types   (SectorMark, TyreStint)
@@ -172,6 +173,9 @@ data FeedSession = FeedSession
     -- sesión anterior hasta que el feed vacía la serie al empezar la nueva.
   , fsWeather        :: Maybe FeedWeather
     -- ^ El último tiempo que publicó el feed, __sin hora__; 'Nothing' sin el tema.
+  , fsRadio          :: [FeedRadio]
+    -- ^ Todas las radios de equipo, en el orden en que llegan; como 'fsRaceControl',
+    -- también las de la sesión anterior.
   }
   deriving (Eq, Show)
 
@@ -200,6 +204,7 @@ instance FromJSON FeedSession where
       <*> o .:? "siRaceControl"    .!= []
       <*> o .:? "siStatusSeries"   .!= []
       <*> o .:? "siWeather"
+      <*> o .:? "siRadio"          .!= []
 
 -- | Un aviso de bandera de control de carrera, tal como llega.
 --
@@ -294,6 +299,21 @@ instance FromJSON FeedStatus where
     FeedStatus
       <$> o .:? "utc"    .!= ""
       <*> o .:? "status" .!= ""
+
+-- | Una radio de equipo, tal como llega. Lo que no trae, vacío.
+data FeedRadio = FeedRadio
+  { frdUtc :: Text  -- ^ En UTC y sin zona, como 'ffUtc'.
+  , frdCar :: Text  -- ^ El número de coche.
+  , frdUrl :: Text  -- ^ La dirección del audio; vacía si el feed no dio con qué formarla.
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FeedRadio where
+  parseJSON = withObject "FeedRadio" $ \o ->
+    FeedRadio
+      <$> o .:? "utc" .!= ""
+      <*> o .:? "car" .!= ""
+      <*> o .:? "url" .!= ""
 
 -- | Una lectura del tiempo con las claves del microservicio (@air_temp@, @track_temp@,
 -- @humidity@, @pressure@, @wind_speed@, @wind_direction@, @rainfall@), las mismas en el

@@ -572,7 +572,7 @@ test.describe('el arrastre', () => {
       const top = (s: string) => c.locator(s).first().evaluate((e) => e.getBoundingClientRect().top);
       const bottom = (s: string) => c.locator(s).first().evaluate((e) => e.getBoundingClientRect().bottom);
       await c.locator('select.comparison__type').selectOption({ label: 'Telemetría comparativa' });
-      await expect(laps).toHaveCount(2);
+      await expect(laps).toHaveCount(3);
       await expect(main).not.toHaveClass(/comparison__main--first/);
       await menu.getByRole('button', { name: 'Gráficas ▾' }).click();
       await menu.getByLabel('Velocidad').uncheck();
@@ -583,7 +583,7 @@ test.describe('el arrastre', () => {
       expect(await bottom('.comparison__keys')).toBeLessThanOrEqual(await top('.comparison__lap'));
       await menu.getByLabel('Velocidad').check();
       await expect(main).not.toHaveClass(/comparison__main--first/);
-      await expect(laps).toHaveCount(2);
+      await expect(laps).toHaveCount(3);
     });
 
     test('«Restablecer» devuelve la banda y el modo a los de fábrica, y «Cancelar» a como estaban', async ({ page }) => {
@@ -854,13 +854,19 @@ test.describe('la fila de grupos', () => {
         }),
       );
     }
-    await page.setViewportSize({ width: 1280, height: 720 });
     await page.evaluate((s) => localStorage.setItem('dashboardF1.layout.race-overview', s), seeded);
     await page.goto('/?retraso=0&sesion=2026-21-FP3');
     const table = layer(page).locator('.widget--live-timing table.live-timing');
     const heads = table.locator('th.live-timing__best .live-timing__head');
     const tags = table.locator('tbody tr', { hasText: 'LEC' }).locator('td.live-timing__best .live-timing__from');
     await expect(table.locator('tbody tr', { hasText: 'LEC' }).locator('.live-timing__fig')).toHaveCount(2, { timeout: 30000 });
+    if (page.viewportSize()!.width < 1500) {
+      await expect(table).not.toHaveClass(/live-timing--side/);
+      await expect(heads.first()).toBeHidden();
+      await expect(tags).toHaveText(['P3', 'P1']);
+      await expect(tags.first()).toBeVisible();
+      return;
+    }
     await expect(table).toHaveClass(/live-timing--side/);
     await expect(heads).toHaveText(['P3', 'P1']);
     await expect(heads.first()).toBeVisible();
@@ -1176,4 +1182,38 @@ test.describe('Lap Comparison con 3 a 5 pilotos', () => {
     expect(asked.at(-1)).toBe('16,1,63,81,3');
     await expect(c.locator('.comparison__notice')).toHaveText('HAM, del grupo, no cabe: ya hay 5 curvas.');
   });
+});
+
+test('Live Timing con el feed: S1 a S3 tras Best Lap, con su color y su mejor marca; a lo ancho solo se desplaza si no cabe', async ({ page }) => {
+  await openDashboard(page);
+  await page.route('**/api/live', (route) =>
+    route.fulfill({
+      contentType: 'application/json;charset=utf-8',
+      headers: { 'X-Data-Source': 'feed', 'X-Data-Origin': 'live', 'X-Data-Fetched-At': new Date().toISOString() },
+      body: JSON.stringify(feedP3),
+    }),
+  );
+  await page.goto('/?retraso=0');
+  const card = (await show(page, 'Race Overview')).locator('.widget--live-timing');
+  const heads = card.locator('thead th');
+  await expect(heads).toContainText(['Best Lap', 'S1', 'S2', 'S3']);
+  const labels = await heads.allTextContents();
+  const best = labels.findIndex((t) => t.includes('Best Lap'));
+  expect(labels.slice(best + 1, best + 4)).toEqual(['S1', 'S2', 'S3']);
+
+  const cell = (driver: string, n: number) =>
+    card.locator('tbody tr', { hasText: driver }).locator('td.live-timing__sector').nth(n);
+  await expect(cell('NOR', 0)).toHaveClass(/live-timing__sector--fastest/);
+  await expect(cell('NOR', 0)).toHaveAttribute('title', /^Mejor: /);
+  await expect(cell('PIA', 1)).toHaveClass(/live-timing__sector--personal/);
+  await expect(cell('LEC', 2)).toHaveText('26.050');
+  await expect(cell('LEC', 2)).not.toHaveClass(/live-timing__sector--(fastest|personal|plain)/);
+
+  const scroll = await card.locator('table.live-timing').evaluate((t) => {
+    let el = t.parentElement;
+    while (el && getComputedStyle(el).overflowX !== 'auto') el = el.parentElement;
+    return el ? { wide: el.scrollWidth > el.clientWidth } : null;
+  });
+  expect(scroll).not.toBeNull();
+  expect(scroll!.wide).toBe(page.viewportSize()!.width < 1500);
 });

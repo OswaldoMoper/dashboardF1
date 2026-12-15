@@ -9,9 +9,10 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               Added (..), WithGroups (..),
                                               Curve (..), Layer (..))
 import           Common.ComparisonCard       (rowHeight)
-import           Common.FixedLayouts         (cfg, qualy, raceOverview,
-                                              strategy)
-import           Common.Layout               (slotStyle)
+import           Common.FixedLayouts         (cfg, qualy, race,
+                                              raceOverview, strategy)
+import           Common.Layout               (catalog, minHeightFor,
+                                              minWidthFor, slotStyle)
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
 import           Common.Session              (SessionCode (..), SessionKey (..),
@@ -118,6 +119,30 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
     it "otra cogida no cambia la suya" $
       D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing)
         `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing)
+
+  describe "addCard y dropCard" $ do
+    let boards = map widgets [raceOverview, qualy, strategy, race]
+    it "en Race Overview no cabe ninguna: el tablero no cambia" $
+      [ t | t <- catalog, D.addCard t (widgets raceOverview) /= widgets raceOverview ] `shouldBe` []
+
+    it "en un tablero vacío, arriba a la izquierda, con su mínimo y sin grupos" $
+      [ (wcX w, wcY w, wcW w, wcH w, widgetGroups w) | t <- catalog, w <- D.addCard t [] ]
+        `shouldBe` [ (0, 0, minWidthFor t, minHeightFor t, []) | t <- catalog ]
+
+    it "la nueva va al final, con un id que no usa ninguna, y las demás no se tocan" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest  = D.dropCard (widgetId w) ws
+            added = D.addCard (widgetType w) rest
+      , not (init added == rest && widgetId (last added) `notElem` map widgetId ws) ] `shouldBe` []
+
+    it "sacar una tarjeta de fábrica deja hueco para volver a meter su tipo" $
+      [ widgetId w | ws <- boards, w <- ws
+      , let rest = D.dropCard (widgetId w) ws
+      , length (D.addCard (widgetType w) rest) /= length ws ] `shouldBe` []
+
+    it "dropCard quita solo la de ese id" $
+      [ map widgetId (D.dropCard (widgetId w) ws) | ws <- boards, w <- ws ]
+        `shouldBe` [ [ widgetId v | v <- ws, widgetId v /= widgetId w ] | ws <- boards, w <- ws ]
 
 historicalSpec :: Spec
 historicalSpec = describe "Widgets.Historical.Helper" $ do
@@ -226,7 +251,33 @@ canvasSpec = do
       C.groupLaps p3 ["LEC"] (got (Just Sample)) `shouldBe` []
       C.groupLaps p3 ["LEC"] NotFetched `shouldBe` []
 
-  describe "shownItemsOf" $
+  describe "addedSource" $
+    it "«destacado» solo para el coche de una sigla marcada; lo demás, «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+      C.addedSource ["HAM"] (AddedCar "44" "HAM") `shouldBe` "destacado"
+      C.addedSource [] (AddedCar "44" "HAM") `shouldBe` "del grupo"
+      C.addedSource ["HAM"] (AddedLap p1 "HAM") `shouldBe` "del grupo"
+
+  describe "leftOutNotice" $
+    it "una línea por hueco que no cabe, con su origen; sin huecos, nada" $ do
+      let q  = SessionKey 2026 21 Qualifying
+          g  = WithGroups [] [] [AddedCar "44" "HAM"]
+      C.leftOutNotice (Just q) ["HAM"] g `shouldBe` ["HAM, destacado, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) [] g `shouldBe` ["HAM, del grupo, no cabe: ya hay 5 curvas."]
+      C.leftOutNotice (Just q) ["HAM"] (WithGroups [] [] []) `shouldBe` []
+
+  describe "shownItemsOf" $ do
+    it "con atajo, la sigla destacada dice «destacado» y la vuelta de otra sesión sigue «del grupo»" $ do
+      let p1 = SessionKey 2026 21 Practice1
+          q  = SessionKey 2026 21 Qualifying
+          e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
+          c  = (comparisonN 0) {lcEntries = [e "16" "LEC", e "1" "NOR", e "3" "VER"]}
+          g  = WithGroups ["16", "1", "3"] [AddedCar "3" "VER", AddedLap p1 "VER"] [AddedCar "44" "HAM"]
+          items = C.shownItemsOf (Just q) ["VER"] g [(p1, e "1" "VER")] (C.Loaded c)
+      map (\it -> (C.itKey it, C.itLegend it, C.itHead it, C.itGroup it, C.itCar it)) items
+        `shouldBe` [ ("LEC", "LEC", "LEC", False, "16"), ("NOR", "NOR", "NOR", False, "1")
+                   , ("VER", "VER, destacado", "VER", True, "3")
+                   , ("VER · 2026-21-FP1", "VER · P1, del grupo", "VER · P1", True, "") ]
     it "la tarjeta, y detrás lo de los grupos en su orden: «VER, del grupo» y «VER · P1, del grupo»" $ do
       let p1 = SessionKey 2026 21 Practice1
           q  = SessionKey 2026 21 Qualifying
@@ -243,20 +294,21 @@ canvasSpec = do
       map (C.leftOutLabel (Just q)) (AddedLap (SessionKey 2025 22 Practice1) "LEC" : wgLeftOut g) `shouldBe` ["LEC · P1 2025", "HAM"]
 
   describe "rowItems" $ do
-    it "una fila por curva: en las trazas, la referencia y el primero de los demás; en el tipo 1, todas" $ do
+    it "una fila por curva: en las trazas, los coches de la tarjeta sin los de los grupos; en el tipo 1, todas" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "HAM" True, it' "LEC · P3" True]
       [ (t, map C.itKey (C.rowItems t False items)) | t <- [minBound .. maxBound] ]
-        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR"])
-                   , (LapDeltaBars, ["LEC", "NOR"]) ]
+        `shouldBe` [ (SectorDelta, ["LEC", "NOR", "VER", "HAM", "LEC · P3"]), (TelemetryTraces, ["LEC", "NOR", "VER"])
+                   , (LapDeltaBars, ["LEC", "NOR", "VER"]) ]
       C.rowItems TelemetryTraces False [it' "LEC" False, it' "HAM" True] `shouldBe` [it' "LEC" False]
 
-    it "con una sola gráfica que no es la velocidad, todos los coches de la tarjeta, sin los de los grupos" $ do
+    it "en las trazas, las cinco de la tarjeta, con una gráfica o con varias, sin los de los grupos" $ do
       let e n d = MkComparisonEntry n d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           it' k g = C.Item k k k g "" (e "" k)
           items = [it' "LEC" False, it' "NOR" False, it' "VER" False, it' "RUS" False, it' "PIA" False, it' "HAM" True]
       map C.itKey (C.rowItems TelemetryTraces True items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
+      map C.itKey (C.rowItems TelemetryTraces False items) `shouldBe` ["LEC", "NOR", "VER", "RUS", "PIA"]
       map C.itKey (C.rowItems SectorDelta True items) `shouldBe` map C.itKey items
 
   describe "edgeNotes" $

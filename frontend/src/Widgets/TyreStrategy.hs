@@ -28,7 +28,7 @@ import           Data.Maybe                  (isJust)
 import           Data.Text                   (Text)
 import qualified Data.Text                   as T
 import           Reflex.Dom
-import           Widgets.Card                (CardExtras (..))
+import           Widgets.Card                (CardExtras (..), closeButton)
 import           Widgets.Groups              (pill)
 import           Widgets.Live                (LiveView (..), liveBadge)
 import           Widgets.Live.Helper         (indicatorOf)
@@ -46,6 +46,7 @@ tyreStrategyWidget session live extras = divClass "widget widget--tyre-strategy"
     el "h2" $ text "Tyre Strategy"
     cardBeside extras
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
   grouped <- holdUniqDyn (cardGrouped extras)

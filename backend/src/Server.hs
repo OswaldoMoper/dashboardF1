@@ -10,6 +10,7 @@ module Server where
 
 import           App                            (Env (..))
 import           Common.RaceControl             (RaceControl)
+import           Common.Radio                   (RadioMessage)
 import           Common.Session                 (CircuitRound, SeasonRace)
 import           Common.Types                   (F1TVAccount, HistoricalStat)
 import           Common.Weather                 (Weather)
@@ -72,6 +73,9 @@ type Api =
   :<|> "api" :> "race-control"
          :> QueryParam "session" Text
          :> Get '[JSON] [RaceControl]
+  :<|> "api" :> "radio"
+         :> QueryParam "session" Text
+         :> Get '[JSON] [RadioMessage]
   :<|> "api" :> "weather"
          :> QueryParam "session" Text
          :> Get '[JSON] [Weather]
@@ -107,6 +111,7 @@ server env =
     :<|> Live.liveHandler env
     :<|> Live.calendarHandler env
     :<|> Live.raceControlHandler env
+    :<|> Live.radioHandler env
     :<|> Live.weatherHandler env
     :<|> Historical.historicalHandler env
     :<|> Comparison.comparisonHandler env

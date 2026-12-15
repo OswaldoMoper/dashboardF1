@@ -13,8 +13,9 @@
 -- __Es el primer widget del repo que pinta una serie y no una tabla.__ El tipo 1 pinta
 -- los coches de 'Common.Types.LapComparison' (el primero es la referencia) con la base
 -- que elige «Δ contra»: una curva por coche que no es la base, una al frente y las
--- demás tenues, y detrás lo que suman los grupos ('Common.Comparison.curvesWith'). Las trazas y el directo pintan el par de
--- los dos primeros ('Common.Comparison.pairWith').
+-- demás tenues, y detrás lo que suman los grupos ('Common.Comparison.curvesWith'). Las trazas
+-- pintan los coches igual, sin los grupos ('Common.Comparison.curvesOf'), y su fila Δ es la
+-- del par de los dos primeros ('Common.Comparison.pairWith').
 -- Los tiempos vienen __ya formateados__ desde el microservicio (2026-07-31).
 --
 -- __El gráfico es SVG a mano, sin librería.__ El escalado vive en 'Common.Chart',
@@ -83,7 +84,8 @@ import           Common.Comparison             (Axis, Baseline (..),
                                                 chartTypeLabel, chartTypeReady,
                                                 chartTypeTraces,
                                                 chartTypesInOrder, curveKey,
-                                                curvesWith, defaultAxis,
+                                                curvesOf, curvesWith,
+                                                defaultAxis,
                                                 defaultChartType, deltaFormula,
                                                 endedNotice, keepCars,
                                                 lapButtons, lapChoiceFromKey,
@@ -141,7 +143,7 @@ import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
-import           Data.Maybe                    (catMaybes, fromMaybe, isJust,
+import           Data.Maybe                    (fromMaybe, isJust,
                                                 isNothing, listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
@@ -161,17 +163,19 @@ import qualified GHCJS.DOM.Types               as DOM (Element (..),
                                                        liftJSM, uncheckedCastTo)
 import qualified Language.Javascript.JSaddle   as JS
 import           Reflex.Dom
-import           Widgets.Card                  (CardExtras (..))
+import           Widgets.Card                  (CardExtras (..), closeButton)
 import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 Refresh (..), View (..),
                                                 canvasDrawn, carAt, driverLabel,
                                                 dueGap, edgeNotes, gridFor,
                                                 groupLaps, indexedGrid,
-                                                leftOutNotice, liveEntriesFor,
-                                                liveFor, liveInput, markedRule,
+                                                keepExceptions, leftOutNotice,
+                                                liveEntriesFor, liveFor,
+                                                liveInput, markedRule,
                                                 noLapNote, notRunOf, positionOf,
                                                 refreshOf, rowHeightNow,
                                                 rowItems, seriesOf,
+                                                setException,
                                                 shownComparison, shownGap,
                                                 shownItemsOf, shownState, step)
 import           Widgets.Live                  (LiveView (..), liveBadge)
@@ -237,6 +241,7 @@ comparisonWidget blend session live revealed start put extras = mdo
         tc <- traceControls t (ccCharts start) (ccCharts <$> put)
         elDynAttr "span" (badgeAttrs <$> (liveFor <$> liveCard <*> t)) $
           liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+        closeButton
         s  <- swapButton (clStacked <$> layout)
         pure (s, t, tc, rc)
       underOut <- cardUnder extras
@@ -256,8 +261,8 @@ comparisonWidget blend session live revealed start put extras = mdo
               pure (r', p)
             clicks <- divClass "comparison__plot" $
               switchHold never =<< dyn
-                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> outLines))
-                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> outLines))
+                ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> curveOut))
+                           (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> pure []))
                     <$> ((\c s -> RowMode c s band) <$> chosen <*> shown) <*> layout
                     <*> (otherSide <$> side) <*> v <*> liveEntries <*> otherLaps <*> blend <*> st )
             pure (r, clicks)
@@ -266,7 +271,7 @@ comparisonWidget blend session live revealed start put extras = mdo
           pure (inside, lg)
       band    <- foldDyn ($) (ccBand start) (leftmost [const . ccBand <$> put, not <$ rowClicks])
       front   <- holdDyn Nothing (Just <$> frontPick)
-      cars    <- holdUniqDyn (firstTwo <$> chosenCars)
+      cars    <- holdUniqDyn (take maxCars <$> chosenCars)
       shortcut <- holdUniqDyn ((\h g -> filter (`notElem` g) h) <$> cardHighlight extras <*> cardGrouped extras)
       -- El atajo suma como un grupo más, detrás de los grupos de la tarjeta (2026-11-24 (l)).
       groupPicks <- holdUniqDyn ((\ps m -> ps <> [GroupPick m Nothing | not (null m)]) <$> cardPicks extras <*> shortcut)
@@ -277,10 +282,11 @@ comparisonWidget blend session live revealed start put extras = mdo
       wanted  <- holdUniqDyn ((\t n -> if chartTypeTraces t then n else 0) <$> ty <*> samples)
       drivers <- holdDyn Nothing (leftmost [Nothing <$ newSession, Just <$> leftmost [carsAsk, livePicked]])
       let groupsNow = withGroups <$> grid <*> chosenCars <*> groupPicks
-          -- Las vueltas de otras sesiones, solo con FastF1: el directo sigue con dos.
+          -- Las vueltas de otras sesiones, solo con FastF1.
           otherLaps = (\l ls -> if isJust l then [] else ls) <$> liveEntries <*> fastLaps
           shownItems = shownItemsOf <$> viewed <*> shortcut <*> groupsNow <*> otherLaps <*> st
           outLines   = leftOutNotice <$> viewed <*> shortcut <*> groupsNow
+          curveOut   = (\vw o -> if chartTypeTraces (vType vw) then [] else o) <$> v <*> outLines
           lapRows    = rowItems <$> ty <*> (isJust <$> chartFirst) <*> shownItems
           askFor    = driversListParam . wgCars
           offline   = isNothing <$> current liveData
@@ -310,16 +316,16 @@ comparisonWidget blend session live revealed start put extras = mdo
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
           marked       = markedRule <$> shownSession <*> rule
-          picks        = lapPicks <$> shownSession <*> rule <*> ((\(a, b) -> [a, b]) <$> excs)
+          picks        = lapPicks <$> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)
-      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> (pairList <$> cars) <*> rule <*> (pairExc <$> excs))
+      liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
-      excs        <- foldDyn ($) (Nothing, Nothing) $ leftmost
-                       [ const (Nothing, Nothing) <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
-                       , attachWith clearChanged (current cars) (updated cars)
-                       , attachWith setPick (current marked) pickE
+      excs        <- foldDyn ($) [] $ leftmost
+                       [ const [] <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
+                       , attachWith keepExceptions (current cars) (updated cars)
+                       , attachWith setException (current marked) pickE
                        ]
       resp    <- stillFor (current session) <$> fetchJsonSourcedWith request
       let fast = fmap srcValue <$> resp
@@ -363,21 +369,13 @@ comparisonWidget blend session live revealed start put extras = mdo
   pure (updated (control <$> side <*> band <*> chosen <*> rule <*> shownCharts), out)
   where
     control s b m l cs = CardControl {ccSide = s, ccBand = b, ccMode = m, ccLap = l, ccCharts = cs}
-    -- El directo sigue con dos: la referencia y el primero de los demás.
-    firstTwo cs = (listToMaybe cs, listToMaybe (drop 1 cs))
+    -- Una excepción por coche elegido: las que faltan, la regla.
+    onePerCar cs es = take (length cs) (es ++ repeat Nothing)
     controlState :: MonadWidget t m => Maybe [LiveEntry] -> [LapPick] -> [Item] -> CState -> m (Event t (Int, LapChoice))
     controlState les ps items (Loaded _) = lapHeader les ps items
     controlState _ _ _ _                 = pure never
     got (Got x) = Just x
     got _       = Nothing
-    pairList (r, o) = catMaybes [r, o]
-    pairExc (a, b)  = [a, b]
-    -- Un piloto que cambia pierde su excepción.
-    clearChanged (r0, o0) (r1, o1) (a, b) = (if r0 == r1 then a else Nothing, if o0 == o1 then b else Nothing)
-    -- La que coincide con la regla no es excepción.
-    setPick r (i, c) (a, b) =
-      let e = if c == r then Nothing else Just c
-       in if i == 0 then (e, b) else (a, e)
 
 -- | La vuelta de los pilotos de cada sesión que suman los grupos, una petición por sesión y
 -- por siglas ('Common.Comparison.addedLaps'), en cuanto se monta; da las que llegan
@@ -451,7 +449,8 @@ browserZone = round <$> DOM.liftJSM (JS.eval ("new Date().getTimezoneOffset()" :
 -- | El aviso de la cuenta o de la procedencia, arriba del lienzo ('Common.Account.cardNotice'),
 -- y debajo, en el mismo recuadro, una línea por cada piloto que no cabe
 -- ('Widgets.Comparison.Helper.leftOutNotice', 2026-11-25 (l)) y la del archivo cortado
--- ('Common.Account.cutNotice'). Sin ninguna, nada.
+-- ('Common.Account.cutNotice'). Sin ninguna, nada. La línea del que no cabe, solo con
+-- curvas (no con trazas, carga, error ni referencia sin vuelta).
 noticeView :: MonadWidget t m => Maybe Notice -> Maybe Text -> [Text] -> m ()
 noticeView Nothing Nothing [] = blank
 noticeView notice cut out =
@@ -505,7 +504,7 @@ overlayFor _ Nothing r s            = banner (r, s)
 --
 -- En los tipos con trazas, debajo va siempre el aviso de su eje
 -- ('Common.Comparison.axisNotice', 2026-09-30 (a)). Devuelve también las siglas de
--- la curva que se pulsa en la leyenda del tipo 1, la que va al frente ('Common.Comparison.curveKey').
+-- la curva que se pulsa en la leyenda, la que va al frente ('Common.Comparison.curveKey').
 legendRow
   :: MonadWidget t m
   => Dynamic t Blend -> Dynamic t ChartType -> Dynamic t Axis -> Dynamic t Bool -> Dynamic t (Maybe Text)
@@ -525,7 +524,7 @@ legendRow blend ty axis notRun front rows st = do
     attrs (Loaded _) = "class" =: "comparison__legend"
     attrs _          = ("class" =: "comparison__legend") <> ("hidden" =: "")
     legendState bl t b f (items, laps) (Loaded c)
-      | chartTypeTraces t = never <$ traceLegend bl b c
+      | chartTypeTraces t = traceLegend bl b f c
       | otherwise         = legend bl b f items laps c
     legendState _ _ _ _ _ _ = pure never
     note t a False (Loaded _)
@@ -1056,13 +1055,14 @@ plotView overlay instead rm l axis v les laps b (Loaded c)
     curves = [cv | cv <- curvesWith (vBase v) (vFront v) c laps, cvLayer cv /= Behind, not (null (cvDelta cv))]
     values = axisValues curves
 
--- | Las trazas de los dos primeros coches: los canales del tipo
--- ('Common.Traces.traceChannels') en el eje elegido, con las fronteras de cada coche
--- si van y, debajo, la fila Δ en las fronteras de la referencia. Cada coche con la pareja
--- de su piloto y la mezcla @b@ ('inkedCurve'), al 'traceOpacity' para que donde coinciden se vean
--- los dos, encima la referencia; quien no está en la
--- tabla, con su color de siempre: rojo la referencia, blanco el otro. Un coche sin traza
--- —sin vuelta, o el dummy— no se pinta, y sin ninguna quedan los canales vacíos.
+-- | Las trazas de todos los coches de la comparación: los canales del tipo
+-- ('Common.Traces.traceChannels') en el eje elegido, con las fronteras de la base y del
+-- coche al frente si van y, debajo, la fila Δ del par en las fronteras de la referencia.
+-- Se pintan en el orden de 'Common.Comparison.curvesOf': los tenues ('faintCurve'), la
+-- base y encima el del frente, estos dos enteros con la pareja de su piloto y la mezcla
+-- @b@ ('inkedCurve'), al 'traceOpacity'. Quien no está en la tabla, con su color de
+-- siempre: roja la base, blancos los demás. Un coche sin traza —sin vuelta, o el dummy— no
+-- se pinta, y sin ninguna quedan los canales vacíos.
 --
 -- El lienzo va en trozos ('Common.Traces.traceLayout'): cada fila es un @\<svg\>@ que
 -- pinta en px su franja del dibujo entero ('pxSvg'), y las fronteras van en otro encima
@@ -1072,10 +1072,13 @@ plotView overlay instead rm l axis v les laps b (Loaded c)
 tracesView
   :: MonadWidget t m => m () -> RowMode t -> View -> Blend -> LapComparison -> m (Event t ())
 tracesView overlay rm v b c = case lcEntries c of
-  ref : other : _ -> do
-    let axis  = vAxis v
-        cars  = [(other, inksOr traceOtherColor (ceDriver other)), (ref, inksOr traceRefColor (ceDriver ref))]
-        xMax  = maximum [axisEnd axis ref e | e <- [ref, other]]
+  ref : _ : _ -> do
+    let axis    = vAxis v
+        curves  = [(cv, traceInks cv) | cv <- curvesOf (vBase v) (vFront v) c]
+        entries = map (cvEntry . fst) curves
+        -- El del frente y la base, en ese orden: los de las fronteras.
+        cars    = [(cvEntry cv, ink) | (cv, ink) <- reverse curves, cvLayer cv /= Faint]
+        xMax    = maximum [axisEnd axis ref e | e <- entries]
         delta = seriesOf (vBase v) c
         cells = case boundaryXs axis ref of
           Just xs | not (null delta) -> frontierCellsAt (map (xPercent xMax) xs) delta
@@ -1084,14 +1087,14 @@ tracesView overlay rm v b c = case lcEntries c of
       piece (tlTop layout) blank
       elAttr "div" (Map.fromList [("class", "comparison__traces-span"), ("style", pieceFlex (spanPiece (tlSpan layout)))]) $ do
         forM_ (tlSpan layout) $ \p -> piece p $ forM_ (tpChannel p) $ \ch -> do
-          let range@(lo, hi) = channelRange ch [ref, other]
+          let range@(lo, hi) = channelRange ch entries
               vb = (0, channelTop rows ch, tracesWidth, channelHeight rows ch)
           pxSvg (traceRowAttrs ch) $ \box -> do
             let toBox = toPixels vb box
             forM_ [lo, hi] $ \y -> svgEl "line" (traceGridAttrs (fst box) (snd (toBox (0, rowY ch range y)))) blank
-            forM_ cars $ \(e, ink) ->
-              svgEl "g" (Map.singleton "opacity" traceOpacity) $
-                inkedCurve b ink (map toBox (traceVertices rows ch range xMax (traceXs axis ref e) (ceTrace e)))
+            forM_ curves $ \(cv, ink) ->
+              let e = cvEntry cv
+               in traceCurve b ink cv (map toBox (traceVertices rows ch range xMax (traceXs axis ref e) (ceTrace e)))
           traceLabel "left: 0; top: -13px" (channelCaption ch range)
         when (vFrontiers v) $
           svgEl "svg" (traceFrontiersAttrs rows) $
@@ -1127,6 +1130,18 @@ tracesView overlay rm v b c = case lcEntries c of
 traceRefColor, traceOtherColor :: Text
 traceRefColor   = "#e10600"
 traceOtherColor = "#e7e9ee"
+
+-- | La pareja de una curva de las trazas: la de su piloto o, si no está en la tabla, roja la
+-- base y blanca cualquier otra.
+traceInks :: Curve -> Inks
+traceInks cv = inksOr (if cvLayer cv == Behind then traceRefColor else traceOtherColor) (ceDriver (cvEntry cv))
+
+-- | Una curva de las trazas según su capa: la tenue con 'faintCurve'; la base y la del
+-- frente, enteras al 'traceOpacity'.
+traceCurve :: MonadWidget t m => Blend -> Inks -> Curve -> [Point] -> m ()
+traceCurve b ink cv
+  | cvLayer cv == Faint = faintCurve b ink
+  | otherwise           = svgEl "g" (Map.singleton "opacity" traceOpacity) . inkedCurve b ink
 
 -- | El @\<svg\>@ de la fila de un canal, que llena su trozo.
 traceRowAttrs :: Channel -> Map Text Text
@@ -1474,19 +1489,34 @@ legend bl b front items laps c = case curvesWith b front c laps of
         , ("title", "Pulsa para llevarla al frente")
         ]
 
--- | La leyenda de las trazas: la pareja de cada coche y qué resta la fila Δ
--- (@«Δ = NOR − LEC»@, el otro menos la base). Sin la Δ, solo las parejas; con el aviso
--- de la referencia sin vuelta, nada.
-traceLegend :: MonadWidget t m => Blend -> Baseline -> LapComparison -> m ()
-traceLegend bl b c = case (lcEntries c, pairWith b c) of
-  (ref : other : _, Just p) | Nothing <- missingReference b c -> do
-    keySwatch bl (inksOr traceRefColor (ceDriver ref))
-    text (" " <> ceDriver ref <> " (referencia)")
-    keySwatch bl (inksOr traceOtherColor (ceDriver other))
-    text (" " <> ceDriver other)
+-- | La leyenda de las trazas: cada coche, en el orden de la comparación, con su muestra
+-- como se pinta ('curveSwatch'), la base con su papel, y qué resta la fila Δ
+-- (@«Δ = NOR − LEC»@, el otro del par menos la base). Cada coche que no es la base se
+-- pulsa para llevarlo al frente, y eso es lo que devuelve: sus siglas. Sin la Δ, solo los
+-- coches; con el aviso de la referencia sin vuelta, nada.
+traceLegend :: MonadWidget t m => Blend -> Baseline -> Maybe Text -> LapComparison -> m (Event t Text)
+traceLegend bl b front c = case (curvesOf b front c, pairWith b c) of
+  (cvs@(_ : _ : _), Just p) | Nothing <- missingReference b c -> do
+    picks <- forM [cv | e <- lcEntries c, cv <- take 1 (filter ((== e) . cvEntry) cvs)] $ \cv -> do
+      let ink = traceInks cv
+          key = ceDriver (cvEntry cv)
+      if cvLayer cv == Behind
+        then never <$ (keySwatch bl ink >> text (" " <> key <> " (" <> baselineRole b <> ")"))
+        else do
+          (e, _) <- elAttr' "span" (keyAttrs (cvLayer cv == Front)) $ do
+            curveSwatch bl ink cv
+            text (" " <> key)
+          pure (key <$ domEvent Click e)
     unless (null (pairDelta p)) $
       elClass "span" "comparison__formula" $ text ("Δ = " <> deltaFormula p)
-  _ -> blank
+    pure (leftmost picks)
+  _ -> pure never
+  where
+    keyAttrs isFront =
+      Map.fromList
+        [ ("class", "comparison__key-curve" <> if isFront then " comparison__key-curve--front" else "")
+        , ("title", "Pulsa para llevarla al frente")
+        ]
 
 -- | Elemento en el namespace de SVG.
 --

@@ -22,11 +22,10 @@
 module Widgets.LiveTiming where
 
 import           Client                    (decodeXhr, getReq)
-import           Common.Columns            (LiveColumn (..), canClose,
+import           Common.Columns            (LiveColumn (..), SectorColour,
                                             liveColumnClass, liveColumnLabel,
-                                            menuColumns, moveTo,
-                                            shownColumns, stepDown, stepUp,
-                                            toggleColumn)
+                                            sectorCell, sectorClass,
+                                            shownColumns)
 import           Common.Group              (bestPerSession, fromTag)
 import           Common.Highlight          (shortcutClickable)
 import           Common.Pilots             (highlightEdge, highlightFill)
@@ -39,31 +38,19 @@ import           Common.Types              (DriverStatus (..), LiveTable (..),
                                             lapSeconds, statusLabel)
 import           Control.Monad             (forM, forM_, when)
 import           Control.Monad.IO.Class    (liftIO)
-import           Data.List                 (elemIndex, zip4)
+import           Data.List                 (zip4)
 import           Data.Map                  (Map)
 import qualified Data.Map                  as Map
-import           Data.Maybe                (fromMaybe, isJust, isNothing)
+import           Data.Maybe                (fromMaybe, isJust, listToMaybe)
 import           Data.Set                  (Set)
-import qualified Data.Set                  as Set
 import           Data.Text                 (Text)
 import qualified Data.Text                 as T
-import qualified GHCJS.DOM                 as DOM (currentWindowUnchecked)
-import qualified GHCJS.DOM.DOMRectReadOnly as DOM (getBottom, getLeft, getTop,
-                                                   getWidth)
-import qualified GHCJS.DOM.Element         as DOM (getBoundingClientRect)
-import qualified GHCJS.DOM.EventM          as DOM (event, mouseClientXY, on,
-                                                   preventDefault)
-import qualified GHCJS.DOM.GlobalEventHandlers as DOM (keyDown, mouseDown,
-                                                       mouseMove, mouseUp)
-import qualified GHCJS.DOM.KeyboardEvent   as Key (getKey)
-import qualified GHCJS.DOM.MouseEvent      as Mouse (getButton)
-import qualified GHCJS.DOM.Types           as DOM (Element (..),
-                                                   HTMLElement (..),
-                                                   MouseEvent (..), liftJSM,
-                                                   uncheckedCastTo)
+import qualified GHCJS.DOM.Types           as DOM (Element (..), liftJSM)
 import qualified Language.Javascript.JSaddle as JS
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..), tableRowsStyle)
+import           Widgets.Card              (CardExtras (..), closeButton,
+                                            tableRowsStyle)
+import           Widgets.Columns           (tableColumns)
 import           Widgets.Live              (LiveView (..), liveBadge)
 import           Widgets.Live.Helper       (indicatorOf, sessionOf)
 import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
@@ -77,17 +64,25 @@ import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
 -- no una debajo de otra. Devuelve también la sigla de cada pulsación en la celda del piloto
 -- (2026-11-24 (l)); la celda lleva cursor de mano solo si pulsarla cambia algo
 -- ('Common.Highlight.shortcutClickable').
-liveTimingWidget :: MonadWidget t m => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a -> m (a, Event t Text)
-liveTimingWidget session live extras = divClass "widget widget--live-timing" $ do
+--
+-- Las columnas de «Columnas ▾» empiezan en @start@ y cada @put@ las sustituye, las dos en la
+-- forma de 'Common.Columns.liveColumnsToSaved' ('Nothing', las de fábrica); devuelve cada
+-- cambio en esa misma forma, también los que llegan por @put@ ('Widgets.Columns.tableColumns').
+liveTimingWidget :: MonadWidget t m
+                 => Dynamic t (Maybe SessionKey) -> LiveView t -> CardExtras t m a
+                 -> Maybe ([Text], [Text]) -> Event t (Maybe ([Text], [Text]))
+                 -> m (a, Event t Text, Event t (Maybe ([Text], [Text])))
+liveTimingWidget session live extras start put = divClass "widget widget--live-timing" $ do
   cutOff <- holdUniqDyn ((cutOffLabel =<<) . sessionOf <$> lvPoll live)
   state <- holdUniqDyn (liveViewOf <$> (isJust <$> session) <*> lvDelay live <*> lvWait live <*> lvPoll live)
-  chosen <- divClass "widget__head" $ do
+  (chosen, changes) <- divClass "widget__head" $ do
     el "h2" $ do
       text "Live Timing"
       elClass "span" "live-timing__cutoff" $ dynText (fromMaybe "" <$> cutOff)
     cardBeside extras
-    c <- columnsMenu (hasTable <$> state)
+    c <- tableColumns (hasTable <$> state) start put
     liveBadge (lvDelay live) (indicatorOf <$> (isJust <$> session) <*> lvPoll live)
+    closeButton
     pure c
   out <- cardUnder extras
   marked <- holdUniqDyn (cardHighlight extras)
@@ -100,7 +95,7 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
       changed <- watchBox (_element_raw box)
       fits    <- performEvent (DOM.liftJSM (sideFits (_element_raw box)) <$ changed)
       side    <- holdUniqDyn =<< holdDyn False fits
-  pure (out, taps)
+  pure (out, taps, changes)
   where
     -- Las filas de la tabla: la cabecera, las de los pilotos y las rayas con texto.
     boxAttrs (Loaded rows breaks _) =
@@ -157,7 +152,8 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
         _ -> blank
       elAttr "tr" ("class" =: rowClass r brk <> lit highlightFill) $
         fmap leftmost $ forM (zip [0 :: Int ..] cols) $ \(i, c) -> do
-          (cell, _) <- elAttr' "td" ("class" =: tapClass c (cellClass c (if isJust from then (False, False) else marks))
+          (cell, _) <- elAttr' "td" ("class" =: tapClass c (cellClass c (if isJust from then (False, False) else marks) r)
+                                      <> sectorTitle c r
                                       <> (if i == 0 then lit highlightEdge else mempty)) $
             case (c, from) of
               (ColBestLap, Just (viewed, tables)) -> bestCell viewed tables marks r
@@ -204,18 +200,40 @@ liveTimingWidget session live extras = divClass "widget widget--live-timing" $ d
     cellText ColInterval _ = ltInterval
     cellText ColLastLap _  = ltLastLap
     cellText ColBestLap _  = ltBestLap
+    cellText ColS1 _       = fst . sectorAt 0
+    cellText ColS2 _       = fst . sectorAt 1
+    cellText ColS3 _       = fst . sectorAt 2
     cellText ColState over = \r ->
       if over && ltStatus r == Running then ">107 %" else statusLabel (ltStatus r)
 
     -- La más rápida de la sesión, en negrita; la de la parte en curso, en morado
-    -- ('Common.Types.bestLapMarks').
-    cellClass :: LiveColumn -> (Bool, Bool) -> Text
-    cellClass ColBestLap (session, part) =
+    -- ('Common.Types.bestLapMarks'); un sector, con el modificador de su color
+    -- ('Common.Columns.sectorClass').
+    cellClass :: LiveColumn -> (Bool, Bool) -> LiveTimingRow -> Text
+    cellClass ColBestLap (session, part) _ =
       T.unwords $
         [liveColumnClass ColBestLap]
           <> ["live-timing__best--session" | session]
           <> ["live-timing__best--part" | part]
-    cellClass c _ = liveColumnClass c
+    cellClass c _ r = case sectorIndex c of
+      Just n  -> T.unwords (filter (not . T.null) [liveColumnClass c, sectorClass (snd (sectorAt n r))])
+      Nothing -> liveColumnClass c
+
+    -- La mejor marca del piloto en el sector, como @title@; nada si no la hay.
+    sectorTitle :: LiveColumn -> LiveTimingRow -> Map Text Text
+    sectorTitle c r = case sectorIndex c >>= \n -> listToMaybe (drop n (ltSectorBests r)) of
+      Just best | not (T.null best) -> "title" =: ("Mejor: " <> best)
+      _                             -> mempty
+
+    -- El sector @n@ (desde 0) de la fila; sin marca, «-» sin color.
+    sectorAt :: Int -> LiveTimingRow -> (Text, Maybe SectorColour)
+    sectorAt n = maybe ("-", Nothing) sectorCell . listToMaybe . drop n . ltSectorMarks
+
+    sectorIndex :: LiveColumn -> Maybe Int
+    sectorIndex ColS1 = Just 0
+    sectorIndex ColS2 = Just 1
+    sectorIndex ColS3 = Just 2
+    sectorIndex _     = Nothing
 
     -- Modificador solo cuando hay algo que señalar: 16 de las 22 filas de una
     -- carrera son 'Running', y emitir un modificador que no modifica nada
@@ -279,177 +297,3 @@ watchBox box = do
       \ new ResizeObserver(function () { cb(); }).observe(b);\
       \ new MutationObserver(function (ms) { if (ms.some(function (m) { return [].some.call(m.addedNodes, real)\
       \ || [].some.call(m.removedNodes, real); })) cb(); }).observe(b, { childList: true }); })"
-
--- | «Columnas ▾»: un botón en el título que abre, flotando encima de la tabla, una
--- línea por columna que se puede cerrar ('Common.Columns.menuColumns'), y devuelve el
--- orden de esas columnas y las cerradas. Se cierra con el botón o pulsando fuera:
--- mientras está abierto, una capa transparente fija cubre la página y pulsarla lo
--- cierra (2026-10-02).
---
--- Cada línea lleva ⠿ delante de la casilla (2026-11-25 (m)). Arrastrar desde ⠿ la
--- lleva levantada con el puntero, deja su sitio tenue y una raya donde caerá; al soltar
--- va ahí ('Common.Columns.moveTo'). Con el foco en ⠿, ↑ y ↓ la mueven
--- ('Common.Columns.stepUp', 'Common.Columns.stepDown'). Las líneas no se vuelven a crear
--- al moverse (las coloca @order@ de CSS): el foco y las casillas siguen en la suya.
---
--- Una casilla se apaga cuando cerrarla dejaría sin ninguna de las que cuentan
--- ('Common.Columns.canClose'). Ni el orden ni lo cerrado se recuerdan al recargar.
---
--- Con @shown@ falso ocupa su sitio sin verse, para que la cabecera no salte, y se cierra
--- si estaba abierto.
-columnsMenu :: MonadWidget t m => Dynamic t Bool -> m (Dynamic t ([LiveColumn], Set LiveColumn))
-columnsMenu shown = elDynClass "div" (wrapClass <$> shown) $ mdo
-  (btn, _) <- elAttr' "button" ("type" =: "button" <> "class" =: "live-timing__columns-btn") $
-    text "Columnas ▾"
-  backdrop <- dyn (layer <$> open)
-  outside  <- switchHold never backdrop
-  open     <- foldDyn ($) False $
-    leftmost [not <$ domEvent Click btn, const False <$ outside, const False <$ ffilter not (updated shown)]
-  (panel, ls) <- elDynAttr' "div" (panelAttrs <$> open) $ do
-    ls' <- mapM (columnLine order held closed) menuColumns
-    elDynAttr "div" (markAttrs <$> held) blank
-    lifted <- holdUniqDyn ((,) <$> (fmap heldCol <$> held) <*> closed)
-    elDynAttr "div" (liftedAttrs <$> held) $ dyn_ (liftedBody <$> lifted)
-    pure ls'
-  let rows = Map.fromList (zip menuColumns [e | (e, _, _, _) <- ls])
-  closed  <- foldDyn (\(c, on) -> toggleColumn c on) Set.empty (leftmost [t | (_, t, _, _) <- ls])
-  starts  <- performEvent $
-    attachWith (\o p -> DOM.liftJSM (measureHeld (_element_raw panel) rows o p)) (current order)
-      (leftmost [p | (_, _, p, _) <- ls])
-  holding <- holdUniqDyn (isJust <$> held)
-  hand    <- switchHold never =<< dyn (windowHand <$> holding)
-  let dropped = ffilter isNothing hand
-  held    <- foldDyn ($) Nothing $ leftmost
-    [ const . Just <$> starts
-    , (\y -> fmap (\h -> h { heldY = y })) <$> fmapMaybe id hand
-    , const Nothing <$ dropped
-    ]
-  order   <- foldDyn ($) menuColumns $ leftmost
-    [ attachWithMaybe (\h _ -> (\x -> moveTo (heldCol x) (dropIndex x)) <$> h) (current held) dropped
-    , leftmost [s | (_, _, _, s) <- ls]
-    ]
-  pure ((,) <$> order <*> closed)
-  where
-    wrapClass True  = "live-timing__columns"
-    wrapClass False = "live-timing__columns live-timing__columns--hidden"
-    layer True = do
-      (e, _) <- elClass' "div" "live-timing__backdrop" blank
-      pure (domEvent Click e)
-    layer False = pure never
-    panelAttrs True  = "class" =: "live-timing__columns-panel"
-    panelAttrs False = "class" =: "live-timing__columns-panel" <> "hidden" =: ""
-    markAttrs Nothing  = "class" =: "live-timing__drop" <> "hidden" =: ""
-    markAttrs (Just h) = "class" =: "live-timing__drop"
-      <> "style" =: ("top: " <> px (markAt h - fst (heldPanel h) - 1))
-    liftedAttrs Nothing  = "class" =: "live-timing__lifted" <> "hidden" =: ""
-    liftedAttrs (Just h) =
-      let (pTop, pLeft) = heldPanel h
-          (l, w)        = heldLine h
-       in "class" =: "live-timing__lifted"
-            <> "style" =: ("top: " <> px (heldY h - heldGrab h - pTop) <> "; left: " <> px (l - pLeft + 8)
-                           <> "; width: " <> px w)
-    liftedBody (Just c, closedNow) = do
-      elClass "span" "live-timing__grip" (text "⠿")
-      elClass "span" "live-timing__column-label" $ do
-        elAttr "input" ("type" =: "checkbox" <> "tabindex" =: "-1"
-                        <> if Set.member c closedNow then mempty else "checked" =: "") blank
-        text (liveColumnLabel c)
-    liftedBody (Nothing, _) = blank
-    px v = T.pack (show (round v :: Int)) <> "px"
-
--- | Una línea de «Columnas ▾»: ⠿ y la casilla, colocada según @order@. Devuelve la línea,
--- cada cambio de su casilla, cada vez que se coge su ⠿ con el botón izquierdo (con la
--- altura del puntero en px de la ventana) y cada movimiento con ↑ o ↓ desde ⠿.
-columnLine :: MonadWidget t m
-           => Dynamic t [LiveColumn] -> Dynamic t (Maybe Held) -> Dynamic t (Set LiveColumn) -> LiveColumn
-           -> m (DOM.Element, Event t (LiveColumn, Bool), Event t (LiveColumn, Double), Event t ([LiveColumn] -> [LiveColumn]))
-columnLine order held closed c = do
-  (e, (grip, ticks)) <- elDynAttr' "div" (attrs <$> order <*> held) $ do
-    (g, _) <- elAttr' "span" ("class" =: "live-timing__grip" <> "tabindex" =: "0") $ text "⠿"
-    t <- elClass "label" "live-timing__column-label" $ do
-      input <- inputElement $
-        def
-          & inputElementConfig_initialChecked .~ True
-          & initialAttributes .~ ("type" =: "checkbox")
-          & inputElementConfig_elementConfig . elementConfig_modifyAttributes
-              .~ (disabledFor <$> updated closed)
-      text (liveColumnLabel c)
-      pure ((,) c <$> _inputElement_checkedChange input)
-    pure (g, t)
-  let gripEl = DOM.uncheckedCastTo DOM.HTMLElement (_element_raw grip)
-  press <- fmapMaybe id <$> wrapDomEvent gripEl (`DOM.on` DOM.mouseDown) grab
-  step  <- fmapMaybe id <$> wrapDomEvent gripEl (`DOM.on` DOM.keyDown) arrow
-  pure (_element_raw e, ticks, (,) c <$> press, step)
-  where
-    attrs o h =
-      "class" =: ("live-timing__column" <> if (heldCol <$> h) == Just c then " live-timing__column--held" else "")
-        <> "style" =: ("order: " <> T.pack (show (fromMaybe 0 (elemIndex c o))))
-    disabledFor closedNow =
-      "disabled" =: if Set.notMember c closedNow && not (canClose closedNow c) then Just "disabled" else Nothing
-    grab = do
-      which <- Mouse.getButton =<< DOM.event
-      if which /= 0
-        then pure Nothing
-        else do
-          DOM.preventDefault
-          (_, y) <- DOM.mouseClientXY
-          pure (Just (fromIntegral y))
-    arrow = do
-      k <- Key.getKey =<< DOM.event
-      case (k :: Text) of
-        "ArrowUp"   -> Just (stepUp c) <$ DOM.preventDefault
-        "ArrowDown" -> Just (stepDown c) <$ DOM.preventDefault
-        _           -> pure Nothing
-
--- | La línea de «Columnas ▾» que se lleva, en px de la ventana.
-data Held = Held
-  { heldCol    :: LiveColumn
-  , heldGrab   :: Double             -- ^ del borde de arriba de la línea al puntero, al cogerla
-  , heldPanel  :: (Double, Double)   -- ^ arriba e izquierda del panel
-  , heldLine   :: (Double, Double)   -- ^ izquierda y ancho de la línea
-  , heldOthers :: [(Double, Double)] -- ^ arriba y abajo de las demás líneas, en el orden del menú
-  , heldY      :: Double             -- ^ el puntero
-  }
-
--- | Mide el panel y sus líneas al coger la de @c@ con el puntero a la altura @y@.
-measureHeld :: DOM.Element -> Map LiveColumn DOM.Element -> [LiveColumn] -> (LiveColumn, Double) -> JS.JSM Held
-measureHeld panel rows order (c, y) = do
-  p     <- DOM.getBoundingClientRect panel
-  pTop  <- DOM.getTop p
-  pLeft <- DOM.getLeft p
-  spans <- forM [(o, e) | o <- order, Just e <- [Map.lookup o rows]] $ \(o, e) -> do
-    r <- DOM.getBoundingClientRect e
-    t <- DOM.getTop r
-    b <- DOM.getBottom r
-    l <- DOM.getLeft r
-    w <- DOM.getWidth r
-    pure (o, (t, b), (l, w))
-  let (top, line) = case [(t, lw) | (o, (t, _), lw) <- spans, o == c] of
-        hit : _ -> hit
-        []      -> (y, (pLeft, 0))
-  pure Held { heldCol = c, heldGrab = y - top, heldPanel = (pTop, pLeft), heldLine = line
-            , heldOthers = [tb | (o, tb, _) <- spans, o /= c], heldY = y }
-
--- | Dónde cae la línea que se lleva: cuántas de las demás tienen su mitad por encima
--- del puntero (la posición de 'Common.Columns.moveTo').
-dropIndex :: Held -> Int
-dropIndex h = length (filter (\(t, b) -> (t + b) / 2 < heldY h) (heldOthers h))
-
--- | La altura de la raya de 'dropIndex': en mitad del hueco entre dos líneas, o junto a
--- la primera o la última.
-markAt :: Held -> Double
-markAt h = case splitAt (dropIndex h) (heldOthers h) of
-  ([], (t, _) : _)          -> t - 2
-  (as@(_ : _), [])          -> snd (last as) + 2
-  (as@(_ : _), (t, _) : _)  -> (snd (last as) + t) / 2
-  ([], [])                  -> heldY h
-
--- | Con @True@, la altura del puntero en px de la ventana cada vez que se mueve y
--- 'Nothing' al soltar el botón, también fuera de la página; con @False@, nada.
-windowHand :: MonadWidget t m => Bool -> m (Event t (Maybe Double))
-windowHand False = pure never
-windowHand True = do
-  win   <- DOM.liftJSM DOM.currentWindowUnchecked
-  moves <- wrapDomEvent win (`DOM.on` DOM.mouseMove) (Just . fromIntegral . snd <$> DOM.mouseClientXY)
-  ups   <- wrapDomEvent win (`DOM.on` DOM.mouseUp) (pure Nothing)
-  pure (leftmost [moves, ups])
