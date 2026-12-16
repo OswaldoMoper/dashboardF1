@@ -44,7 +44,6 @@
 module Handler.Live.Context where
 
 import           App                         (Env (..), FeedWindow (..),
-                                              PastPending (..),
                                               ScheduledSession (..),
                                               WeatherHistory (..))
 import           Common.Origin               (Origin (..), Source (..))
@@ -80,9 +79,8 @@ import qualified Handler.Feed.Manager        as Feed
 import qualified Handler.Historical.Manager  as Historical
 import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               FastF1CalendarSession, FastF1Stints, FeedVerdict (..),
-                                              Of1Interval, Of1Listed (..),
+                                              Of1Interval,
                                               Of1Meeting (..), Of1Session (..),
-                                              PastKeep (..), PendingStep (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
                                               fastf1Lap, fastf1Session,
@@ -90,10 +88,9 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock, inheritFinalised,
-                                              matchSession,
                                               needsOpenF1Stints,
                                               openf1ClockPeriod, openf1Session,
-                                              orderedPositions, pastKeep,
+                                              orderedPositions,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
                                               readWeatherLines, rememberSectors, rememberEnd,
@@ -102,7 +99,7 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               addedSamples, newRadio, radioLine,
                                               pastRadio, radioFileOf, readRadioLines,
                                               storedRadio,
-                                              servedFromBox, settlePending,
+                                              servedFromBox,
                                               stillRecent, upNext,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Manager        as Manager
@@ -169,72 +166,38 @@ getLive env param = case sessionKeyParam param of
   Right (Just key) -> getPastTiming env key
 
 -- | La tabla de una sesión pasada: de lo guardado si alguna vez salió entera
--- ('Common.Origin.Recent'); si se guardó a medias, preguntando solo a FastF1
--- ('settlePast'); y si no, de OpenF1 ('pastFromOpenF1') y, si OpenF1 no la da, de
--- FastF1 ('pastFromFastF1'). Una sesión que el microservicio no resuelve se rechaza con
--- su @404@ ('Outcome.classify'); si tampoco FastF1 contesta, el dato de ejemplo.
+-- ('Common.Origin.Recent'); si no, de FastF1 ('pastFromFastF1'). Una sesión que el
+-- microservicio no resuelve se rechaza con su @404@ ('Outcome.classify'); si FastF1 no
+-- contesta, el dato de ejemplo.
 --
 -- No toca la escalera del directo: ni su caja ni 'envLiveAsked'.
 getPastTiming :: Env -> SessionKey -> IO (Outcome LiveResult)
 getPastTiming env key = do
   kept <- Map.lookup key <$> readTVarIO (envPastCache env)
-  pending <- Map.lookup key <$> readTVarIO (envPastPending env)
-  result <- case (kept, pending) of
-    (Just k, _)        -> pure (Served (servePast k))
-    (Nothing, Just p)  -> settlePast env key p
-    (Nothing, Nothing) -> askPast env key
+  result <- case kept of
+    Just k  -> pure (Served (servePast k))
+    Nothing -> askPast env key
   case result of
     Served r  -> Served <$> withUpNext env r
     Refused r -> pure (Refused r)
   where
     servePast (at, source, table) = Provenanced Recent (Just source) (Just at) table
 
--- | Una sesión guardada a medias (2026-11-18 (n)): solo se pregunta a FastF1. Sin
--- contestar, lo guardado ('Common.Origin.Recent', con su hora); con la tabla ya entera,
--- se guarda y deja de estar a medias; cortada y sin stints de OpenF1, se pide todo.
-settlePast :: Env -> SessionKey -> PastPending -> IO (Outcome LiveResult)
-settlePast env key p = do
-  fast <- attempt "los stints de FastF1" (Manager.fetchFastF1Stints (envConfig env) (renderSessionKey key))
-  case settlePending fast p of
-    StillPending -> pure (Served (Provenanced Recent (Just OpenF1) (Just (ppAt p)) (ppTable p)))
-    Settled table -> do
-      now <- getCurrentTime
-      atomically $ do
-        modifyTVar' (envPastCache env) (Map.insert key (now, OpenF1, table))
-        modifyTVar' (envPastPending env) (Map.delete key)
-      pure (Served (Provenanced Fresh (Just OpenF1) Nothing table))
-    Dropped -> atomically (modifyTVar' (envPastPending env) (Map.delete key)) >> askPast env key
-
 askPast :: Env -> SessionKey -> IO (Outcome LiveResult)
 askPast env key = do
-  open <- tryAny (pastFromOpenF1 env key)
-  case open of
-    Right (Just (table, kept)) -> Served <$> keepOpenF1 table kept
-    Right Nothing              -> fromFastF1
-    Left e                     -> noteFailure what e >> fromFastF1
+  fast <- tryAny (pastFromFastF1 env key)
+  case fast of
+    Right (table, whole) -> Served <$> keep table whole
+    Left e | Just rejection <- classify e -> pure (Refused rejection)
+           | otherwise -> Served sample <$ noteFailure what e
   where
     what = "la sesión " <> renderSessionKey key
 
-    fromFastF1 = do
-      fast <- tryAny (pastFromFastF1 env key)
-      case fast of
-        Right found -> Served <$> keep FastF1 found
-        Left e | Just rejection <- classify e -> pure (Refused rejection)
-               | otherwise -> Served sample <$ noteFailure what e
-
-    keep source (table, whole) = do
+    keep table whole = do
       now <- getCurrentTime
       when whole $
-        atomically $ modifyTVar' (envPastCache env) (Map.insert key (now, source, table))
-      pure (Provenanced Fresh (Just source) Nothing table)
-
-    keepOpenF1 table kept = case kept of
-      KeepWhole -> keep OpenF1 (table, True)
-      KeepNone  -> keep OpenF1 (table, False)
-      KeepPending drivers -> do
-        now <- getCurrentTime
-        atomically $ modifyTVar' (envPastPending env) (Map.insert key (PastPending now table drivers))
-        pure (Provenanced Fresh (Just OpenF1) Nothing table)
+        atomically $ modifyTVar' (envPastCache env) (Map.insert key (now, FastF1, table))
+      pure (Provenanced Fresh (Just FastF1) Nothing table)
 
 -- | Una sesión pasada de FastF1, por el microservicio (2026-11-14 (c)): de qué sesión
 -- habla, su clasificación (la posición, por el orden), sus vueltas, su parrilla y sus
@@ -256,34 +219,6 @@ pastFromFastF1 env key = do
       rows = assembleRows drivers (orderedPositions results) [] (mapMaybe fastf1Lap laps) results
       table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown Nothing
   pure (table, whole && not (null rows))
-
--- | Una sesión pasada de OpenF1: su @session_key@ ('matchSession', con el calendario de
--- Jolpica de su año), sus filas y sus stints, y qué se guarda de ella ('pastKeep').
--- 'Nothing' si la sesión no casa o no tiene filas.
-pastFromOpenF1 :: Env -> SessionKey -> IO (Maybe (LiveTable, PastKeep))
-pastFromOpenF1 env key = do
-  let cfg = envConfig env
-  races <-
-    either (throwIO . userError) pure . readJolpica
-      =<< Historical.fetchSeasonOf cfg (skYear key)
-  listed <- Manager.fetchYearSessions cfg (toInteger (skYear key))
-  case matchSession key races listed of
-    Nothing    -> pure Nothing
-    Just found -> do
-      let session = OpenF1.sessionKey (lsKey found)
-      drivers <- OpenF1.fetchDriversOf cfg session
-      rows <- fetchRowsOf cfg session drivers
-      if null rows
-        then pure Nothing
-        else do
-          now <- getCurrentTime
-          grandPrix <-
-            attempt "el nombre del gran premio" (grandPrixName env (osMeeting (lsSession found)))
-          answers <- pastStintsOf Manager.fetchFastF1Stints cfg key (Just session)
-          let info = openf1Session now (lsSession found) (fromMaybe "" grandPrix)
-              stints = fst (uncurry pastStints answers)
-          pure (Just ( LiveTable (Just info) rows (assembleStints drivers stints) NextUnknown Nothing
-                     , uncurry (pastKeep drivers) answers ))
 
 -- | Lo que contestan sobre los stints de una sesión pasada ('Nothing', no contestó o no se
 -- preguntó): FastF1 primero, con @fromFastF1@ (de él sale el techo:

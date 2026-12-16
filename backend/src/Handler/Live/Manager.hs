@@ -21,7 +21,7 @@ import           Handler.Live.Helper         (FastF1CalendarSession, FastF1Lap,
                                               FastF1RaceControl,
                                               FastF1Session, FastF1Stints,
                                               FastF1Weather, Of1Interval, Of1Lap,
-                                              Of1Listed, Of1Meeting,
+                                              Of1Meeting,
                                               Of1Position, Of1Result,
                                               Of1Session)
 import           Handler.OpenF1.Helper       (Of1Stint)
@@ -50,10 +50,6 @@ fetchResults cfg = fetchListWith cfg "session_result"
 -- | @/stints@ de la sesión que diga la opción.
 fetchStints :: Config -> Option 'Https -> IO [Of1Stint]
 fetchStints cfg = fetchListWith cfg "stints"
-
--- | @/sessions?year=@: todas las sesiones de un año, canceladas incluidas.
-fetchYearSessions :: Config -> Integer -> IO [Of1Listed]
-fetchYearSessions cfg year = fetchListWith cfg "sessions" (meetingYear year)
 
 -- | @/fastf1/stints/{sesión}@ del microservicio, con la clave @AÑO-RONDA-SESIÓN@.
 fetchFastF1Stints :: Config -> Text -> IO FastF1Stints

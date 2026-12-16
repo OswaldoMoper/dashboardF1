@@ -45,7 +45,7 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (EndMemory (..), Env (..), PastPending (..),
+import           App                         (EndMemory (..), Env (..),
                                               ScheduledSession (..),
                                               WeatherHistory (..),
                                               emptyEndMemory, emptySectorMemory,
@@ -401,8 +401,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               Of1Interval, Of1Lap (..),
                                               Of1Listed (..), Of1Meeting (..),
                                               Of1Position (..), Of1Result (..),
-                                              Of1Session (..), PastKeep (..),
-                                              PendingStep (..), advanceClock,
+                                              Of1Session (..),
+                                              advanceClock,
                                               addedSamples, announcedAt,
                                               assembleRows,
                                               calendarEntries, chequeredGrace,
@@ -422,14 +422,14 @@ import           Handler.Live.Helper         (Announced (..),
                                               handoverPhotoPeriod,
                                               inheritFinalised,
                                               lapProgress, latestByDriver,
-                                              matchSession, meetingNames,
+                                              meetingNames,
                                               needsOpenF1Stints,
                                               openf1ClockIdle,
                                               openf1ClockPeriod, openf1MinGap,
                                               openf1Session, orderedPositions,
                                               parseFeedInstant, parseGmtOffset,
                                               parseNotice,
-                                              parseRemaining, pastKeep,
+                                              parseRemaining,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
                                               readWeatherLines, rememberSectors, rememberEnd,
@@ -437,7 +437,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               sectorsAddingUp, servedFromBox,
                                               sessionBestLap, sessionClock,
                                               sessionFinalised,
-                                              sessionTypeOf, settlePending,
+                                              sessionTypeOf,
                                               stillRecent, trackCondition,
                                               upNext, upcomingSchedule, weatherFile, weatherLine,
                                               newRadio, pastRadio, radioFileOf, radioLine,
@@ -7410,35 +7410,7 @@ main = hspec $ do
       [latestStartedKey 2500 season Nothing, latestStartedKey 2500 [] (named "Race"), latestStartedKey 500 season (named "Race")]
         `shouldBe` [Nothing, Nothing, Nothing]
 
-  describe "Handler.Live.Helper.matchSession" $ do
-    it "São Paulo, carrera: 2026-20-R es la 11412" $
-      lsKey <$> matchSession (SessionKey 2026 20 Race) [saoPaulo] listedSaoPaulo `shouldBe` Just 11412
-
-    it "la FP1 y la clasificación del sprint del mismo día se separan por el nombre" $
-      map (fmap lsKey . (\c -> matchSession (SessionKey 2026 4 c) [saoPaulo, miami] listedMiami))
-          [Practice1, SprintQualifying, Sprint, Qualifying]
-        `shouldBe` [Just 401, Just 402, Just 403, Just 404]
-
-    it "otra hora el mismo día casa: la carrera de Miami, 20:00 en Jolpica y 17:00 en OpenF1" $
-      lsKey <$> matchSession (SessionKey 2026 4 Race) [saoPaulo, miami] listedMiami
-        `shouldBe` Just 405
-
-    it "el mismo nombre otro día no casa" $
-      matchSession (SessionKey 2026 20 Race) [saoPaulo] [listed 11412 False "Race" (utcAt 2026 11 11 17 0)]
-        `shouldBe` Nothing
-
-    it "una cancelada no cuenta, y dos que casan no se eligen" $
-      ( lsKey <$> matchSession (SessionKey 2026 20 Race) [saoPaulo]
-          [listed 1 True "Race" (utcAt 2026 11 8 17 0), listed 2 False "Race" (utcAt 2026 11 8 17 0)]
-      , matchSession (SessionKey 2026 20 Race) [saoPaulo]
-          [listed 1 False "Race" (utcAt 2026 11 8 17 0), listed 2 False "Race" (utcAt 2026 11 8 17 0)] )
-        `shouldBe` (Just 2, Nothing)
-
-    it "sin la ronda o sin la sesión en Jolpica, nada" $
-      ( matchSession (SessionKey 2026 21 Race) [saoPaulo] listedSaoPaulo
-      , matchSession (SessionKey 2026 20 Practice2) [saoPaulo] listedSaoPaulo )
-        `shouldBe` (Nothing, Nothing)
-
+  describe "Handler.Live.Helper.Of1Listed" $ do
     it "la lista de un año lee la clave y si se canceló; sin la marca, no cancelada" $
       map (\l -> (lsKey l, lsCancelled l, osName (lsSession l)))
           <$> (eitherDecodeStrict openF1YearSessions :: Either String [Of1Listed])
@@ -7471,36 +7443,7 @@ main = hspec $ do
       , pastStints Nothing Nothing )
         `shouldBe` (True, (openMexico, False), ([], False))
 
-  -- Lo guardado a medias (2026-11-18 (n)): con FastF1 sin contestar, la tabla de OpenF1 se
-  -- guarda y la siguiente vez solo se pregunta a FastF1.
-  describe "Handler.Live.Helper.pastKeep y settlePending" $ do
-    let drivers = [Of1Driver 1 "VER" "Red Bull Racing", Of1Driver 4 "NOR" "McLaren"]
-        entries = map driverEntryOf drivers
-        tableWith s = LiveTable Nothing [] s NextUnknown Nothing
-        halfKept s = PastPending (utcAt 2026 11 18 21 41) (tableWith s) entries
-    it "entera, para siempre; con FastF1 sin contestar, a medias con sus pilotos; cortada sin OpenF1, nada" $
-      [ pastKeep drivers (Just australiaWhole) Nothing
-      , pastKeep drivers (Just mexicoCut) (Just openMexico)
-      , pastKeep drivers Nothing (Just openMexico)
-      , pastKeep drivers Nothing Nothing
-      , pastKeep drivers (Just mexicoCut) Nothing
-      ]
-        `shouldBe` [KeepWhole, KeepWhole, KeepPending entries, KeepPending entries, KeepNone]
-
-    it "a medias: sin contestar sigue igual; entera, con los stints de FastF1; cortada, con los de OpenF1" $ do
-      let open = assembleStints drivers openMexico
-      [ settlePending Nothing (halfKept open)
-        , settlePending (Just australiaWhole) (halfKept open)
-        , settlePending (Just mexicoCut) (halfKept open)
-        ]
-        `shouldBe` [ StillPending
-                   , Settled (tableWith (assembleStints drivers (fsStints australiaWhole)))
-                   , Settled (tableWith open)
-                   ]
-
-    it "a medias, cortada y sin stints de OpenF1: se vuelve a pedir todo" $
-      settlePending (Just mexicoCut) (halfKept []) `shouldBe` Dropped
-
+  describe "Handler.Live.Helper.driverEntryOf" $ do
     prop "un piloto pasa al tipo de common y vuelve igual" $ \(NonNegative n) acronym team ->
       let d = Of1Driver n (T.pack acronym) (T.pack team)
       in entryDriverOf1 (driverEntryOf d) === Just d
@@ -12597,19 +12540,6 @@ saoPaulo =
   JolpicaRace 2026 20 "Brazilian Grand Prix"
     [(Race, utcAt 2026 11 8 17 0), (Practice1, utcAt 2026 11 6 14 30), (Qualifying, utcAt 2026 11 7 18 0)]
 
--- | Una sesión de la lista de un año de OpenF1, de una hora.
-listed :: Int -> Bool -> T.Text -> UTCTime -> Of1Listed
-listed key cancelled name start =
-  Of1Listed key cancelled (Of1Session name name 1300 start (addUTCTime 3600 start) Nothing Nothing)
-
--- | São Paulo 2026 en OpenF1, con sus claves medidas en la 149.
-listedSaoPaulo :: [Of1Listed]
-listedSaoPaulo =
-  [ listed 11405 False "Practice 1" (utcAt 2026 11 6 14 30)
-  , listed 11408 False "Qualifying" (utcAt 2026 11 7 18 0)
-  , listed 11412 False "Race" (utcAt 2026 11 8 17 0)
-  ]
-
 -- | Un fin de semana con sprint (Miami, ronda 4), con claves inventadas: la FP1 y la
 -- clasificación del sprint el mismo viernes.
 miami :: JolpicaRace
@@ -12617,15 +12547,6 @@ miami =
   JolpicaRace 2026 4 "Miami Grand Prix"
     [ (Race, utcAt 2026 5 3 20 0), (Practice1, utcAt 2026 5 1 16 30), (SprintQualifying, utcAt 2026 5 1 20 30)
     , (Sprint, utcAt 2026 5 2 16 0), (Qualifying, utcAt 2026 5 2 20 0) ]
-
-listedMiami :: [Of1Listed]
-listedMiami =
-  [ listed 401 False "Practice 1" (utcAt 2026 5 1 16 30)
-  , listed 402 False "Sprint Qualifying" (utcAt 2026 5 1 20 30)
-  , listed 403 False "Sprint" (utcAt 2026 5 2 16 0)
-  , listed 404 False "Qualifying" (utcAt 2026 5 2 20 0)
-  , listed 405 False "Race" (utcAt 2026 5 3 17 0)
-  ]
 
 -- | Dos sesiones de @/sessions?year=@: una entera y otra cancelada sin más campos que
 -- los obligatorios; la primera sin @is_cancelled@.

@@ -101,7 +101,6 @@ module Handler.Live.Helper
   , classificationGaps
     -- * Una sesión pasada
   , Of1Listed (..)
-  , matchSession
   , FastF1Stints (..)
   , FastF1RaceControl (..)
   , pastRaceControl
@@ -110,10 +109,6 @@ module Handler.Live.Helper
   , pastWeather
   , needsOpenF1Stints
   , pastStints
-  , PastKeep (..)
-  , pastKeep
-  , PendingStep (..)
-  , settlePending
   , driverEntryOf
   , entryDriverOf1
   , FastF1Session (..)
@@ -126,7 +121,6 @@ module Handler.Live.Helper
   ) where
 
 import           App                         (EndMemory (..),
-                                              PastPending (..),
                                               ScheduledSession (..),
                                               SectorMemory (..),
                                               WeatherHistory (..))
@@ -137,7 +131,7 @@ import           Common.Radio                (RadioMessage (..), sessionRadio)
 import           Common.Session              (SeasonRace (..),
                                               SeasonSession (..),
                                               SessionCode (..), SessionKey (..),
-                                              feedName, latestStartedKey,
+                                              latestStartedKey,
                                               sessionStarted)
 import           Common.Types                (Countdown (..), DriverEntry (..),
                                               DriverStatus (..),
@@ -190,8 +184,7 @@ import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
                                               FeedRow (..), FeedSession (..),
                                               FeedStatus (..), FeedTrack (..),
                                               FeedWeather (..))
-import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
-                                              assembleStints)
+import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint)
 import           Handler.Season.Helper       (JolpicaRace (..))
 import           Provenance                  (isoInstant)
 import           Text.Printf                 (printf)
@@ -1840,22 +1833,6 @@ instance FromJSON Of1Listed where
           <*> o .:? "is_cancelled" .!= False
           <*> parseJSON v
 
--- | La sesión de OpenF1 que nombra una clave: la de su nombre de sesión y el día UTC en
--- que Jolpica la pone, sin las canceladas. 'Nothing' si Jolpica no tiene esa sesión o
--- si no hay exactamente una que case.
-matchSession :: SessionKey -> [JolpicaRace] -> [Of1Listed] -> Maybe Of1Listed
-matchSession key races listed = do
-  race <- find (\r -> jrYear r == skYear key && jrRound r == skRound key) races
-  start <- lookup (skCode key) (jrSessions race)
-  case filter (same start) listed of
-    [one] -> Just one
-    _     -> Nothing
-  where
-    same start l =
-      not (lsCancelled l)
-        && osName (lsSession l) == feedName (skCode key)
-        && utctDay (osStart (lsSession l)) == utctDay start
-
 -- | Lo que da @\/fastf1\/stints@: si la sesión llegó entera y sus stints, con la forma
 -- de OpenF1 @\/stints@.
 data FastF1Stints = FastF1Stints
@@ -1928,40 +1905,6 @@ pastStints :: Maybe FastF1Stints -> Maybe [Of1Stint] -> ([Of1Stint], Bool)
 pastStints (Just f) _ | fsComplete f = (fsStints f, True)
 pastStints fast (Just open@(_ : _))  = (open, isJust fast)
 pastStints fast _                    = (maybe [] fsStints fast, False)
-
--- | Qué se guarda de una sesión pasada de OpenF1, a partir de lo mismo que 'pastStints':
--- entera, para siempre; con FastF1 sin contestar, a medias, con los pilotos que armarán
--- sus stints ('settlePending'); si no, nada.
-data PastKeep
-  = KeepWhole
-  | KeepPending [DriverEntry]
-  | KeepNone
-  deriving (Eq, Show)
-
-pastKeep :: [Of1Driver] -> Maybe FastF1Stints -> Maybe [Of1Stint] -> PastKeep
-pastKeep drivers fast open
-  | snd (pastStints fast open) = KeepWhole
-  | Nothing <- fast            = KeepPending (map driverEntryOf drivers)
-  | otherwise                  = KeepNone
-
--- | Qué se hace con una sesión guardada a medias según lo que contesta ahora FastF1.
-data PendingStep
-  = StillPending        -- ^ Sigue sin contestar: se sirve lo guardado a medias.
-  | Settled LiveTable   -- ^ La tabla entera, que ya se guarda.
-  | Dropped             -- ^ Cortada y sin stints de OpenF1: se vuelve a pedir todo.
-  deriving (Eq, Show)
-
--- | Con FastF1 entera, la tabla con sus stints; cortada, con los de OpenF1 que ya lleva,
--- como 'pastStints'; si no lleva ninguno, 'Dropped'.
-settlePending :: Maybe FastF1Stints -> PastPending -> PendingStep
-settlePending Nothing _ = StillPending
-settlePending (Just f) p
-  | fsComplete f                  = Settled table {liveStints = assembleStints drivers (fsStints f)}
-  | not (null (liveStints table)) = Settled table
-  | otherwise                     = Dropped
-  where
-    table = ppTable p
-    drivers = mapMaybe entryDriverOf1 (ppDrivers p)
 
 -- | Un piloto de OpenF1 @\/drivers@ con el tipo de @common@; 'entryDriverOf1' lo devuelve.
 driverEntryOf :: Of1Driver -> DriverEntry

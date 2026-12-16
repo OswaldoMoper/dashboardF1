@@ -97,17 +97,6 @@ data EndMemory = EndMemory
 emptyEndMemory :: EndMemory
 emptyEndMemory = EndMemory Nothing Nothing
 
--- | Una sesión pasada cuya tabla dio OpenF1 mientras FastF1 no contestaba: se guarda a
--- medias, y la siguiente vez solo se pregunta a FastF1
--- ('Handler.Live.Helper.settlePending'). Los pilotos, con el tipo de aquí, son los que
--- arman sus stints cuando conteste.
-data PastPending = PastPending
-  { ppAt      :: UTCTime
-  , ppTable   :: LiveTable
-  , ppDrivers :: [DriverEntry]
-  }
-  deriving (Eq, Show)
-
 -- | El tiempo de la sesión del feed tal como ha ido llegando
 -- ('Handler.Live.Helper.rememberWeather'): de qué sesión es, por su inicio, y sus
 -- muestras en orden de llegada.
@@ -153,9 +142,6 @@ data Env = Env
   , envPastCache       :: TVar (Map SessionKey (UTCTime, Source, LiveTable))
     -- ^ La tabla de @/api/live?session=@ __por clave__, con su fuente y su hora: solo
     -- la que salió entera ('Handler.Live.Helper.pastStints'), que ya no cambia.
-  , envPastPending     :: TVar (Map SessionKey PastPending)
-    -- ^ Las de @/api/live?session=@ guardadas a medias, por clave: de OpenF1, a la
-    -- espera de que FastF1 conteste. Una clave sale de aquí al guardarse entera.
   , envHistoricalCache :: TVar (Maybe (UTCTime, [HistoricalStat]))
     -- ^ Última respuesta buena de @/api/historical@ y cuándo llegó: se sirve sin volver a
     -- Jolpica mientras es reciente ('Handler.Historical.Helper.keptToday') y, si Jolpica
@@ -278,7 +264,6 @@ mkEnv :: Config -> IO Env
 mkEnv cfg = do
   liveCache <- newTVarIO Nothing
   pastCache <- newTVarIO Map.empty
-  pastPending <- newTVarIO Map.empty
   historicalCache <- newTVarIO Nothing
   standingsCache <- newTVarIO Map.empty
   historicalFlights <- newFlights
@@ -300,7 +285,6 @@ mkEnv cfg = do
       { envConfig          = cfg
       , envLiveCache       = liveCache
       , envPastCache       = pastCache
-      , envPastPending     = pastPending
       , envHistoricalCache = historicalCache
       , envStandingsCache  = standingsCache
       , envHistoricalFlights = historicalFlights
