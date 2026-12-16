@@ -215,6 +215,7 @@ import           Common.Session              (CircuitRound (..), SeasonRace (..)
                                               SeasonSession (..),
                                               SessionCode (..), SessionKey (..),
                                               SessionPick (..), feedName,
+                                              chosenDelay, deferrable,
                                               fetchedSession,
                                               latestStartedKey, notRunShown,
                                               notRunYet, queryWith,
@@ -231,10 +232,11 @@ import           Common.Shown                (Arrivals, DelayChoice (..),
                                               Poll (..), PollEvent (..),
                                               canRequest, delayDefaultSeconds,
                                               delayFromUrl, delayMaxSeconds,
-                                              delayOnOpen, delayQuery,
+                                              delayQuery,
                                               delayNote, delayWait,
                                               delayWaitLabel, delayedPoll,
                                               noticesHeldLabel,
+                                              radioHeldLabel,
                                               readingsHeldLabel,
                                               delayedShown, fetchedAtLabel,
                                               fetchedEvent,
@@ -425,6 +427,8 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
                                               upNext, weatherFile, weatherLine,
+                                              newRadio, pastRadio, radioFileOf, radioLine,
+                                              readRadioLines, storedRadio,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
 import qualified Handler.Live.Manager        as LiveManager
@@ -1876,6 +1880,76 @@ main = hspec $ do
         LiveContext.keepWeather memoryOnly (at 17 10) (with qatarReading1)
         whSamples <$> readTVarIO (envWeather memoryOnly) `shouldReturn` [first]
         doesFileExist (weatherFile (at 17 0)) `shouldReturn` False
+
+  describe "las radios en disco" $ do
+    let p2 = either error id (trySession feedSessionQatarP2)
+        at h m = addUTCTime (fromIntegral (h * 3600 + m * 60 :: Int)) (UTCTime (fromGregorian 2026 11 27) 0)
+        radio s car url = RadioMessage {rmAt = 1795737600 + 17 * 3600 + s, rmCar = car, rmUrl = url}
+        a = radio 10 "1" "TeamRadio/a.mp3"
+        b = radio 20 "4" "TeamRadio/b.mp3"
+        c = radio 30 "81" "TeamRadio/c.mp3"
+
+    it "sin nada guardado, faltan todas, en su orden" $
+      newRadio [] [a, b, c] `shouldBe` [a, b, c]
+
+    it "sin nada que llega, no falta ninguna" $
+      newRadio [a, b] [] `shouldBe` []
+
+    it "con solapes, solo las que no estaban, y una repetida en lo que llega, una vez" $
+      newRadio [a, b] [b, c, a, c] `shouldBe` [c]
+
+    it "la misma hora con otro audio es otra radio, y el mismo audio a otra hora también" $
+      newRadio [a] [a {rmUrl = "TeamRadio/otra.mp3"}, a {rmAt = rmAt a + 1}, a {rmCar = "99"}]
+        `shouldBe` [a {rmUrl = "TeamRadio/otra.mp3"}, a {rmAt = rmAt a + 1}]
+
+    it "el fichero de una sesión pasada lo nombra su hora de Jolpica; sin ronda o sin sesión, ninguno" $
+      ( radioFileOf (SessionKey 2026 20 Race) [saoPaulo]
+      , radioFileOf (SessionKey 2026 20 Qualifying) [miami, saoPaulo]
+      , radioFileOf (SessionKey 2026 21 Race) [saoPaulo]
+      , radioFileOf (SessionKey 2026 20 Practice2) [saoPaulo] )
+        `shouldBe` (Just "2026-11-08T17-00-00.jsonl", Just "2026-11-07T18-00-00.jsonl", Nothing, Nothing)
+
+    it "cada radio es una línea que se lee de vuelta, en el orden del fichero" $
+      readRadioLines (foldMap radioLine [c, a, b]) `shouldBe` (0, [c, a, b])
+
+    it "la última línea a medias, la de un corte al escribir, se salta y se cuenta" $
+      readRadioLines (radioLine a <> BC.take 20 (radioLine b)) `shouldBe` (1, [a])
+
+    it "tras un reinicio añade solo las nuevas, y tras una línea a medias la cierra" $
+      withWeatherDir $ \dir -> silentService $ \cfg0 -> do
+        let cfg = cfg0 {cfgWeatherDir = dir}
+            file = dir </> "radio" </> weatherFile (at 17 0)
+        running <- mkEnv cfg
+        LiveContext.keepRadio running p2 [] [a]
+        LiveContext.keepRadio running p2 [a] [a, b]
+        BS.appendFile file (BC.take 20 (radioLine c))
+        restarted <- mkEnv cfg
+        LiveContext.keepRadio restarted p2 [] [a, b, c]
+        BS.readFile file
+          `shouldReturn` (foldMap radioLine [a, b] <> BC.take 20 (radioLine c) <> "\n" <> radioLine c)
+
+    it "sin directorio no escribe donde corre" $
+      silentService $ \cfg -> do
+        memoryOnly <- mkEnv cfg
+        LiveContext.keepRadio memoryOnly p2 [] [a]
+        doesFileExist ("radio" </> weatherFile (at 17 0)) `shouldReturn` False
+
+  -- Lo que da /fastf1/radio de la Q de Brasil: la radio de Albon de las 17:55:48 y una
+  -- sin hora.
+  describe "las radios del archivo" $ do
+    let albonUrl = "https://livetiming.formula1.com/static/2026/2026-11-08_São_Paulo_Grand_Prix/2026-11-07_Qualifying/TeamRadio/ALB_23_20261107_145514.mp3"
+        archive = TE.encodeUtf8 $ T.concat
+          [ "[{\"utc\": \"2026-11-07T17:55:48\", \"car\": \"23\", \"url\": \"", albonUrl, "\"},"
+          , " {\"utc\": \"\", \"car\": \"1\", \"url\": \"https://livetiming.formula1.com/static/x.mp3\"}]" ]
+        albon = RadioMessage
+          { rmAt = floor (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 11 7) (17 * 3600 + 55 * 60 + 48)))
+          , rmCar = "23", rmUrl = albonUrl }
+
+    it "el JSON del archivo da sus radios, y la que no trae hora se descarta" $
+      fmap pastRadio (eitherDecodeStrict archive) `shouldBe` Right [albon]
+
+    it "con algo en disco sirve el disco; con el disco vacío, el archivo" $
+      (storedRadio [albon], storedRadio []) `shouldBe` (Just [albon], Nothing)
 
   -- Los fixtures de este bloque son el tema de información de sesión REAL de las
   -- dos grabaciones —la carrera 11369 y la clasificación 11365—, no una forma
@@ -5827,7 +5901,7 @@ main = hspec $ do
     it "son los medidos, como (ancho, alto)" $
       map (\t -> (minWidthFor t, minHeightFor t)) allTypes
         `shouldBe` [ (30, 20), (25, 50), (25, 20)
-                   , (20, 20), (20, 20), (25, 25), (20, 60), (25, 20) ]
+                   , (20, 20), (20, 20), (25, 25), (20, 60), (20, 20), (25, 20) ]
 
     it "caen todos en celda del imán" $
       filter ((/= 0) . (`mod` 5)) (concatMap (\t -> [minWidthFor t, minHeightFor t]) allTypes)
@@ -6297,6 +6371,20 @@ main = hspec $ do
           shown = seen (raceSides, filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards <> [tyres])
       restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
+    -- «Carrera» guardado sin tipos tiene las tres tarjetas de antes de la Radio.
+    let withoutRadio = filter ((/= WidgetId "radio") . widgetId) raceCards
+        controlAt60 = map (\w -> if widgetId w == WidgetId "race-control" then place w (60, 0, 60, 40) else w)
+                        withoutRadio
+
+    it "Carrera sin tipos y sin la Radio: se monta, y la Radio en su sitio de fábrica si no se encima" $
+      restoreLayout raceCards (Just (untyped withoutRadio)) `shouldBe` back raceCards Map.empty
+
+    it "Carrera sin tipos y sin la Radio: si su sitio se encima con otra, se monta sin ella" $
+      restoreLayout raceCards (Just (untyped controlAt60)) `shouldBe` back controlAt60 Map.empty
+
+    it "Carrera con tipos y sin la Radio: está sacada, aunque su sitio esté libre" $
+      restoreLayout raceCards (Just (saveWith Map.empty withoutRadio)) `shouldBe` back withoutRadio Map.empty
+
     it "la pregunta de «Restablecer» dice cuántos grupos se quitan, si hay alguno" $
       map (`resetQuestion` 0) [0, 1, 2, 5]
         `shouldBe` [ "¿Volver a la configuración predeterminada?"
@@ -6453,7 +6541,7 @@ main = hspec $ do
           (raceOverviewCards <> qualyCards)
         `shouldBe` []
 
-    it "Carrera: los tres caben, ninguno baja de sus mínimos y ningún par se encima" $ do
+    it "Carrera: los cuatro caben, ninguno baja de sus mínimos y ningún par se encima" $ do
       filter (not . fitsAt) raceCards `shouldBe` []
       map clampToMin raceCards `shouldBe` raceCards
       let pairs = [ (widgetId a, widgetId b)
@@ -6463,10 +6551,10 @@ main = hspec $ do
                   , overlaps a b ]
       pairs `shouldBe` []
 
-    it "Carrera: live timing a la izquierda, control arriba a la derecha y el tiempo debajo" $
+    it "Carrera: live timing a la izquierda, control y radio arriba a la derecha y el tiempo debajo" $
       map (\w -> (widgetType w, (wcX w, wcY w, wcW w, wcH w))) raceCards
-        `shouldBe` [ (LiveTiming, (0, 0, 60, 120)), (RaceControlLog, (60, 0, 60, 40))
-                   , (TrackWeather, (60, 40, 60, 80)) ]
+        `shouldBe` [ (LiveTiming, (0, 0, 60, 120)), (RaceControlLog, (60, 0, 30, 40))
+                   , (TeamRadioLog, (90, 0, 30, 40)), (TrackWeather, (60, 40, 60, 80)) ]
 
     it "ningún par de Race Overview se encima" $
       [ (widgetId a, widgetId b)
@@ -6519,16 +6607,16 @@ main = hspec $ do
       map touchesTopRight [rect LiveTiming (0, 0, 60, 90), rect ConstructorStats (60, 90, 60, 30)]
         `shouldBe` [False, False]
 
-    it "el catálogo ofrece los siete tipos, sin Custom" $ do
-      length catalog `shouldBe` 7
+    it "el catálogo ofrece los ocho tipos, sin Custom" $ do
+      length catalog `shouldBe` 8
       Custom `shouldNotSatisfy` (`elem` catalog)
       map widgetTypeLabel catalog
         `shouldBe` [ "Live Timing", "Lap Comparison", "Pilotos", "Constructores"
-                   , "Tyre Strategy", "Control de carrera", "Tiempo" ]
+                   , "Tyre Strategy", "Control de carrera", "Tiempo", "Radio" ]
 
     it "los cuatro layouts de fábrica llenan el lienzo: no hay hueco para ningún tipo" $
       [firstHole (widgets Fixed.raceOverview) t | t <- catalog]
-        `shouldBe` replicate 7 Nothing
+        `shouldBe` replicate 8 Nothing
 
     it "firstHole: lienzo vacío, el origen" $
       firstHole [] TyreStrategy `shouldBe` Just (0, 0)
@@ -6545,7 +6633,7 @@ main = hspec $ do
       [ freshWidgetId t (widgets l) `elem` map widgetId (widgets l)
       | l <- [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
       , t <- catalog ]
-        `shouldBe` replicate 28 False
+        `shouldBe` replicate 32 False
 
   describe "Common.Origin" $ do
     it "cada procedencia tiene su valor de cabecera, y son distintos entre sí" $
@@ -6803,6 +6891,21 @@ main = hspec $ do
       fetchedSession otra Nothing `shouldBe` otra
       fetchedSession Nothing rueda `shouldBe` Nothing
       fetchedSession Nothing Nothing `shouldBe` Nothing
+
+    it "el diferido de la elegida: solo si es la que rueda, o sin elegida si rueda alguna" $ do
+      let rueda = Just (SessionKey 2026 21 Race)
+          otra  = Just (SessionKey 2026 20 Race)
+      deferrable Nothing [Nothing, Nothing] `shouldBe` False
+      deferrable Nothing [rueda, Nothing] `shouldBe` True
+      deferrable Nothing [Nothing, rueda] `shouldBe` True
+      deferrable rueda [Nothing, rueda] `shouldBe` True
+      deferrable rueda [rueda, Nothing] `shouldBe` True
+      deferrable otra [rueda, rueda] `shouldBe` False
+      deferrable otra [Nothing, Nothing] `shouldBe` False
+      chosenDelay rueda [rueda, Nothing] 41 `shouldBe` 41
+      chosenDelay otra [rueda, rueda] 41 `shouldBe` 0
+      chosenDelay Nothing [rueda, rueda] 41 `shouldBe` 0
+      chosenDelay rueda [Nothing, Nothing] 41 `shouldBe` 0
 
     it "el botón: el título; si no, la elegida con su gran premio; si no, su clave; sin elegida, «Elegir sesión»" $ do
       selectorLabel "São Paulo Grand Prix · Interlagos · Race" Nothing season
@@ -7590,13 +7693,6 @@ main = hspec $ do
         ]
         `shouldBe` replicate 4 Nothing
 
-    it "al abrir manda la dirección, luego lo guardado y luego el de fábrica" $ do
-      delayOnOpen "http://localhost:3000/?retraso=1:30" (Just "2:00") `shouldBe` 90
-      delayOnOpen "http://localhost:3000/" (Just "2:00") `shouldBe` 120
-      delayOnOpen "http://localhost:3000/?retraso=1:5" (Just "2:00") `shouldBe` 120
-      delayOnOpen "http://localhost:3000/" (Just "basura") `shouldBe` delayDefaultSeconds
-      delayOnOpen "http://localhost:3000/" Nothing `shouldBe` delayDefaultSeconds
-
     it "al abrir, el modo y el número salen de la dirección, lo guardado y el de fábrica" $ do
       let u = "http://localhost:3000/"
       choiceOnOpen (u <> "?retraso=1:30") (Just "2:00") (Just "directo")
@@ -7655,6 +7751,8 @@ main = hspec $ do
       noticesHeldLabel 23 `shouldBe` "Sin avisos todavía · el primero se ve en 23 s"
       noticesHeldLabel 83 `shouldBe` "Sin avisos todavía · el primero se ve en 1 min 23 s"
       readingsHeldLabel 0 `shouldBe` "Sin lecturas todavía · la primera se ve en 0 s"
+      radioHeldLabel 23 `shouldBe` "Sin mensajes de radio todavía · el primero se ve en 23 s"
+      radioHeldLabel 83 `shouldBe` "Sin mensajes de radio todavía · el primero se ve en 1 min 23 s"
 
     it "el retraso por defecto y el tope se leen como se escriben" $
       (readDelay "0:41", readDelay "45:00") `shouldBe` (Just delayDefaultSeconds, Just delayMaxSeconds)
@@ -10196,7 +10294,7 @@ rect = rectNamed "w"
 allTypes :: [WidgetType]
 allTypes =
   [ LiveTiming, LapComparison, HistoricalStats
-  , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, Custom ]
+  , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, TeamRadioLog, Custom ]
 
 -- | Un tipo cualquiera, para los casos que valen sea cual sea el widget.
 anyType :: Gen WidgetType

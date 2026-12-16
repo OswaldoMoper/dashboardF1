@@ -57,6 +57,8 @@ module Handler.Live.Helper
   , chequeredGrace
   , feedRaceControl
   , feedRadio
+  , pastRadio
+  , storedRadio
   , sessionFinalised
   , sessionStart
   , parseGmtOffset
@@ -65,6 +67,10 @@ module Handler.Live.Helper
   , weatherLine
   , readWeatherLines
   , addedSamples
+  , radioLine
+  , readRadioLines
+  , newRadio
+  , radioFileOf
   , openf1Session
   , sessionClock
   , freezeClock
@@ -154,6 +160,7 @@ import           Data.List                   (find, maximumBy, minimumBy,
 import           Data.List.NonEmpty          (nonEmpty)
 import qualified Data.List.NonEmpty          as NE
 import qualified Data.Map.Strict             as Map
+import qualified Data.Set                    as Set
 import           Data.Maybe                  (fromMaybe, isJust, listToMaybe,
                                               mapMaybe)
 import           Data.Ord                    (Down (..), comparing)
@@ -789,11 +796,23 @@ feedRaceControl fs = raceControlWithin (sessionStart fs) (fsStatusSeries fs) (fs
 feedRadio :: FeedSession -> [RadioMessage]
 feedRadio fs =
   sessionRadio (posixSecond <$> sessionStart fs) (posixSecond <$> sessionFinalised fs)
-    (mapMaybe radioOf (fsRadio fs))
+    (pastRadio (fsRadio fs))
+
+-- | Las radios tal como llegan, en su orden y sin ventana: las del microservicio de una
+-- sesión pasada (@\/fastf1\/radio@) ya son solo de esa sesión. Una radio cuya hora no se
+-- lee se descarta.
+pastRadio :: [FeedRadio] -> [RadioMessage]
+pastRadio = mapMaybe radioOf
   where
     radioOf r = do
       at <- parseNaiveInstant (frdUtc r)
       pure RadioMessage {rmAt = posixSecond at, rmCar = frdCar r, rmUrl = frdUrl r}
+
+-- | Las radios de una sesión pasada que sirve el disco: 'Just' si guardó alguna, y
+-- entonces no se pide el archivo; 'Nothing' si no hay ninguna, y entonces sí.
+storedRadio :: [RadioMessage] -> Maybe [RadioMessage]
+storedRadio []     = Nothing
+storedRadio stored = Just stored
 
 -- | Cuándo se dio por finalizada la sesión del feed ('finalisedSince' desde su
 -- inicio). 'Nothing' sin hora de inicio o sin @Finalised@.
@@ -886,6 +905,38 @@ addedSamples :: WeatherHistory -> WeatherHistory -> [Weather]
 addedSamples base next
   | whStart base == whStart next = drop (length (whSamples base)) (whSamples next)
   | otherwise = whSamples next
+
+-- | Una radio como línea de su fichero: su JSON y el salto de línea.
+radioLine :: RadioMessage -> ByteString
+radioLine m = BL.toStrict (encode m) <> "\n"
+
+-- | El fichero de las radios de una sesión pasada ('weatherFile' de su hora de inicio en
+-- Jolpica). 'Nothing' si el calendario no trae la ronda o la sesión.
+radioFileOf :: SessionKey -> [JolpicaRace] -> Maybe FilePath
+radioFileOf key races = do
+  race <- find (\r -> jrYear r == skYear key && jrRound r == skRound key) races
+  weatherFile <$> lookup (skCode key) (jrSessions race)
+
+-- | Las radios de un fichero, en el orden en que están, y cuántas líneas se saltaron.
+-- Una línea vacía no cuenta como saltada; una que no se lee sí: la última puede quedar a
+-- medias si el backend murió escribiéndola.
+readRadioLines :: ByteString -> (Int, [RadioMessage])
+readRadioLines file = (length lined - length parsed, parsed)
+  where
+    lined = filter (not . BS8.null) (BS8.lines file)
+    parsed = mapMaybe decodeStrict lined
+
+-- | Las radios de @incoming@ que no están en @stored@ ni antes en @incoming@, en su orden:
+-- lo que hay que añadir al fichero. Dos radios son la misma si coinciden en hora
+-- ('rmAt') y en audio ('rmUrl').
+newRadio :: [RadioMessage] -> [RadioMessage] -> [RadioMessage]
+newRadio stored = go (Set.fromList (map radioId stored))
+  where
+    go _ [] = []
+    go seen (m : ms)
+      | radioId m `Set.member` seen = go seen ms
+      | otherwise                   = m : go (Set.insert (radioId m) seen) ms
+    radioId m = (rmAt m, rmUrl m)
 
 -- | El segundo entero, desde 1970, de un instante; la fracción se descarta.
 posixSecond :: UTCTime -> Int

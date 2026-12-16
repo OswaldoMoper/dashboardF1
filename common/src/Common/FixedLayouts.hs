@@ -7,6 +7,7 @@ module Common.FixedLayouts
   , qualy
   , strategy
   , race
+  , lateFactoryCards
   ) where
 
 import           Common.Types (Layout (..), LayoutId (..), WidgetConfig (..),
@@ -99,13 +100,14 @@ strategy = Layout
       ]
   }
 
--- | Layout «Carrera» (2026-11-30 (h)): live timing a la izquierda y, a la derecha, el control
--- de carrera arriba y el tiempo debajo.
+-- | Layout «Carrera» (2026-11-30 (h), 2026-12-02 (r)): live timing a la izquierda y, a la
+-- derecha, el control de carrera y la radio arriba y el tiempo debajo.
 --
--- > 0            60           120
--- > ┌────────────┬────────────┐  0
--- > │            │ race-contr │
--- > │            ├────────────┤ 40
+-- > 0            60    90     120
+-- > ┌────────────┬─────┬──────┐  0
+-- > │            │race-│radio │
+-- > │            │contr│      │
+-- > │            ├─────┴──────┤ 40
 -- > │ live-timing│            │
 -- > │            │  weather   │
 -- > │            │            │
@@ -116,7 +118,14 @@ race = Layout
   , layoutGroups = []
   , widgets  =
       [ cfg (WidgetId "race-live-timing") LiveTiming     ( 0,  0, 60, 120)
-      , cfg (WidgetId "race-control")     RaceControlLog (60,  0, 60,  40)
+      , cfg (WidgetId "race-control")     RaceControlLog (60,  0, 30,  40)
+      , cfg (WidgetId "radio")            TeamRadioLog   (90,  0, 30,  40)
       , cfg (WidgetId "weather")          TrackWeather   (60, 40, 60,  80)
       ]
   }
+
+-- | Los ids de las tarjetas de fábrica que ningún layout guardado sin tipos pudo tener: lo
+-- guardado sin tipos que trae todas las demás de su layout se monta y estas se añaden en su
+-- sitio de fábrica si no se encima con ninguna ('Common.Saved.restoreLayout').
+lateFactoryCards :: [WidgetId]
+lateFactoryCards = [WidgetId "radio"]

@@ -20,6 +20,7 @@ module Widgets.Weather
 import           Common.Format               (formatFixed)
 import           Common.Route                (weatherPathFor)
 import           Common.Session              (SessionKey)
+import           Common.Shown                (delayWaitLabel)
 import           Common.Weather              (Gauge, Plot (..), Weather,
                                               bandGaugesKey, gaugeLabel,
                                               gaugeSeries, gaugeText, gauges,
@@ -62,7 +63,8 @@ weatherReadings session live = do
   fetched <- sessionPoll weatherPathFor session
   clock   <- browserNow
   cutoff  <- holdUniqDyn (delayCutoff <$> lvDelay live <*> clock)
-  view    <- holdUniqDyn (weatherViewOf <$> cutoff <*> fetched)
+  wait    <- holdUniqDyn (fmap . delayWaitLabel <$> lvDelay live <*> lvWait live)
+  view    <- holdUniqDyn (weatherViewOf <$> cutoff <*> wait <*> fetched)
   pure (fetched, view)
 
 -- | La tarjeta de la sesión que se ve, con el directo para su etiqueta, su diferido y su
@@ -119,6 +121,8 @@ renderView _ _ _ Loading =
   elClass "p" "status status--loading" $ text "Cargando…"
 renderView _ _ _ Broken =
   elClass "p" "status status--error" $ text "Error al cargar /api/weather"
+renderView _ _ _ (Waiting l) =
+  elClass "p" "status status--loading" $ text l
 renderView _ _ _ NoReadings =
   elClass "p" "status status--empty" $ text "Sin datos del tiempo en esta sesión."
 renderView zone shown plotted (Readings ws) = do

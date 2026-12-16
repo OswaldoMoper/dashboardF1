@@ -103,6 +103,7 @@ rowTitle = \case
   ConstructorStats -> Nothing
   RaceControlLog   -> Just "Control de carrera"
   TrackWeather     -> Nothing
+  TeamRadioLog     -> Just "Radio"
   Custom           -> Nothing
 
 -- | Dónde está el botón que abrió algo, y cuánto mide la ventana, en px.

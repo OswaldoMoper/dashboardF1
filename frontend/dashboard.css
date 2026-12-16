@@ -600,6 +600,81 @@ body {
   flex-shrink: 0;
 }
 
+.delay-switch {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-2);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  margin-right: var(--sp-3);
+}
+
+.delay-switch--idle {
+  opacity: .45;
+}
+
+.delay-switch__btn {
+  font: inherit;
+  color: var(--c-muted);
+  background: transparent;
+  border: 0;
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.delay-switch__btn + .delay-switch__btn {
+  border-left: 1px solid var(--c-border);
+}
+
+.delay-switch__btn--on {
+  background: var(--c-surface-3);
+  color: var(--c-text);
+}
+
+.delay-switch__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-muted);
+  display: inline-block;
+}
+
+.delay-switch__btn--on .delay-switch__dot {
+  background: var(--c-accent);
+}
+
+.delay-switch__num {
+  font-family: var(--font-mono);
+}
+
+.delay-switch__edit {
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.delay-switch__input {
+  width: 4.2em;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-bg);
+  border: 0;
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+  border-radius: 2px;
+  padding: 1px 4px;
+}
+
+.delay-switch__hint {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  margin-left: var(--sp-2);
+}
+
 /* `min-width: 0` impide que la tabla ancha __estire su caja__; `overflow-x: auto`
    impide que la tabla se salga __pintando fuera de la tarjeta__. Son dos cosas
    distintas y hacen falta las dos: sin la segunda, la tabla de telemetría (8
@@ -775,7 +850,8 @@ body {
 
 .live-timing,
 .historical,
-.race-control {
+.race-control,
+.radio {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-sm);
@@ -783,7 +859,8 @@ body {
 
 .live-timing th,
 .historical th,
-.race-control th {
+.race-control th,
+.radio th {
   padding: var(--sp-2) var(--sp-3);
   text-align: left;
   font-size: var(--fs-xs);
@@ -797,7 +874,8 @@ body {
 
 .live-timing td,
 .historical td,
-.race-control td {
+.race-control td,
+.radio td {
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--c-surface-2);
   white-space: nowrap;
@@ -805,7 +883,8 @@ body {
 
 .live-timing tbody tr:hover,
 .historical tbody tr:hover,
-.race-control tbody tr:hover {
+.race-control tbody tr:hover,
+.radio tbody tr:hover {
   background: var(--c-surface-2);
 }
 
@@ -975,7 +1054,8 @@ body {
 
 .widget--live-timing .widget__badge,
 .widget--race-control .widget__badge,
-.widget--weather .widget__badge {
+.widget--weather .widget__badge,
+.widget--radio .widget__badge {
   margin-left: var(--sp-6);
 }
 
@@ -1091,7 +1171,8 @@ body {
 /* «Control de carrera»: el gran premio junto al título, «Tipos ▾» a la derecha con la cuenta
    de cada tipo, y el aviso en varias líneas para que la tabla no pida barra. */
 .race-control__session,
-.weather__session {
+.weather__session,
+.radio__session {
   color: var(--c-muted);
   font-size: var(--fs-sm);
 }
@@ -1121,6 +1202,29 @@ body {
 .race-control .race-control__message {
   white-space: normal;
   line-height: 1.35;
+}
+
+/* «Radio»: la hora en monoespaciada, el ▶ que la hace sonar (■ mientras suena) y el equipo
+   tenue, como en la maqueta (2026-11-26 (o)). */
+.radio .radio__clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.radio .radio__play {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.radio__btn {
+  min-width: 1.75rem;
+  padding: 0 var(--sp-2);
+  font: inherit;
+  line-height: 1.5rem;
+}
+
+.radio .radio__team {
+  color: var(--c-muted);
 }
 
 /* «Tiempo»: las cifras en una fila que parte cuando no caben, y debajo una gráfica por
@@ -1315,36 +1419,13 @@ body {
   column-gap: var(--sp-4);
 }
 
-.blend-field,
-.delay-field {
+.blend-field {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   margin-bottom: var(--sp-2);
   font-size: var(--fs-sm);
   color: var(--c-muted);
-}
-
-.delay-field__input {
-  width: 4.5em;
-  padding: var(--sp-1) var(--sp-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  color: var(--c-text);
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-sm);
-}
-
-.delay-field__input:focus-visible {
-  outline: 2px solid var(--c-accent);
-  outline-offset: 1px;
-}
-
-/* Con una sesión elegida el retraso no se aplica: el campo, atenuado y editable. */
-.delay-field--idle .delay-field__label,
-.delay-field--idle .delay-field__input {
-  opacity: 0.45;
 }
 
 /* Los switchers comparten botón (`switcher__btn`), porque comparten aspecto: una

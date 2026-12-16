@@ -16,6 +16,7 @@ import           Data.Text                   (Text)
 import           Data.Time.Clock             (UTCTime)
 import           Handler.FastF1.Helper       (sessionTimeout)
 import           Handler.FastF1.Manager      (fastf1OptionsWithin, runFastF1)
+import           Handler.Feed.Helper         (FeedRadio)
 import           Handler.Live.Helper         (FastF1Lap, FastF1RaceControl,
                                               FastF1Session, FastF1Stints,
                                               FastF1Weather, Of1Interval, Of1Lap,
@@ -79,6 +80,10 @@ fetchFastF1Laps cfg = fetchFastF1 cfg "laps"
 -- | @/fastf1/race-control/{sesión}@: el inicio, la serie de estados y los avisos.
 fetchFastF1RaceControl :: Config -> Text -> IO FastF1RaceControl
 fetchFastF1RaceControl cfg = fetchFastF1 cfg "race-control"
+
+-- | @/fastf1/radio/{sesión}@: las radios de equipo del archivo de la F1, sin filtrar.
+fetchFastF1Radio :: Config -> Text -> IO [FeedRadio]
+fetchFastF1Radio cfg = fetchFastF1 cfg "radio"
 
 -- | @/fastf1/weather/{sesión}@: el tiempo de la sesión, una muestra por minuto.
 fetchFastF1Weather :: Config -> Text -> IO FastF1Weather

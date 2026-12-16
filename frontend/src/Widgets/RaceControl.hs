@@ -25,6 +25,7 @@ import           Common.RaceControl         (RaceControl (..), circuitClock,
                                              storedKinds)
 import           Common.Route               (raceControlPathFor)
 import           Common.Session             (SessionKey)
+import           Common.Shown               (delayWaitLabel)
 import           Common.Types               (SessionInfo (..))
 import           Control.Monad              (forM_)
 import qualified Data.Map                   as Map
@@ -67,7 +68,8 @@ raceControlWidget session live extras = divClass "widget widget--race-control" $
   out     <- cardUnder extras
   marked  <- holdUniqDyn (cardHighlight extras)
   offset  <- holdUniqDyn ((siGmtOffset =<<) . sessionOf <$> lvPoll live)
-  shown   <- holdUniqDyn (raceControlViewOf <$> kinds <*> cutoff <*> avisos)
+  wait    <- holdUniqDyn (fmap . delayWaitLabel <$> lvDelay live <*> lvWait live)
+  shown   <- holdUniqDyn (raceControlViewOf <$> kinds <*> cutoff <*> wait <*> avisos)
   dyn_ (renderView <$> zone <*> marked <*> offset <*> shown)
   pure out
   where
@@ -84,6 +86,8 @@ renderView _ _ _ Loading =
   elClass "p" "status status--loading" $ text "Cargando…"
 renderView _ _ _ Broken =
   elClass "p" "status status--error" $ text "Error al cargar /api/race-control"
+renderView _ _ _ (Waiting l) =
+  elClass "p" "status status--loading" $ text l
 renderView _ _ _ NoMessages = do
   table (pure ())
   elClass "p" "status status--empty" $ text "Sin avisos en esta sesión."

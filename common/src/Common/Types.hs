@@ -1132,6 +1132,7 @@ data WidgetType
   | ConstructorStats  -- ^ Clasificación de __constructores__ (puntos y victorias).
   | RaceControlLog    -- ^ «Control de carrera»: los avisos de la sesión.
   | TrackWeather      -- ^ «Tiempo»: el tiempo de la pista.
+  | TeamRadioLog      -- ^ «Radio»: las radios de equipo de la sesión.
   | Custom
   deriving stock (Eq, Show, Generic)
 

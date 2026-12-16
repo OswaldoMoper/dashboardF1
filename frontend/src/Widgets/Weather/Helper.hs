@@ -29,26 +29,33 @@ import           Common.Format          (formatFixed)
 import           Common.RaceControl     (clockAt)
 import           Common.Weather         (Gauge (..), Plot (..), Weather (..),
                                          gaugeLabel, shownReadings, stepPoints)
+import           Common.Shown           (readingsHeldLabel)
 import           Data.List              (nub)
 import           Data.Text              (Text)
 import qualified Data.Text              as T
-import           Widgets.Fetched.Helper (Fetched (..))
+import           Widgets.Fetched.Helper (Fetched (..), heldFor)
 
 -- | Qué enseña la tarjeta.
 data WeatherView
   = Loading
   | Broken
   | NoReadings               -- ^ La sesión no tiene ninguna hasta el corte.
+  | Waiting Text             -- ^ Con diferido, mientras la página no tiene historia ni nada hasta el corte.
   | Readings [Weather]       -- ^ Las que se enseñan ('Common.Weather.shownReadings'); nunca vacía.
   deriving (Eq, Show)
 
 -- | Lo que se enseña con ese corte ('Widgets.Fetched.Helper.delayCutoff') de lo que llegó
--- de @GET \/api\/weather@.
-weatherViewOf :: Maybe Int -> Fetched [Weather] -> WeatherView
-weatherViewOf _ Pending = Loading
-weatherViewOf _ Failed  = Broken
-weatherViewOf cutoff (Got xs) = case shownReadings cutoff xs of
-  [] -> NoReadings
+-- de @GET \/api\/weather@. @wait@ es el aviso de la espera del diferido: con él, lo que
+-- sería 'NoReadings' es 'Waiting'; sin él, si hay lecturas que el corte aún no alcanza, es
+-- 'Waiting' con lo que faltan.
+weatherViewOf :: Maybe Int -> Maybe Text -> Fetched [Weather] -> WeatherView
+weatherViewOf _ _ Pending = Loading
+weatherViewOf _ _ Failed  = Broken
+weatherViewOf cutoff wait (Got xs) = case shownReadings cutoff xs of
+  [] -> case wait of
+    Just w  -> Waiting w
+    Nothing -> maybe NoReadings (Waiting . readingsHeldLabel)
+                 (heldFor cutoff (map weAt (shownReadings Nothing xs)))
   ws -> Readings ws
 
 -- | Las lecturas que se enseñan; ninguna mientras carga, si falló o si no hay.

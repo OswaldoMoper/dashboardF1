@@ -31,7 +31,7 @@ import           Common.Columns        (ConstructorColumn, DriverColumn,
 import           Common.Comparison     (LapChoice)
 import           Common.ComparisonCard (CardControl (..), ChartMode, Side,
                                         defaultControl)
-import           Common.FixedLayouts   (cfg)
+import           Common.FixedLayouts   (cfg, lateFactoryCards)
 import           Common.Layout         (fitsAt, overlaps)
 import           Common.Pair           (CardPair, keepPaired)
 import           Common.Traces         (Channel)
@@ -181,8 +181,10 @@ saveLayout (Shown controls groups ws columns pairs)
 -- otra ('overlaps').
 --
 -- Si ninguna tarjeta guardada lleva tipo, trae las mismas tarjetas que el de fábrica
--- (cada id una vez) y cada una toma su rectángulo y sus grupos. Si todas llevan tipo,
--- la lista guardada es el layout entero: una de fábrica que falte está sacada, y una
+-- (cada id una vez) y cada una toma su rectángulo y sus grupos; o todas menos las de
+-- 'Common.FixedLayouts.lateFactoryCards', y cada una de esas se monta en su rectángulo
+-- de fábrica, sin grupos, si no se encima con ninguna guardada, y si no, queda sacada.
+-- Si todas llevan tipo, la lista guardada es el layout entero: una de fábrica que falte está sacada, y una
 -- con un id que no es de fábrica se monta sin parámetros y visible, con su tipo,
 -- rectángulo y grupos, tras las de fábrica y en el orden guardado; los ids no se
 -- repiten. Unas con tipo y otras sin él no encajan.
@@ -208,8 +210,7 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
     if isTyped then typed cards
     else do
       guard (not (any (isJust . savedType) cards))
-      guard (length cards == length factory)
-      traverse (\w -> place w <$> find ((== widgetId w) . savedId) cards) factory
+      untyped cards
   guard (all fitsAt placed)
   guard (not (or [overlaps a b | a : rest <- tails placed, b <- rest]))
   pure (Shown (controlsFor isTyped placed cards) groups placed (columnsFor placed cards)
@@ -234,6 +235,17 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
                   | c <- cards, Just wt <- [savedType c]
                   , savedId c `notElem` map widgetId factory ]
       pure (kept <> added)
+    fromSaved cards w = place w <$> find ((== widgetId w) . savedId) cards
+    untyped cards
+      | length cards == length factory = traverse (fromSaved cards) factory
+      | otherwise = do
+          let late = filter ((`elem` lateFactoryCards) . widgetId) factory
+              earlier = filter (`notElem` late) factory
+          guard (not (null late) && length cards == length earlier)
+          kept <- traverse (fromSaved cards) earlier
+          let free w = fitsAt w && not (any (overlaps w) kept)
+              added = [ w { widgetGroups = [] } | w <- late, free w ]
+          pure [ v | w <- factory, v <- take 1 (filter ((== widgetId w) . widgetId) (kept <> added)) ]
     controlsFor isTyped placed cards
       | isTyped   = Map.fromList
                       [ (widgetId w, Map.findWithDefault defaultControl (widgetId w) (controlsOf cards))

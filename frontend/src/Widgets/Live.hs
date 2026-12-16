@@ -128,7 +128,7 @@ delayedLive reset delay poll = do
     waiting d s = s {srcValue = waitingTable d (srcValue s)}
 
 -- | Lo que enseña la página: sin sesión elegida, el directo con su diferido; con una, la
--- elegida sin diferido, que es solo para el directo (2026-11-13 (n), 11b).
+-- elegida, con el diferido si es la que rueda (2026-12-02 (j), (t)) y sin él si no.
 shownView :: Reflex t => Dynamic t (Maybe SessionKey) -> LiveView t -> LiveView t -> LiveView t
 shownView session live chosen =
   LiveView

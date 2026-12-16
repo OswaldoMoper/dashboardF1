@@ -72,7 +72,6 @@ module Common.Shown
   , delayedPoll
   , landed
   , delayFromUrl
-  , delayOnOpen
   , delayQuery
   , delayKey
   , DelayMode (..)
@@ -86,6 +85,7 @@ module Common.Shown
   , delayWaitLabel
   , noticesHeldLabel
   , readingsHeldLabel
+  , radioHeldLabel
   , delayNote
   ) where
 
@@ -94,7 +94,6 @@ import           Common.Format       (ClockForm (..), formatClock,
 import           Common.Origin       (Origin (..), Source (..), Sourced (..),
                                       originNotice, sourceName)
 import           Common.Route        (queryParamSet, urlParam)
-import           Control.Applicative ((<|>))
 import           Data.Char           (isDigit)
 import           Data.List           (find)
 import           Data.Maybe          (fromMaybe, isJust, listToMaybe)
@@ -518,11 +517,6 @@ delayFromUrl url = readDelay . unescape =<< urlParam "retraso" url
   where
     unescape = T.replace "%3A" ":" . T.replace "%3a" ":"
 
--- | El retraso con el que abre la página: el de la dirección ('delayFromUrl'); si no
--- trae uno que valga, el guardado en el navegador; si tampoco, 'delayDefaultSeconds'.
-delayOnOpen :: Text -> Maybe Text -> Int
-delayOnOpen url saved = fromMaybe delayDefaultSeconds (delayFromUrl url <|> (readDelay =<< saved))
-
 -- | La query @search@ con @retraso=@ en @m:ss@, como lo enseña el campo; los demás
 -- parámetros se quedan en su orden ('queryParamSet'). Lo lee 'delayFromUrl'.
 delayQuery :: Int -> Text -> Text
@@ -608,6 +602,11 @@ delayWaitLabel n wait =
 -- diferido; @s@ son los segundos que faltan.
 noticesHeldLabel :: Int -> Text
 noticesHeldLabel s = "Sin avisos todavía · el primero se ve en " <> formatCountdown s
+
+-- | El aviso de «Radio» con la sesión empezada y lo primero aún retenido por el diferido;
+-- @s@ son los segundos que faltan.
+radioHeldLabel :: Int -> Text
+radioHeldLabel s = "Sin mensajes de radio todavía · el primero se ve en " <> formatCountdown s
 
 -- | El aviso de «Tiempo» con la sesión empezada y lo primero aún retenido por el diferido;
 -- @s@ son los segundos que faltan.

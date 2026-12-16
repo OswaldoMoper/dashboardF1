@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openDashboard } from './serve';
+import { answerRollingLive, answerSeason, openDashboard } from './serve';
 import feedP3 from './recordings/live-feed-p3.json';
 
 // Las peticiones a `/api/*` que salen de la página abierta en `from`, con su query. La
@@ -41,13 +41,13 @@ test('con ?sesion= en la dirección, las cuatro peticiones de datos llevan esa s
   expect(seen.filter((r) => /^\/api\/(historical|drivers|comparison)$/.test(r))).toEqual([]);
 });
 
-test('con una sesión elegida el Diferido no se le aplica: se enseña al momento y el campo se atenúa', async ({ page }) => {
+test('con una sesión elegida el Diferido no se le aplica: se enseña al momento', async ({ page }) => {
   await openDashboard(page);
   await answerSession(page);
   await page.goto('/?sesion=2026-20-R');
-  await expect(page.locator('.delay-field__input')).toHaveValue('0:41');
-  await expect(page.locator('.delay-field')).toHaveClass(/delay-field--idle/);
-  await expect(page.locator('.delay-field__note')).toBeVisible();
+  await expect(page.locator('.delay-switch__btn--on')).toHaveText('Diferido 0:41');
+  await expect(page.locator('.delay-switch')).toHaveClass(/delay-switch--idle/);
+  await expect(page.locator('.delay-switch')).toHaveAttribute('title', 'La sesión terminó: no hay directo que diferir');
   await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing tbody tr')).toHaveCount(22, { timeout: 8000 });
 });
 
@@ -58,8 +58,7 @@ test('sin ?sesion=, ninguna petición de datos lleva sesión', async ({ page }) 
   await expect.poll(() => seen).toContain('/api/live');
   await expect.poll(() => seen).toContain('/api/historical');
   expect(seen.filter((r) => r.includes('session='))).toEqual([]);
-  await expect(page.locator('.delay-field')).not.toHaveClass(/delay-field--idle/);
-  await expect(page.locator('.delay-field__note')).toBeHidden();
+  await expect(page.locator('.delay-switch')).toHaveClass(/delay-switch--idle/);
 });
 
 test('con una sesión elegida, Tyre Strategy pinta los stints aunque la tabla no venga del feed', async ({ page }) => {
@@ -140,21 +139,6 @@ test('la respuesta tardía de la sesión anterior no pisa la nueva', async ({ pa
   await expect(timing.locator('tbody tr')).toHaveCount(0);
 });
 
-// La temporada del selector: São Paulo corrida entera y Las Vegas con la Q corrida y la
-// carrera por correr, a horas relativas a ahora; con `vegasRace` negativo, la carrera ya
-// empezó hace esos segundos.
-async function answerSeason(page: Page, vegasRace = 86400): Promise<void> {
-  const now = Math.floor(Date.now() / 1000);
-  const race = (round: number, name: string, starts: [string, number][]) =>
-    ({ raceRound: round, raceName: name, raceSessions: starts.map(([code, t]) => ({ ssnKey: `2026-${round}-${code}`, ssnStart: t })) });
-  await page.route((url) => url.pathname === '/api/season', (route) => route.fulfill({
-    json: [
-      race(20, 'São Paulo Grand Prix', [['Q', now - 90000], ['R', now - 80000]]),
-      race(21, 'Las Vegas Grand Prix', [['Q', now - 3600], ['R', now + vegasRace]]),
-    ],
-  }));
-}
-
 test('el título de la banda abre la lista; elegir una sesión la pone en la dirección y la pide', async ({ page }) => {
   await openDashboard(page);
   await answerTwo(page);
@@ -224,28 +208,6 @@ test('una sesión elegida sin filas enseña el aviso en Lap Comparison, no la co
   await expect(card.locator('h2')).toHaveText('Lap Comparison');
 });
 
-// El directo sin sesión, rodando: la carrera de Las Vegas en la vuelta 30 de 50.
-async function answerRollingLive(page: Page): Promise<void> {
-  const live = {
-    ...feedP3,
-    liveNext: { tag: 'NextSilent' },
-    liveSession: {
-      ...feedP3.liveSession,
-      siType: 'Race', siName: 'Race',
-      siState: { srBasis: 'Heard', srState: 'Started' },
-      siLaps: { lpCurrent: 30, lpTotal: 50 },
-    },
-  };
-  await page.route(
-    (url) => url.pathname === '/api/live' && !url.searchParams.has('session'),
-    (route) => route.fulfill({
-      contentType: 'application/json;charset=utf-8',
-      headers: { 'X-Data-Source': 'feed', 'X-Data-Origin': 'live', 'X-Data-Fetched-At': new Date().toISOString() },
-      body: JSON.stringify(live),
-    }),
-  );
-}
-
 test('con otra sesión elegida y el directo rodando, el aviso ocupa la cuenta atrás y «Volver» vuelve al directo', async ({ page }) => {
   await openDashboard(page);
   await answerSession(page);
@@ -284,6 +246,40 @@ test('la sesión que rueda lleva «●» en la lista, y pulsarla es «Ahora»', 
   await vegasRace.click();
   await expect(page).toHaveURL(/\/\?retraso=0$/);
   await expect(page.locator('.session-band__live')).toBeHidden();
+});
+
+test('la elegida que rueda se ve con el diferido: en espera con la cuenta del diferido', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  await page.goto('/?retraso=1:00&sesion=2026-21-R');
+  await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing p.status'))
+    .toHaveText(/^En espera · diferido 1:00 · empieza en \d+ s$/);
+});
+
+test('con una sesión rodando el control Directo/Diferido no está atenuado, y tampoco con la que rueda elegida', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  const control = page.locator('.delay-switch');
+  await page.goto('/?retraso=0');
+  await expect(control).not.toHaveClass(/delay-switch--idle/);
+  await expect(control).toHaveAttribute('title', 'Un clic cambia toda la página');
+  await page.goto('/?retraso=0&sesion=2026-21-R');
+  await expect(control).not.toHaveClass(/delay-switch--idle/);
+  await expect(control).toHaveAttribute('title', 'Un clic cambia toda la página');
+});
+
+test('la elegida que no rueda se ve sin diferido', async ({ page }) => {
+  await openDashboard(page);
+  await answerSession(page);
+  await answerRollingLive(page);
+  await answerSeason(page, -1800);
+  await page.goto('/?retraso=1:00&sesion=2026-20-R');
+  await expect(page.locator('.canvas__layer').nth(0).locator('.widget--live-timing tbody tr'))
+    .toHaveCount(22, { timeout: 8_000 });
 });
 
 test('si la última sesión empezada no es del tipo del directo, ninguna lleva «●»', async ({ page }) => {

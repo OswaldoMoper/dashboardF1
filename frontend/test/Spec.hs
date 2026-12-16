@@ -23,7 +23,9 @@ import           Common.Saved                (Shown (..), factoryShown,
 import           Common.Session              (SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
-                                              Poll (..), pollIdle)
+                                              Poll (..), noticesHeldLabel,
+                                              pollIdle, radioHeldLabel,
+                                              readingsHeldLabel)
 import           Common.Traces               (TraceRows (..), channelsInOrder,
                                               traceChannels, tracesHeight)
 import           Common.Types                (ComparisonEntry (..),
@@ -41,6 +43,7 @@ import           Common.Types                (ComparisonEntry (..),
                                               WidgetConfig (..), WidgetId (..),
                                               WidgetType (..), emptyLiveRow)
 import           Common.RaceControl          (MessageKind (..), RaceControl (..))
+import           Common.Radio                (RadioMessage (..))
 import           Common.TyreStrategy         (SetRow, setRows)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
@@ -62,6 +65,7 @@ import           Widgets.Live.Helper         (indicatorOf, liveAside,
                                               missingTitle, sessionOf, stateOf)
 import qualified Widgets.LiveTiming.Helper   as LT
 import qualified Widgets.RaceControl.Helper  as RC
+import qualified Widgets.Radio.Helper        as RA
 import qualified Widgets.TyreStrategy.Helper as TS
 import qualified Widgets.Weather.Helper      as W
 
@@ -71,6 +75,7 @@ main = hspec $ do
   liveTimingSpec
   tyreStrategySpec
   raceControlSpec
+  radioSpec
   fetchedSpec
   weatherSpec
   liveSpec
@@ -747,20 +752,81 @@ raceControlSpec = describe "Widgets.RaceControl.Helper" $ do
       every       = Set.fromList [minBound .. maxBound]
 
   it "raceControlViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
-    RC.raceControlViewOf every Nothing F.Pending `shouldBe` RC.Loading
-    RC.raceControlViewOf every Nothing F.Failed `shouldBe` RC.Broken
+    RC.raceControlViewOf every Nothing Nothing F.Pending `shouldBe` RC.Loading
+    RC.raceControlViewOf every Nothing Nothing F.Failed `shouldBe` RC.Broken
 
-  it "raceControlViewOf: ninguno en la sesión, o ninguno hasta el corte, es NoMessages" $ do
-    RC.raceControlViewOf every Nothing (F.Got []) `shouldBe` RC.NoMessages
-    RC.raceControlViewOf every (Just 9) (F.Got [msg 10 "A"]) `shouldBe` RC.NoMessages
+  it "raceControlViewOf: ninguno en la sesión es NoMessages" $
+    RC.raceControlViewOf every Nothing Nothing (F.Got []) `shouldBe` RC.NoMessages
+
+  it "raceControlViewOf: sin aviso de espera y avisos tras el corte, Waiting con lo que falta" $ do
+    RC.raceControlViewOf every (Just 100) Nothing (F.Got [msg 123 "A"])
+      `shouldBe` RC.Waiting (noticesHeldLabel 23)
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [msg 123 "A"])
+      `shouldBe` RC.Waiting "En espera"
 
   it "raceControlViewOf: los hay pero ninguno de los tipos elegidos es AllHidden, no NoMessages" $
-    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing (F.Got [sector 10])
+    RC.raceControlViewOf (Set.fromList [KindRace]) Nothing Nothing (F.Got [sector 10])
       `shouldBe` RC.AllHidden
 
   it "raceControlViewOf: lo más nuevo arriba, hasta el corte incluido" $
-    RC.raceControlViewOf every (Just 20) (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
+    RC.raceControlViewOf every (Just 20) Nothing (F.Got [msg 10 "A", msg 30 "C", msg 20 "B"])
       `shouldBe` RC.Messages [msg 20 "B", msg 10 "A"]
+
+  it "raceControlViewOf: con aviso de espera y nada hasta el corte, Waiting" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [])
+      `shouldBe` RC.Waiting "En espera"
+
+  it "raceControlViewOf: con aviso de espera pero avisos hasta el corte, se enseñan" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") (F.Got [msg 90 "A"])
+      `shouldBe` RC.Messages [msg 90 "A"]
+
+  it "raceControlViewOf: con aviso de espera y sin llegar nada, Loading" $
+    RC.raceControlViewOf every (Just 100) (Just "En espera") F.Pending `shouldBe` RC.Loading
+
+  it "raceControlViewOf: sin aviso de espera y nada, NoMessages" $
+    RC.raceControlViewOf every (Just 100) Nothing (F.Got []) `shouldBe` RC.NoMessages
+
+radioSpec :: Spec
+radioSpec = describe "Widgets.Radio.Helper" $ do
+  let lec  = emptyLiveRow { ltCar = "16", ltDriver = "LEC", ltTeam = "Ferrari" }
+      cars = RA.carDrivers [lec, emptyLiveRow { ltDriver = "SIN" }]
+      msg at car = RadioMessage at car ("https://x/" <> car <> ".mp3")
+
+  it "carDrivers: por número de coche, y las filas sin número no cuentan" $
+    cars `shouldBe` Map.fromList [("16", ("LEC", "Ferrari"))]
+
+  it "radioViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
+    RA.radioViewOf cars Nothing Nothing F.Pending `shouldBe` RA.Loading
+    RA.radioViewOf cars Nothing Nothing F.Failed `shouldBe` RA.Broken
+
+  it "radioViewOf: ninguna en la sesión es NoMessages" $ do
+    RA.radioViewOf cars Nothing Nothing (F.Got []) `shouldBe` RA.NoMessages
+    RA.radioViewOf cars (Just 100) Nothing (F.Got []) `shouldBe` RA.NoMessages
+
+  it "radioViewOf: con aviso de espera y ninguna hasta el corte, Waiting con ese aviso" $ do
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got []) `shouldBe` RA.Waiting "En espera"
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got [msg 123 "16"])
+      `shouldBe` RA.Waiting "En espera"
+
+  it "radioViewOf: con radios hasta el corte se enseñan, aunque haya aviso de espera" $
+    RA.radioViewOf cars (Just 100) (Just "En espera") (F.Got [msg 90 "16"])
+      `shouldBe` RA.Messages [RA.RadioRow 90 "LEC" "Ferrari" "https://x/16.mp3"]
+
+  it "radioViewOf: con Pending y aviso de espera, Loading" $
+    RA.radioViewOf cars (Just 100) (Just "En espera") F.Pending `shouldBe` RA.Loading
+
+  it "radioViewOf: sin aviso de espera y radios tras el corte, Waiting con lo que falta" $
+    RA.radioViewOf cars (Just 100) Nothing (F.Got [msg 123 "16"])
+      `shouldBe` RA.Waiting (radioHeldLabel 23)
+
+  it "radioViewOf: lo más nuevo arriba, hasta el corte incluido, con el piloto y el equipo de la tabla" $
+    RA.radioViewOf cars (Just 20) Nothing (F.Got [msg 10 "16", msg 30 "16", msg 20 "16"])
+      `shouldBe` RA.Messages [ RA.RadioRow 20 "LEC" "Ferrari" "https://x/16.mp3"
+                             , RA.RadioRow 10 "LEC" "Ferrari" "https://x/16.mp3" ]
+
+  it "radioViewOf: un coche que la tabla no trae sale con su número y sin equipo" $
+    RA.radioViewOf cars Nothing Nothing (F.Got [msg 10 "99"])
+      `shouldBe` RA.Messages [RA.RadioRow 10 "99" "" "https://x/99.mp3"]
 
 fetchedSpec :: Spec
 fetchedSpec = describe "Widgets.Fetched.Helper" $ do
@@ -774,6 +840,13 @@ fetchedSpec = describe "Widgets.Fetched.Helper" $ do
     F.delayCutoff 0 1000 `shouldBe` Nothing
     F.delayCutoff 41 1000 `shouldBe` Just 959
 
+  it "heldFor: lo que falta para que el corte alcance el primer instante que lo pasa" $ do
+    F.heldFor Nothing [5] `shouldBe` Nothing
+    F.heldFor (Just 100) [] `shouldBe` Nothing
+    F.heldFor (Just 100) [90] `shouldBe` Nothing
+    F.heldFor (Just 100) [130, 123] `shouldBe` Just 23
+    F.heldFor (Just 100) [100] `shouldBe` Nothing
+
   it "sessionLabel: el gran premio y la sesión; sin sesión, nada" $
     F.sessionLabel Nothing `shouldBe` ""
 
@@ -785,20 +858,37 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
       humidity    = Plot "Humedad" "%" [GaugeHumidity]
 
   it "weatherViewOf: sin nada llegado, Loading; un fallo sin nada, Broken" $ do
-    W.weatherViewOf Nothing F.Pending `shouldBe` W.Loading
-    W.weatherViewOf Nothing F.Failed `shouldBe` W.Broken
+    W.weatherViewOf Nothing Nothing F.Pending `shouldBe` W.Loading
+    W.weatherViewOf Nothing Nothing F.Failed `shouldBe` W.Broken
 
-  it "weatherViewOf: ninguna en la sesión, o ninguna hasta el corte, es NoReadings" $ do
-    W.weatherViewOf Nothing (F.Got []) `shouldBe` W.NoReadings
-    W.weatherViewOf (Just 9) (F.Got [at 10]) `shouldBe` W.NoReadings
+  it "weatherViewOf: ninguna en la sesión, o sin corte, es NoReadings" $ do
+    W.weatherViewOf Nothing Nothing (F.Got []) `shouldBe` W.NoReadings
+    W.weatherViewOf Nothing Nothing (F.Got [at 10]) `shouldBe` W.Readings [at 10 `withTrack` Just 30]
+
+  it "weatherViewOf: sin aviso de espera y lecturas tras el corte, Waiting con lo que falta" $ do
+    W.weatherViewOf (Just 100) Nothing (F.Got [at 123]) `shouldBe` W.Waiting (readingsHeldLabel 23)
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got [at 123]) `shouldBe` W.Waiting "En espera"
+
+  it "weatherViewOf: con aviso de espera y nada hasta el corte, Waiting" $
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got []) `shouldBe` W.Waiting "En espera"
+
+  it "weatherViewOf: con aviso de espera pero lecturas hasta el corte, se enseñan" $
+    W.weatherViewOf (Just 100) (Just "En espera") (F.Got [at 90])
+      `shouldBe` W.Readings [at 90 `withTrack` Just 30]
+
+  it "weatherViewOf: con aviso de espera y sin llegar nada, Loading" $
+    W.weatherViewOf (Just 100) (Just "En espera") F.Pending `shouldBe` W.Loading
+
+  it "weatherViewOf: sin aviso de espera y nada, NoReadings" $
+    W.weatherViewOf (Just 100) Nothing (F.Got []) `shouldBe` W.NoReadings
 
   it "weatherViewOf: hasta el corte incluido, de la más vieja a la más nueva y sin las falsas" $
-    W.weatherViewOf (Just 30) (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
+    W.weatherViewOf (Just 30) Nothing (F.Got [at 40, at 30, (at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20])
       `shouldBe` W.Readings [(at 10) {weReading = reading {wrTrackTemp = Just 0}}, at 20 `withTrack` Nothing, at 30 `withTrack` Just 30]
 
   it "readingsOf: las que se enseñan; cargando, con fallo o sin ninguna, nada" $ do
     W.readingsOf (W.Readings [at 10, at 20]) `shouldBe` [at 10, at 20]
-    map W.readingsOf [W.Loading, W.Broken, W.NoReadings] `shouldBe` [[], [], []]
+    map W.readingsOf [W.Loading, W.Broken, W.NoReadings, W.Waiting "En espera"] `shouldBe` [[], [], [], []]
 
   it "newestAt: la hora más nueva que llegó; sin ninguna, nada" $ do
     W.newestAt (F.Got [at 20, at 40, at 30]) `shouldBe` Just 40
