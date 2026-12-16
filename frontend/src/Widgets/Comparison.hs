@@ -199,14 +199,6 @@ import           Widgets.Live.Helper           (indicatorOf)
 -- El selector va fuera de los 'dyn_', que lo devolverían a su valor inicial en cada
 -- respuesta; sus opciones entran como 'Dynamic' (2026-08-07).
 --
--- La parrilla se pide una sola vez. Parrilla y comparación son dos peticiones que
--- podrían discrepar; hoy las dos van a @latest@ (2026-08-07).
---
--- El 'mdo' cierra un ciclo real —la selección compone la URL y la respuesta marca
--- la selección— que no se cierra en el mismo instante porque 'Client.fetchJson' es
--- asíncrono. El prefill sale de @state@, lo que se está pintando, y no de @resp@
--- (2026-08-07).
---
 -- @revealed@ avisa de que la tarjeta se acaba de enseñar tras estar oculta: oculta
 -- mide 0, así que al enseñarse se vuelve a medir.
 --
@@ -767,8 +759,7 @@ refreshLine LastFailed =
   elClass "p" "status status--stale" $
     text "No se pudo recargar: se muestra la comparación anterior"
 
--- | Los coches que se comparan, de 1 a 5 (decisión 10 de
--- @docs/GapGraficasComparacion.md@ §6): la referencia en su desplegable y los demás
+-- | Los coches que se comparan, de 1 a 5: la referencia en su desplegable y los demás
 -- como etiquetas con su ✕ ('carTags') y «+ ▾» para añadir otro ('addSelect'). Devuelve
 -- la lista que sale de cada cambio del usuario —con ella y los grupos compone la URL
 -- 'comparisonWidget'— y la lista elegida, la referencia primero. Elegir de referencia a
@@ -776,9 +767,7 @@ refreshLine LastFailed =
 --
 -- __La posición inicial del desplegable, 1, no es la selección de verdad:__ es lo que
 -- se ve durante el instante que va del arranque a la primera respuesta. La lista que el
--- gráfico pinta la marca el prefill, y tiene que ser así porque
--- @Handler.Comparison.Helper.defaultDrivers@ son los coches @16@ y @1@ y su posición
--- depende de la parrilla.
+-- gráfico pinta la marca el prefill.
 --
 -- El segundo argumento es la comparación de FastF1, de la que sale el prefill; el
 -- tercero, los números que añaden los grupos ('Common.Comparison.addedCars'), que el
