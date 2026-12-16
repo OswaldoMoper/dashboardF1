@@ -32,7 +32,9 @@ module Handler.Live.Helper
   , endMargin
   , derivedState
   , meetingNames
+  , FastF1CalendarSession (..)
   , schedule
+  , upcomingSchedule
   , CalendarEntry (..)
   , calendarEntries
   , upNext
@@ -174,6 +176,7 @@ import           Data.Ord                    (Down (..), comparing)
 import           Data.Text                   (Text)
 import qualified Data.Text                   as T
 import           Data.Text.Read              (decimal)
+import           Data.Time.Calendar          (toGregorian)
 import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
                                               addUTCTime, diffUTCTime)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
@@ -1184,31 +1187,56 @@ derivedState now os
   where
     margin = endMargin (osName os) (diffUTCTime (osEnd os) (osStart os))
 
--- | El calendario tal como el backend lo guarda: cada sesión con su gran premio.
+-- | Una sesión de @GET \/fastf1\/calendar\/{año}@ del microservicio. Las horas son
+-- las previstas; el fin es el inicio más la duración de su tipo.
+data FastF1CalendarSession = FastF1CalendarSession
+  { fcName      :: Text     -- ^ @\"Practice 1\"@, @\"Sprint\"@, @\"Race\"@…
+  , fcRound     :: Int      -- ^ La ronda del gran premio en su año.
+  , fcGrandPrix :: Text     -- ^ @\"Azerbaijan Grand Prix\"@.
+  , fcStart     :: UTCTime
+  , fcEnd       :: UTCTime
+  }
+  deriving (Eq, Show)
+
+instance FromJSON FastF1CalendarSession where
+  parseJSON = withObject "FastF1CalendarSession" $ \o ->
+    FastF1CalendarSession
+      <$> o .: "name"
+      <*> o .: "round"
+      <*> o .: "grand_prix"
+      <*> o .: "start"
+      <*> o .: "end"
+
+-- | El calendario tal como el backend lo guarda: las sesiones que a esa hora aún no
+-- han acabado (la que acaba justo entonces, todavía sí), con la ronda en 'ssMeeting'.
 --
--- __Junta por clave y no por orden__, porque las dos listas vienen de peticiones
--- distintas: el calendario trae 45 sesiones de 9 grandes premios y @\/meetings@ trae
--- los 27 del año, así que ni coinciden en largo ni en orden.
---
--- __Un gran premio que no esté en la lista deja el nombre en blanco, no tira la
--- sesión__: sin él la sesión sigue sabiendo cómo se llama y cuándo es, que es lo que
--- decide la ventana del feed. Es el mismo criterio con el que 'openf1Session' sirve
--- la sesión sin gran premio.
---
--- __El orden de entrada se conserva__: quien busque «la siguiente» ordena por hora, y
--- hacerlo aquí escondería esa decisión en una función que solo junta.
-schedule :: [Of1Session] -> [Of1Meeting] -> [ScheduledSession]
-schedule sessions meetings = map toScheduled sessions
+-- __El orden de entrada se conserva__: quien busque «la siguiente» ordena por hora.
+schedule :: UTCTime -> [FastF1CalendarSession] -> [ScheduledSession]
+schedule now = map toScheduled . filter ((>= now) . fcEnd)
   where
-    names = meetingNames meetings
-    toScheduled os =
+    toScheduled fc =
       ScheduledSession
-        { ssName      = osName os
-        , ssMeeting   = osMeeting os
-        , ssGrandPrix = Map.findWithDefault "" (osMeeting os) names
-        , ssStart     = osStart os
-        , ssEnd       = osEnd os
+        { ssName      = fcName fc
+        , ssMeeting   = fcRound fc
+        , ssGrandPrix = fcGrandPrix fc
+        , ssStart     = fcStart fc
+        , ssEnd       = fcEnd fc
         }
+
+-- | 'schedule' sobre el calendario del año de esa hora y, si ése ya no trae ninguna
+-- sesión sin acabar, sobre el del siguiente; nunca un tercero. Quien llama pone las dos
+-- peticiones —la del año en curso primero, la del siguiente después— y con ellas el fallo.
+upcomingSchedule
+  :: Monad m
+  => (Integer -> m [FastF1CalendarSession])
+  -> (Integer -> m [FastF1CalendarSession])
+  -> UTCTime
+  -> m [ScheduledSession]
+upcomingSchedule fetchThis fetchNext now = do
+  this <- schedule now <$> fetchThis year
+  if null this then schedule now <$> fetchNext (year + 1) else pure this
+  where
+    (year, _, _) = toGregorian (utctDay now)
 
 -- | Una sesión del calendario tal como la sirve @GET \/api\/calendar@.
 --
@@ -1240,14 +1268,7 @@ calendarEntries = map toEntry
 -- | El nombre de cada gran premio indexado por su clave, que es como llega de
 -- @\/meetings@ y como se busca en todas partes.
 --
--- __Vive aparte de 'schedule' porque tiene dos consumidores y no uno__: aquél junta
--- el calendario, y la caja del 'App.Env' que evita volver a preguntar guarda
--- exactamente esta forma. Escribir el @fromList@ en los dos sitios dejaría que uno
--- decidiera algo distinto del otro ante claves repetidas.
---
 -- __Una clave repetida se queda con el último__, que es lo que hace 'Map.fromList'.
--- No se ha visto en el dato real —OpenF1 publica un objeto por gran premio— y lo que
--- importa es que los dos consumidores resuelvan igual, no cuál de los dos gane.
 meetingNames :: [Of1Meeting] -> Map.Map Int Text
 meetingNames meetings = Map.fromList [(omKey m, omName m) | m <- meetings]
 

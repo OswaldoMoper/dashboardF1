@@ -36,15 +36,12 @@ import           Sync                    (Flights, newFlights)
 -- fin llega pronto —cuatro minutos y trece en la carrera 11369—, así que quien
 -- decide con ellas les pone un margen en vez de creérselas
 -- ('Handler.Live.Helper.feedWindowOpen', 'Handler.Live.Helper.endMargin').
---
--- __El gran premio puede venir en blanco__: sale de una petición distinta a la del
--- calendario, y sin él la sesión sigue sabiendo cómo se llama y cuándo es.
 data ScheduledSession = ScheduledSession
   { ssName      :: Text
     -- ^ @\"Practice 1\"@, @\"Race\"@, @\"Sprint\"@. __El nombre y no el tipo__: es
     -- lo único que distingue un Sprint de una carrera larga, que comparten tipo.
-  , ssMeeting   :: Int     -- ^ Clave del gran premio, que es por donde se juntan.
-  , ssGrandPrix :: Text    -- ^ @\"Azerbaijan Grand Prix\"@, o vacío si no se supo.
+  , ssMeeting   :: Int     -- ^ La ronda del gran premio en su año.
+  , ssGrandPrix :: Text    -- ^ @\"Azerbaijan Grand Prix\"@.
   , ssStart     :: UTCTime
   , ssEnd       :: UTCTime
   }
@@ -209,11 +206,9 @@ data Env = Env
     -- refresco de @\/api\/live@ costaba siete. Ésta era una de las siete, y se pagaba
     -- cada diez segundos para traducir una clave al mismo nombre.
     --
-    -- __Nace llena y casi nunca falla__: el calendario ya pide los grandes premios
-    -- del año entero de una sola vez ('Handler.Live.Context.fetchSchedule'), así que
-    -- desde el primer calendario bueno están los 27. La preguntita de una clave
-    -- suelta queda para la sesión que ya no está en el calendario — el calendario
-    -- solo guarda lo que no ha terminado, y OpenF1 sirve como actual __la última__.
+    -- El calendario ('Handler.Live.Context.fetchSchedule') añade los suyos por
+    -- ronda, que no coincide con ninguna clave; las claves se llenan pregunta a
+    -- pregunta.
     --
     -- __Un nombre en blanco no entra__, o el fallo se volvería permanente: no
     -- saberlo hoy no es saber que no lo tiene.

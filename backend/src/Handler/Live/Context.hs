@@ -66,22 +66,20 @@ import           Control.Exception           (SomeException, displayException,
                                               throwIO, try)
 import           Control.Monad               (forM_, forever, void, when)
 import qualified Data.ByteString             as BS
-import           Data.List                   (nub)
 import           Data.Map.Strict             (Map)
 import qualified Data.Map.Strict             as Map
 import           Data.Maybe                  (fromMaybe, listToMaybe, mapMaybe)
 import           Data.Text                   (Text)
 import qualified Data.Text                   as T
 import qualified Data.Text.IO                as TIO
-import           Data.Time.Calendar          (toGregorian)
-import           Data.Time.Clock             (UTCTime, getCurrentTime, utctDay)
+import           Data.Time.Clock             (UTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
 import qualified Handler.Drivers.Manager     as Drivers
 import           Handler.Feed.Helper         (FeedLive (..), FeedSession)
 import qualified Handler.Feed.Manager        as Feed
 import qualified Handler.Historical.Manager  as Historical
 import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
-                                              FastF1Stints, FeedVerdict (..),
+                                              FastF1CalendarSession, FastF1Stints, FeedVerdict (..),
                                               Of1Interval, Of1Listed (..),
                                               Of1Meeting (..), Of1Session (..),
                                               PastKeep (..), PendingStep (..),
@@ -92,14 +90,14 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock, inheritFinalised,
-                                              matchSession, meetingNames,
+                                              matchSession,
                                               needsOpenF1Stints,
                                               openf1ClockPeriod, openf1Session,
                                               orderedPositions, pastKeep,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
                                               readWeatherLines, rememberSectors, rememberEnd,
-                                              rememberWeather, schedule,
+                                              rememberWeather, upcomingSchedule,
                                               sessionStart, weatherFile, weatherLine,
                                               addedSamples, newRadio, radioLine,
                                               pastRadio, radioFileOf, readRadioLines,
@@ -118,7 +116,8 @@ import           Network.HTTP.Req            (Option, Scheme (..))
 import           Outcome                     (Outcome (..), classify,
                                               httpStatusOf)
 import           Provenance                  (Provenanced (..), isoInstant)
-import           System.Directory            (createDirectoryIfMissing,
+import           Sync                        (trySync)
+import           System.Directory           (createDirectoryIfMissing,
                                               doesFileExist)
 import           System.FilePath             ((</>))
 import           System.IO                   (IOMode (..), SeekMode (..), hFileSize,
@@ -511,22 +510,22 @@ refreshFeedWindow env = do
          modifyTVar' (envMeetingNames env) (Map.union names))
     result
 
--- | El calendario con sus nombres de gran premio, en las dos peticiones que hacen
--- falta. Sin @try@: lo pone quien llama, que es quien sabe qué hacer con el fallo.
---
--- __Devuelve los nombres aparte y no solo dentro del calendario__, porque las
--- sesiones que trae son las que aún no han terminado y los nombres valen para
--- cualquiera — incluida la que OpenF1 sirve como actual, que fuera de fin de semana
--- ya no está en esa lista.
+-- | El calendario sin acabar (upcomingSchedule), con el nombre de cada gran premio
+-- indexado por su ronda ('fetchUpcoming' sobre el microservicio).
 fetchSchedule :: Config -> UTCTime -> IO ([ScheduledSession], Map Int Text)
 fetchSchedule cfg now = do
-  sessions <- Manager.fetchCalendar cfg now
-  meetings <- concat <$> mapM (Manager.fetchMeetings cfg) (years sessions)
-  pure (schedule sessions meetings, meetingNames meetings)
+  sessions <- fetchUpcoming (Manager.fetchCalendar cfg) now
+  pure (sessions, Map.fromList [(ssMeeting s, ssGrandPrix s) | s <- sessions])
+
+-- | 'upcomingSchedule' con esa petición de un año. El fallo de la del año en curso
+-- sale de aquí como excepción, sin @try@: lo pone quien llama. El de la del año
+-- siguiente cuenta como un calendario vacío y se anota en @stderr@ ('noteFailure').
+fetchUpcoming :: (Integer -> IO [FastF1CalendarSession]) -> UTCTime -> IO [ScheduledSession]
+fetchUpcoming fetch = upcomingSchedule fetch nextYear
   where
-    -- Normalmente uno; dos solo en las semanas que cruzan el cambio de año.
-    years = nub . map (yearOf . osStart)
-    yearOf = (\(y, _, _) -> y) . toGregorian . utctDay
+    nextYear year =
+      trySync (fetch year)
+        >>= either (\e -> [] <$ noteFailure ("el calendario de " <> T.pack (show year)) e) pure
 
 -- | El peldaño del feed: despacha sobre lo que 'feedVerdict' decidió.
 --

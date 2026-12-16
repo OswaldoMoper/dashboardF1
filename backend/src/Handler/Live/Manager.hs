@@ -13,22 +13,22 @@ module Handler.Live.Manager where
 import           Config                      (Config (..))
 import           Data.Aeson                  (FromJSON)
 import           Data.Text                   (Text)
-import           Data.Time.Clock             (UTCTime)
+import qualified Data.Text                   as T
 import           Handler.FastF1.Helper       (sessionTimeout)
 import           Handler.FastF1.Manager      (fastf1OptionsWithin, runFastF1)
 import           Handler.Feed.Helper         (FeedRadio)
-import           Handler.Live.Helper         (FastF1Lap, FastF1RaceControl,
+import           Handler.Live.Helper         (FastF1CalendarSession, FastF1Lap,
+                                              FastF1RaceControl,
                                               FastF1Session, FastF1Stints,
                                               FastF1Weather, Of1Interval, Of1Lap,
                                               Of1Listed, Of1Meeting,
                                               Of1Position, Of1Result,
                                               Of1Session)
 import           Handler.OpenF1.Helper       (Of1Stint)
-import           Handler.OpenF1.Manager      (endsAfter, fetchList,
+import           Handler.OpenF1.Manager      (fetchList,
                                               fetchListWith, meetingKey,
                                               meetingYear)
 import           Network.HTTP.Req
-import           Provenance                  (isoInstant)
 
 -- Los cuatro reciben la 'Config' por lo mismo que 'fetchList': de ella sale el
 -- techo de duración del intento. La opción dice de qué sesión
@@ -136,17 +136,12 @@ fetchMeeting cfg key = fetchListWith cfg "meetings" (meetingKey key)
 -- premios en 20,5 KB y 0,63 s.
 --
 -- __Recibe el año por argumento__ y no lo saca del reloj, por lo mismo que
--- 'fetchCalendar' recibe el instante: la URL es función de sus argumentos y nada más.
+-- 'fetchCalendar': la URL es función de sus argumentos y nada más.
 fetchMeetings :: Config -> Integer -> IO [Of1Meeting]
 fetchMeetings cfg year = fetchListWith cfg "meetings" (meetingYear year)
 
--- | El calendario: las sesiones que aún no han terminado a la hora dada.
---
--- __El instante entra por argumento__ y no se pide al reloj aquí, para que la URL
--- que esta función construye sea función de sus argumentos y nada más.
---
--- Medido el 2026-09-15: 45 sesiones en 16,6 KB y 0,62 s, sin acotar por arriba —así
--- que no hace falta inventar ninguna ventana de días— y sin filtrar por año, que
--- daría lo mismo hoy y se rompería en el cambio de año.
-fetchCalendar :: Config -> UTCTime -> IO [Of1Session]
-fetchCalendar cfg now = fetchListWith cfg "sessions" (endsAfter (isoInstant now))
+-- | @GET \/fastf1\/calendar\/{año}@ del microservicio: las sesiones de ese año, acabadas
+-- o no. El año entra por argumento: la URL es función de sus argumentos y nada más.
+fetchCalendar :: Config -> Integer -> IO [FastF1CalendarSession]
+fetchCalendar cfg year =
+  fetchFastF1Within cfg (cfgTelemetryTimeout cfg) "calendar" (T.pack (show year))

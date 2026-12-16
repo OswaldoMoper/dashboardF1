@@ -158,6 +158,7 @@ module Auto.Helper
   , masterAction
   , masterRunArgs
   , masterResetArgs
+  , pieceRunArgs
   , dayLogWindow
   , checksLogWindows
   , journalArgs
@@ -1682,6 +1683,26 @@ masterRunArgs nix dir =
   , "run"
   , ".#dev"
   ]
+
+-- | Los argumentos de @systemd-run --user@ que programan una pieza en esa unidad, con esa
+-- descripción y esos argumentos del temporizador: al disparar corre @\<ejecutable\> dispara
+-- \<carpeta\> \<descripción\> \<args\>@ desde ese directorio, y pararla le manda SIGINT. Con
+-- un socket, la pieza lo recibe como @TELEMETRY_SOCKET@; sin él, no se le pone ninguno.
+pieceRunArgs ::
+  Maybe FilePath -> [String] -> FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> [String]
+pieceRunArgs socket timer exe workDir folder unit label args =
+  [ "--user"
+  , "--unit=" <> T.unpack unit
+  , "--description=" <> T.unpack label
+  ]
+    <> timer
+    <> [ "--timer-property=AccuracySec=1s"
+       , "--property=KillSignal=SIGINT"
+       , "--working-directory=" <> workDir
+       ]
+    <> maybe [] (\s -> ["--setenv=TELEMETRY_SOCKET=" <> s]) socket
+    <> ["--", exe, "dispara", folder, T.unpack label]
+    <> map T.unpack args
 
 -- | Los argumentos de @systemctl@ que quitan a 'masterUnit' la marca de fallo. Con ella,
 -- @systemd-run@ rechaza el nombre; van antes de cada 'masterRunArgs'.

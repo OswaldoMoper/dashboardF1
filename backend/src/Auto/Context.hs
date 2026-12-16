@@ -61,7 +61,8 @@ import           Auto.Helper                (Account, CalendarAnswer,
                                              masterUnitRunning, observerLine,
                                              observerStopLine, onCalendar,
                                              openf1Check, pageCheck, pageUrl,
-                                             pauseFrom, pauseLine, readCalendar,
+                                             pauseFrom, pauseLine, pieceRunArgs,
+                                             readCalendar,
                                              readerAnswer, readerRelaunchLine,
                                              readerTimeoutSeconds, recorderArgs,
                                              recordingFile, recordingLog,
@@ -687,60 +688,33 @@ systemctlJson args = do
     ExitSuccess -> either (Left . T.pack) Right (eitherDecode (BL.fromStrict (encodeUtf8 (T.pack out))))
     _           -> Left (T.strip (T.pack err))
 
--- | Programa una pieza con @systemd-run --user@: a esa hora (UTC) o, con 'Nothing', al
--- segundo. Al disparar corre @\<ejecutable\> dispara \<carpeta\> \<descripción\> \<args\>@
--- desde ese directorio. La descripción es la que luego enseña la vista. Parar la unidad
+-- | Programa una pieza con @systemd-run --user@ ('pieceRunArgs'): a esa hora (UTC) o, con
+-- 'Nothing', al segundo. La descripción es la que luego enseña la vista. Parar la unidad
 -- le manda SIGINT, como Ctrl+C, para que la pieza diga que la cancelaron.
-schedule :: FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> Maybe UTCTime -> IO (Either Text ())
-schedule exe workDir folder unit label args at = do
-  (code, _, err) <-
-    readProcessWithExitCode
-      "systemd-run"
-      ( [ "--user"
-        , "--unit=" <> T.unpack unit
-        , "--description=" <> T.unpack label
-        , maybe "--on-active=1s" (("--on-calendar=" <>) . onCalendar) at
-        , "--timer-property=AccuracySec=1s"
-        , "--property=KillSignal=SIGINT"
-        , "--working-directory=" <> workDir
-        , "--"
-        , exe
-        , "dispara"
-        , folder
-        , T.unpack label
-        ]
-          <> map T.unpack args
-      )
-      ""
-  pure $ case code of
-    ExitSuccess -> Right ()
-    _           -> Left (T.strip (T.pack err))
+schedule ::
+  Maybe FilePath -> FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> Maybe UTCTime
+    -> IO (Either Text ())
+schedule socket exe workDir folder unit label args at =
+  runSystemd
+    (pieceRunArgs socket [maybe "--on-active=1s" (("--on-calendar=" <>) . onCalendar) at]
+       exe workDir folder unit label args)
 
 -- | Como 'schedule', pero se repite: la primera vez tras ese intervalo y después cada
 -- ese intervalo desde que arrancó la anterior.
-scheduleEvery :: FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> NominalDiffTime -> IO (Either Text ())
-scheduleEvery exe workDir folder unit label args every = do
-  let seconds = show (max 1 (round every :: Integer)) <> "s"
-  (code, _, err) <-
-    readProcessWithExitCode
-      "systemd-run"
-      ( [ "--user"
-        , "--unit=" <> T.unpack unit
-        , "--description=" <> T.unpack label
-        , "--on-active=" <> seconds
-        , "--on-unit-active=" <> seconds
-        , "--timer-property=AccuracySec=1s"
-        , "--property=KillSignal=SIGINT"
-        , "--working-directory=" <> workDir
-        , "--"
-        , exe
-        , "dispara"
-        , folder
-        , T.unpack label
-        ]
-          <> map T.unpack args
-      )
-      ""
+scheduleEvery ::
+  Maybe FilePath -> FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> NominalDiffTime
+    -> IO (Either Text ())
+scheduleEvery socket exe workDir folder unit label args every =
+  runSystemd
+    (pieceRunArgs socket ["--on-active=" <> seconds, "--on-unit-active=" <> seconds]
+       exe workDir folder unit label args)
+  where
+    seconds = show (max 1 (round every :: Integer)) <> "s"
+
+-- | @systemd-run@ con esos argumentos; 'Left' con su @stderr@ si no sale bien.
+runSystemd :: [String] -> IO (Either Text ())
+runSystemd runArgs = do
+  (code, _, err) <- readProcessWithExitCode "systemd-run" runArgs ""
   pure $ case code of
     ExitSuccess -> Right ()
     _           -> Left (T.strip (T.pack err))

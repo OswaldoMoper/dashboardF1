@@ -391,6 +391,7 @@ import           Handler.Historical.Manager  (jolpicaRoute, standingsUrl)
 import           Handler.Live.Helper         (Announced (..),
                                               CalendarEntry (..),
                                               ClockVerdict (..), FastF1Lap (..),
+                                              FastF1CalendarSession (..),
                                               FastF1RaceControl (..),
                                               FastF1Session (..),
                                               FastF1Stints (..),
@@ -438,7 +439,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               sessionFinalised,
                                               sessionTypeOf, settlePending,
                                               stillRecent, trackCondition,
-                                              upNext, weatherFile, weatherLine,
+                                              upNext, upcomingSchedule, weatherFile, weatherLine,
                                               newRadio, pastRadio, radioFileOf, radioLine,
                                               readRadioLines, storedRadio,
                                               withEndedAgo, withLapSectors)
@@ -3211,51 +3212,110 @@ main = hspec $ do
           , siCutOffTime = Nothing
           }
 
-  -- Cómo el backend guarda el calendario: cada sesión con su gran premio, juntados
-  -- por clave porque vienen de dos peticiones distintas.
+  -- Cómo el backend guarda el calendario de @\/fastf1\/calendar\/{año}@: cada sesión
+  -- con su ronda y su gran premio, sin las que ya acabaron.
   describe "schedule" $ do
-    it "le pone a cada sesión el nombre de SU gran premio, no el del primero" $
-      -- Hacen falta DOS grandes premios distintos y en orden cruzado respecto a las
-      -- sesiones: con uno solo, o con los dos en el mismo orden, juntar por clave y
-      -- coger el primero darían lo mismo y el caso pasaría sin afirmar nada.
-      map ssGrandPrix
-          (schedule
-             [ scheduledIn 1294 "Race"     "Race"       raceStartsAt raceEndsAt
-             , scheduledIn 1295 "Practice" "Practice 1" bakuP1       bakuP1End
-             ]
-             [ Of1Meeting 1295 "Azerbaijan Grand Prix"
-             , Of1Meeting 1294 "Spanish Grand Prix"
-             ])
-        `shouldBe` ["Spanish Grand Prix", "Azerbaijan Grand Prix"]
+    it "decodifica la respuesta del microservicio, con las horas en UTC" $
+      eitherDecodeStrict
+          (BC.pack
+             "[{\"name\":\"Practice 1\",\"round\":17,\"grand_prix\":\"Azerbaijan Grand Prix\",\
+             \\"start\":\"2026-09-24T08:30:00Z\",\"end\":\"2026-09-24T09:30:00Z\"}]")
+        `shouldBe` Right
+          [FastF1CalendarSession "Practice 1" 17 "Azerbaijan Grand Prix" bakuP1 bakuP1End]
 
-    it "un gran premio que no está deja el nombre en blanco, y NO tira la sesión" $
-      -- Sin nombre la sesión sigue sabiendo cuándo es, que es lo que decide la
-      -- ventana del feed. Perderla entera por la etiqueta sería peor — el mismo
-      -- criterio con el que `openf1Session` sirve la sesión sin gran premio.
-      schedule [scheduled "Race" "Race" raceStartsAt raceEndsAt] []
-        `shouldBe` [ScheduledSession "Race" 1294 "" raceStartsAt raceEndsAt]
+    it "lleva la ronda a ssMeeting y el gran premio de cada sesión al suyo" $
+      -- Dos grandes premios distintos y en orden cruzado respecto a las horas: un campo
+      -- cruzado con otro o un nombre tomado del primero no pasarían.
+      schedule (addUTCTime (-3600) raceStartsAt)
+          [ FastF1CalendarSession "Practice 1" 17 "Azerbaijan Grand Prix" bakuP1       bakuP1End
+          , FastF1CalendarSession "Race"       15 "Spanish Grand Prix"    raceStartsAt raceEndsAt
+          ]
+        `shouldBe` [ ScheduledSession "Practice 1" 17 "Azerbaijan Grand Prix" bakuP1       bakuP1End
+                   , ScheduledSession "Race"       15 "Spanish Grand Prix"    raceStartsAt raceEndsAt
+                   ]
 
-    it "guarda el NOMBRE de la sesión y no su tipo" $
-      -- Es lo que distingue un Sprint de una carrera larga, que comparten
-      -- `session_type`, y de lo que cuelga el margen de `endMargin`.
-      map ssName
-          (schedule
-             [ scheduled "Race"       "Sprint"            sprintStartsAt sprintEndsAt
-             , scheduled "Qualifying" "Sprint Qualifying" sprintStartsAt sprintEndsAt
-             ]
-             [])
-        `shouldBe` ["Sprint", "Sprint Qualifying"]
+    it "quita las que acabaron, y la que acaba justo ahora aún no" $
+      -- El fin es inclusivo: a su hora exacta la sesión sigue; un segundo después, no.
+      map (map ssName . (`schedule` [ FastF1CalendarSession "Race" 15 "Spanish Grand Prix" raceStartsAt raceEndsAt
+                                    , FastF1CalendarSession "Practice 1" 17 "Azerbaijan Grand Prix" bakuP1 bakuP1End
+                                    ]))
+          [raceEndsAt, addUTCTime 1 raceEndsAt, addUTCTime 1 bakuP1End]
+        `shouldBe` [["Race", "Practice 1"], ["Practice 1"], []]
 
     it "conserva el orden de entrada" $
-      -- Ordenar por hora es decisión de quien busque «la siguiente»; hacerlo aquí la
-      -- escondería en una función que solo junta.
+      -- Ordenar por hora es decisión de quien busque «la siguiente».
       map ssStart
-          (schedule
-             [ scheduled "Practice" "Practice 1" bakuP1 bakuP1End
-             , scheduled "Race"     "Race"       raceStartsAt   raceEndsAt
-             ]
-             [])
+          (schedule (addUTCTime (-3600) raceStartsAt)
+             [ FastF1CalendarSession "Practice 1" 17 "Azerbaijan Grand Prix" bakuP1       bakuP1End
+             , FastF1CalendarSession "Race"       15 "Spanish Grand Prix"    raceStartsAt raceEndsAt
+             ])
         `shouldBe` [bakuP1, raceStartsAt]
+
+  -- Qué años se piden: el de la hora dada y, solo si ése ya no trae ninguna sesión
+  -- sin acabar, el siguiente. El par lleva los años pedidos, en orden.
+  describe "upcomingSchedule" $ do
+    let decemberNow = UTCTime (fromGregorian 2026 12 14) 0
+        abuDhabi    = FastF1CalendarSession "Race" 24 "Abu Dhabi Grand Prix"
+                        (UTCTime (fromGregorian 2026 12 6) (13 * 3600))
+                        (UTCTime (fromGregorian 2026 12 6) (15 * 3600))
+        australia   = FastF1CalendarSession "Practice 1" 1 "Australian Grand Prix"
+                        (UTCTime (fromGregorian 2027 3 5) (1 * 3600 + 30 * 60))
+                        (UTCTime (fromGregorian 2027 3 5) (2 * 3600 + 30 * 60))
+        calendars y = ([y :: Integer], case y of
+                         2026 -> [abuDhabi]
+                         2027 -> [australia]
+                         _    -> [])
+        finished y = ([y :: Integer], if y == 2026 then [abuDhabi] else [])
+
+    it "con el año acabado pide el siguiente y da sus sesiones" $
+      fmap (map ssGrandPrix) (upcomingSchedule calendars calendars decemberNow)
+        `shouldBe` ([2026, 2027], ["Australian Grand Prix"])
+
+    it "con sesiones sin acabar en su año no pide el siguiente" $
+      -- Control: el mismo calendario, una semana antes de Abu Dabi.
+      fmap (map ssGrandPrix)
+          (upcomingSchedule calendars calendars (UTCTime (fromGregorian 2026 11 30) 0))
+        `shouldBe` ([2026], ["Abu Dhabi Grand Prix"])
+
+    it "si el siguiente tampoco trae ninguna, da la lista vacía y no pide un tercero" $
+      fmap (map ssGrandPrix)
+          (upcomingSchedule finished finished decemberNow)
+        `shouldBe` ([2026, 2027], [])
+
+    it "pide el año en curso con la primera petición y el siguiente con la segunda" $
+      upcomingSchedule (\y -> ([("este" :: T.Text, y)], [abuDhabi])) (\y -> ([("siguiente", y)], [australia]))
+          decemberNow
+        `shouldBe` ([("este", 2026), ("siguiente", 2027)], schedule decemberNow [australia])
+
+  -- El fallo de la petición del año siguiente cuenta como un calendario vacío; el del
+  -- año en curso sigue saliendo como excepción.
+  describe "LiveContext.fetchUpcoming" $ do
+    let decemberNow = UTCTime (fromGregorian 2026 12 14) 0
+        abuDhabi    = FastF1CalendarSession "Race" 24 "Abu Dhabi Grand Prix"
+                        (UTCTime (fromGregorian 2026 12 6) (13 * 3600))
+                        (UTCTime (fromGregorian 2026 12 6) (15 * 3600))
+        bahrain     = FastF1CalendarSession "Race" 1 "Bahrain Grand Prix"
+                        (UTCTime (fromGregorian 2026 12 20) (15 * 3600))
+                        (UTCTime (fromGregorian 2026 12 20) (17 * 3600))
+        failing y = throwIO (ErrorCall ("503 en " <> show (y :: Integer)))
+
+    it "si el año siguiente falla, queda el calendario del año en curso, y ése se pidió" $ do
+      asked <- newIORef []
+      let fetch y = do
+            atomicModifyIORef' asked (\ys -> (ys <> [y], ()))
+            if y == 2026 then pure [abuDhabi] else failing y
+      sessions <- LiveContext.fetchUpcoming fetch decemberNow
+      years <- readIORef asked
+      (years, sessions) `shouldBe` ([2026, 2027], [])
+
+    it "con sesiones sin acabar en su año no pide el siguiente, aunque fallaría" $
+      -- Control: lo que queda del año en curso llega entero.
+      LiveContext.fetchUpcoming (\y -> if y == 2026 then pure [bahrain] else failing y) decemberNow
+        `shouldReturn` schedule decemberNow [bahrain]
+
+    it "si falla el año en curso, falla entero" $
+      LiveContext.fetchUpcoming (\y -> if y == 2026 then failing y else pure [bahrain]) decemberNow
+        `shouldThrow` (== ErrorCall "503 en 2026")
 
   -- Lo que sirve `/api/calendar` y lee el comando del automatismo.
   describe "calendarEntries" $ do
@@ -3279,9 +3339,7 @@ main = hspec $ do
             ]
        in eitherDecode (encode entries) `shouldBe` Right entries
 
-  -- El índice que `schedule` usa para juntar y que el `Env` guarda para no volver a
-  -- preguntar. Tiene DOS consumidores, y de ahí que exista aparte: escrito en los dos
-  -- sitios, uno podría resolver distinto del otro.
+  -- El índice que el `Env` guarda para no volver a preguntar por una clave de gran premio.
   describe "meetingNames" $ do
     it "indexa por clave, que es por donde se busca en los dos consumidores" $
       meetingNames
@@ -3294,16 +3352,6 @@ main = hspec $ do
     it "sin grandes premios da el índice vacío, que es «no se sabe ninguno»" $
       -- Es lo que hay al arrancar el proceso, y lo que hace que se pregunte.
       meetingNames [] `shouldBe` Map.empty
-
-    it "es el MISMO índice que schedule usa para juntar" $
-      -- Lo que ancla que sacarlo de `schedule` no cambió a quién nombra cada sesión:
-      -- el nombre que sale del calendario y el que sale de la caja son uno.
-      map ssGrandPrix
-          (schedule
-             [scheduled "Race" "Race" raceStartsAt raceEndsAt]
-             [Of1Meeting 1294 "Spanish Grand Prix"])
-        `shouldBe` [Map.findWithDefault "" 1294
-                      (meetingNames [Of1Meeting 1294 "Spanish Grand Prix"])]
 
   -- Qué enseña la mitad derecha de la banda. Cada caso sale de una decisión distinta
   -- y por eso hay uno por cada una, más los controles que impiden que pasen por el
@@ -8687,6 +8735,24 @@ main = hspec $ do
                    , "--working-directory=/home/piloto/MOPER/dashboardF1", "--setenv=OPENF1_LOG=1", "--setenv=PORT=3000"
                    , "--", "/run/current-system/sw/bin/nix", "run", ".#dev" ]
 
+    it "una pieza sin socket se programa sin TELEMETRY_SOCKET" $
+      Auto.pieceRunArgs Nothing ["--on-active=1s"] "/bin/auto" "/home/piloto/MOPER/dashboardF1"
+          "/tmp/dia" "dashboardF1-auto-x" "vigía" ["--puerto", "3000"]
+        `shouldBe` [ "--user", "--unit=dashboardF1-auto-x", "--description=vigía", "--on-active=1s"
+                   , "--timer-property=AccuracySec=1s", "--property=KillSignal=SIGINT"
+                   , "--working-directory=/home/piloto/MOPER/dashboardF1"
+                   , "--", "/bin/auto", "dispara", "/tmp/dia", "vigía", "--puerto", "3000" ]
+
+    it "una pieza con socket lo recibe como TELEMETRY_SOCKET, antes del ejecutable" $
+      Auto.pieceRunArgs (Just "/run/user/1000/telemetry.sock") ["--on-active=60s", "--on-unit-active=60s"]
+          "/bin/auto" "/home/piloto/MOPER/dashboardF1" "/tmp/dia" "dashboardF1-auto-x" "vigía" []
+        `shouldBe` [ "--user", "--unit=dashboardF1-auto-x", "--description=vigía"
+                   , "--on-active=60s", "--on-unit-active=60s"
+                   , "--timer-property=AccuracySec=1s", "--property=KillSignal=SIGINT"
+                   , "--working-directory=/home/piloto/MOPER/dashboardF1"
+                   , "--setenv=TELEMETRY_SOCKET=/run/user/1000/telemetry.sock"
+                   , "--", "/bin/auto", "dispara", "/tmp/dia", "vigía" ]
+
     it "antes de arrancarlo se le quita la marca de fallo a su unidad, por su nombre exacto" $
       Auto.masterResetArgs `shouldBe` ["--user", "reset-failed", "dashboardF1-master.service"]
 
@@ -11315,18 +11381,9 @@ sprintEndsAt = UTCTime (fromGregorian 2026 10 10) (10 * 3600)
 -- Sprint existen para enseñar que el tipo dice @\"Race\"@ y aun así el margen es el
 -- corto. Con el tipo escondido en el helper no se vería.
 --
--- La clave del gran premio es la de España, que es la que no miran los casos del
--- margen. Los de 'schedule' sí la miran y usan 'scheduledIn'.
+-- La clave del gran premio es la de España, que los casos del margen no miran.
 scheduled :: T.Text -> T.Text -> UTCTime -> UTCTime -> Of1Session
-scheduled = scheduledIn 1294
-
--- | La misma, con la clave del gran premio a la vista.
---
--- __Existe porque un helper que la fijara no podía expresar dos grandes premios__, y
--- con uno solo el caso de 'schedule' que afirma «el suyo y no el del primero» pasaba
--- por el motivo equivocado. Lo destapó la prueba al ponerse roja.
-scheduledIn :: Int -> T.Text -> T.Text -> UTCTime -> UTCTime -> Of1Session
-scheduledIn key sType name start end = Of1Session sType name key start end Nothing Nothing
+scheduled sType name start end = Of1Session sType name 1294 start end Nothing Nothing
 
 -- | Las dos primeras sesiones de Bakú y los instantes que rodean a la primera,
 -- tomados del calendario real el 2026-09-15: P1 el 24 a las 08:30 UTC y P2 el mismo
