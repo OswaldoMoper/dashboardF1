@@ -185,8 +185,7 @@ import           Widgets.Weather               (weatherBand, weatherWidget)
 -- en el flujo, y el lienzo se lleva el resto de la ventana.
 --
 -- __Cabecera y banda van dentro de una misma barra pegajosa__ (@.top-bar@), y ése
--- es el único sitio del que no se escapan al deslizar: sueltas, la página desliza
--- lo que mide la cabecera y la banda se va debajo de ella, que es opaca.
+-- es el único sitio del que no se escapan al deslizar (2026-09-15 (j)).
 --
 -- __La cabecera se pliega y la banda no__: 'headerToggle' abre y cierra la primera
 -- y arranca abierta. El botón se monta antes que ella porque el 'Event' que emite
@@ -481,9 +480,8 @@ focusWhenMounted box = go (50 :: Int)
 -- | La banda que dice __de qué sesión__ habla la página, y no una tarjeta
 -- (2026-09-15 (h)).
 --
--- No se desmonta cuando no hay sesión: el lienzo descuenta su alto (2026-09-15 (j)),
--- y una banda que apareciera y desapareciera movería las tarjetas. Sin sesión se
--- queda vacía, que es lo que la hoja de estilos espera.
+-- No se desmonta cuando no hay sesión (2026-09-15 (j)): sin sesión se queda vacía, que
+-- es lo que la hoja de estilos espera.
 --
 -- Recibe el pliegue porque con la cabecera plegada el botón le cae encima y tiene
 -- que cederle sitio; quién lo hace y cuánto, lo dice la hoja.
