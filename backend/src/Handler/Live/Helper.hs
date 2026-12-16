@@ -1270,12 +1270,11 @@ meetingNames meetings = Map.fromList [(omKey m, omName m) | m <- meetings]
 -- __Los seis casos salen de seis decisiones distintas y por eso no se
 -- simplifican:__
 --
--- * __Rodando, la derecha calla__ ('Common.Types.NextSilent'): en carrera el ancho
---   hace falta para lo que está pasando, y la siguiente sería el gran premio de
---   dentro de quince días. Qué cuenta como rodando lo decide
---   'Common.Types.sessionRolling': la sesión en marcha, el criterio que enciende la
---   etiqueta del directo en la página, y __también con bandera a cuadros o roja__,
---   aunque la etiqueta se apague: la derecha sigue con el reloj, parado.
+-- * __Rodando, la derecha calla__ ('Common.Types.NextSilent'). Qué cuenta como
+--   rodando lo decide 'Common.Types.sessionRolling': la sesión en marcha, el
+--   criterio que enciende la etiqueta del directo en la página, y __también con
+--   bandera a cuadros o roja__, aunque la etiqueta se apague: la derecha sigue con
+--   el reloj, parado.
 -- * __Salvo la última bandera a cuadros__, que cuenta ya a la siguiente sin esperar
 --   al @Finalised@: la de una práctica o una carrera, y la de la última parte de una
 --   clasificación. Una clasificación sin parte conocida no la tiene por última.
