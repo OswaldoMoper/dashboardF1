@@ -24,7 +24,6 @@ import           Handler.Live.Helper         (FastF1CalendarSession, FastF1Lap,
                                               Of1Meeting,
                                               Of1Position, Of1Result,
                                               Of1Session)
-import           Handler.OpenF1.Helper       (Of1Stint)
 import           Handler.OpenF1.Manager      (fetchList,
                                               fetchListWith, meetingKey,
                                               meetingYear)
@@ -46,10 +45,6 @@ fetchLaps cfg = fetchListWith cfg "laps"
 -- fila por piloto, sin @date@ que reducir.
 fetchResults :: Config -> Option 'Https -> IO [Of1Result]
 fetchResults cfg = fetchListWith cfg "session_result"
-
--- | @/stints@ de la sesión que diga la opción.
-fetchStints :: Config -> Option 'Https -> IO [Of1Stint]
-fetchStints cfg = fetchListWith cfg "stints"
 
 -- | @/fastf1/stints/{sesión}@ del microservicio, con la clave @AÑO-RONDA-SESIÓN@.
 fetchFastF1Stints :: Config -> Text -> IO FastF1Stints

@@ -108,7 +108,6 @@ module Handler.Live.Helper
   , FastF1Weather (..)
   , FastF1WeatherSample (..)
   , pastWeather
-  , needsOpenF1Stints
   , pastStints
   , driverEntryOf
   , entryDriverOf1
@@ -1898,22 +1897,11 @@ pastWeather = mapMaybe sampleOf . fwtSamples
   where
     sampleOf s = (\at -> Weather (posixSecond at) (fwsReading s)) <$> parseNaiveInstant (fwsUtc s)
 
--- | Si hace falta preguntar los stints a OpenF1: cuando FastF1 no contestó o no llegó
--- entera.
-needsOpenF1Stints :: Maybe FastF1Stints -> Bool
-needsOpenF1Stints = maybe True (not . fsComplete)
-
 -- | Los stints de una sesión pasada (2026-11-14 (a)) a partir de lo que contestó
--- FastF1 y de lo que contestó OpenF1 ('Nothing', no contestó o no se preguntó), y si
--- valen para guardarse.
---
--- FastF1 entera, los suyos. Si no, los de OpenF1 si trajo alguno, y si tampoco, los de
--- FastF1 aunque venga cortada. Solo valen para guardarse los de FastF1 entera y los de
--- OpenF1 con FastF1 cortada: con FastF1 sin contestar, la próxima vez puede contestar.
-pastStints :: Maybe FastF1Stints -> Maybe [Of1Stint] -> ([Of1Stint], Bool)
-pastStints (Just f) _ | fsComplete f = (fsStints f, True)
-pastStints fast (Just open@(_ : _))  = (open, isJust fast)
-pastStints fast _                    = (maybe [] fsStints fast, False)
+-- FastF1 ('Nothing', no contestó), y si valen para guardarse: solo los de una sesión
+-- entera. Cortada, salen los que hay; sin respuesta, ninguno.
+pastStints :: Maybe FastF1Stints -> ([Of1Stint], Bool)
+pastStints fast = (maybe [] fsStints fast, maybe False fsComplete fast)
 
 -- | Un piloto de OpenF1 @\/drivers@ con el tipo de @common@; 'entryDriverOf1' lo devuelve.
 driverEntryOf :: Of1Driver -> DriverEntry

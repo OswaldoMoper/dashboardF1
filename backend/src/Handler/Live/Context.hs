@@ -76,7 +76,6 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock,
-                                              needsOpenF1Stints,
                                               openf1ClockPeriod,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
@@ -90,7 +89,7 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               stillRecent, upNext,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Manager        as Manager
-import           Handler.OpenF1.Helper       (Of1Driver, Of1Stint,
+import           Handler.OpenF1.Helper       (Of1Driver,
                                               assembleStints)
 import           Handler.Query.Helper        (sessionKeyParam)
 import           Handler.Season.Context      (getSeasonForKey)
@@ -189,7 +188,7 @@ askPast env key = do
 -- | Una sesión pasada de FastF1, por el microservicio (2026-11-14 (c)): de qué sesión
 -- habla, su clasificación (la posición, por el orden, y en una clasificación sus partes:
 -- 'Handler.Live.Helper.fastf1Table'), sus vueltas, su parrilla y sus
--- stints ('pastStintsOf', sin OpenF1), y si salió entera. Sin intervalos: los huecos
+-- stints ('pastStintsOf'), y si salió entera. Sin intervalos: los huecos
 -- salen de la clasificación ('Handler.Live.Helper.classificationGaps').
 --
 -- Una sesión aún no corrida da la tabla sin filas con su nombre, y no se guarda
@@ -202,25 +201,19 @@ pastFromFastF1 env key = do
   results <- Manager.fetchFastF1Results cfg rendered
   grid    <- Drivers.fetchDrivers cfg rendered
   laps    <- Manager.fetchFastF1Laps cfg rendered
-  (stints, whole) <- uncurry pastStints <$> pastStintsOf Manager.fetchFastF1Stints cfg key Nothing
+  (stints, whole) <- pastStints <$> pastStintsOf Manager.fetchFastF1Stints cfg key
   let drivers = mapMaybe rawDriverOf1 grid
       (session, rows) = fastf1Table key info drivers results (mapMaybe fastf1Lap laps)
       table = LiveTable (Just session) rows (assembleStints drivers stints) NextUnknown Nothing
   pure (table, whole && not (null rows))
 
--- | Lo que contestan sobre los stints de una sesión pasada ('Nothing', no contestó o no se
--- preguntó): FastF1 primero, con @fromFastF1@ (de él sale el techo:
--- 'Manager.fetchFastF1Stints' o 'Manager.fetchLatestStints'), y OpenF1 solo si hace falta
--- ('needsOpenF1Stints') y hay sesión de OpenF1 que preguntar. La elección es de
--- 'pastStints'.
-pastStintsOf :: (Config -> Text -> IO FastF1Stints) -> Config -> SessionKey -> Maybe (Option 'Https)
-             -> IO (Maybe FastF1Stints, Maybe [Of1Stint])
-pastStintsOf fromFastF1 cfg key session = do
-  fast <- attempt "los stints de FastF1" (fromFastF1 cfg (renderSessionKey key))
-  open <- case session of
-    Just s | needsOpenF1Stints fast -> attempt "los stints de OpenF1" (Manager.fetchStints cfg s)
-    _                               -> pure Nothing
-  pure (fast, open)
+-- | Lo que contesta FastF1 sobre los stints de una sesión pasada ('Nothing', no
+-- contestó), con @fromFastF1@ ('Manager.fetchFastF1Stints' o
+-- 'Manager.fetchLatestStints'). Qué sirve de ello es de 'pastStints'.
+pastStintsOf :: (Config -> Text -> IO FastF1Stints) -> Config -> SessionKey
+             -> IO (Maybe FastF1Stints)
+pastStintsOf fromFastF1 cfg key =
+  attempt "los stints de FastF1" (fromFastF1 cfg (renderSessionKey key))
 
 -- | Un fetch que no tumba nada: 'Nothing' si no sale, y la línea de 'noteFailure'.
 attempt :: Text -> IO a -> IO (Maybe a)

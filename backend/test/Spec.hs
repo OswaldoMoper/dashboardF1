@@ -422,7 +422,6 @@ import           Handler.Live.Helper         (Announced (..),
                                               handoverPhotoPeriod, relayServed, carryHeard,
                                               lapProgress, latestByDriver,
                                               meetingNames,
-                                              needsOpenF1Stints,
                                               openf1ClockIdle,
                                               openf1ClockPeriod, openf1MinGap,
                                               openf1Session, orderedPositions,
@@ -7393,25 +7392,14 @@ main = hspec $ do
           <$> (eitherDecodeStrict fastF1StintsJson :: Either String FastF1Stints)
         `shouldBe` Right (False, 2, [0, 0])
 
-    it "Australia: FastF1 entera, la suya y se guarda; OpenF1 ni se pregunta" $
-      (needsOpenF1Stints (Just australiaWhole), pastStints (Just australiaWhole) Nothing)
-        `shouldBe` (False, (fsStints australiaWhole, True))
+    it "entera: los suyos, y se guarda" $
+      pastStints (Just australiaWhole) `shouldBe` (fsStints australiaWhole, True)
 
-    it "México: FastF1 cortada, los de OpenF1 y se guarda" $
-      (needsOpenF1Stints (Just mexicoCut), pastStints (Just mexicoCut) (Just openMexico))
-        `shouldBe` (True, (openMexico, True))
+    it "cortada: los que hay, y no se guarda" $
+      pastStints (Just mexicoCut) `shouldBe` (fsStints mexicoCut, False)
 
-    it "México sin OpenF1: los de FastF1 cortados, y no se guarda" $
-      pastStints (Just mexicoCut) Nothing `shouldBe` (fsStints mexicoCut, False)
-
-    it "OpenF1 sin stints cuenta como no contestar" $
-      pastStints (Just mexicoCut) (Just []) `shouldBe` (fsStints mexicoCut, False)
-
-    it "FastF1 sin contestar: los de OpenF1, sin guardar; sin ninguno, vacío" $
-      ( needsOpenF1Stints Nothing
-      , pastStints Nothing (Just openMexico)
-      , pastStints Nothing Nothing )
-        `shouldBe` (True, (openMexico, False), ([], False))
+    it "sin respuesta: ninguno, y no se guarda" $
+      pastStints Nothing `shouldBe` ([], False)
 
   describe "Handler.Live.Helper.driverEntryOf" $ do
     prop "un piloto pasa al tipo de common y vuelve igual" $ \(NonNegative n) acronym team ->
@@ -12637,9 +12625,6 @@ australiaWhole =
 mexicoCut :: FastF1Stints
 mexicoCut =
   FastF1Stints False [Of1Stint 4 (Just "MEDIUM") 1 (Just 30) 0, Of1Stint 4 (Just "HARD") 31 (Just 56) 0]
-
-openMexico :: [Of1Stint]
-openMexico = [Of1Stint 4 (Just "MEDIUM") 1 (Just 30) 0, Of1Stint 4 (Just "HARD") 31 (Just 71) 0]
 
 -- | La acción en un hilo aparte: su hilo y dónde deja el resultado, también la excepción.
 forkResult :: IO a -> IO (ThreadId, MVar (Either SomeException a))
