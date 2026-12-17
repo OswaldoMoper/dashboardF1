@@ -114,75 +114,64 @@ module Handler.Live.Helper
   , orderedPositions
   ) where
 
-import           App                         (EndMemory (..),
-                                              ScheduledSession (..),
-                                              SectorMemory (..),
-                                              WeatherHistory (..))
-import           Common.Origin               (Origin (..), Source (..))
-import           Common.RaceControl          (RaceControl (..), inSessionWindow,
-                                              sessionMessages)
-import           Common.Radio                (RadioMessage (..), sessionRadio)
-import           Common.Session              (SeasonRace (..),
-                                              SeasonSession (..),
-                                              SessionCode (..), SessionKey (..),
-                                              latestStartedKey,
-                                              sessionStarted)
-import           Common.Types                (Countdown (..),
-                                              DriverStatus (..),
-                                              LapProgress (..), LiveTable (..),
-                                              LiveTimingRow (..),
-                                              SessionClock (..),
-                                              SessionInfo (..),
-                                              SessionState (..),
-                                              StartNotice (..), StateBasis (..),
-                                              StateReading (..),
-                                              TrackCondition (..),
-                                              TyreStint (..), UpNext (..),
-                                              knockedOutIn, lapSeconds,
-                                              partLabel,
-                                              sessionIsLive, sessionRolling,
-                                              sessionStateFrom)
-import           Common.Weather              (Weather (..), WeatherReading (..))
-import           Control.Applicative         ((<|>))
-import           Control.Monad               (join, mfilter)
-import           Data.Aeson                  (FromJSON (..), ToJSON, Value (..),
-                                              decodeStrict, encode, withObject,
-                                              (.!=), (.:), (.:?))
-import           Data.Aeson.Types            (Parser)
-import           Data.ByteString             (ByteString)
-import qualified Data.ByteString.Char8       as BS8
-import qualified Data.ByteString.Lazy        as BL
-import           Data.Foldable               (toList)
-import           Data.Function               (on)
-import           Data.List                   (find, maximumBy, minimumBy,
-                                              sortOn)
-import           Data.List.NonEmpty          (nonEmpty)
-import qualified Data.List.NonEmpty          as NE
-import qualified Data.Map.Strict             as Map
-import qualified Data.Set                    as Set
-import           Data.Maybe                  (fromMaybe, isJust, listToMaybe,
-                                              mapMaybe)
-import           Data.Ord                    (Down (..), comparing)
-import           Data.Text                   (Text)
-import qualified Data.Text                   as T
-import           Data.Text.Read              (decimal)
-import           Data.Time.Calendar          (toGregorian)
-import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
-                                              addUTCTime, diffUTCTime)
-import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
-import           Data.Time.Format            (defaultTimeLocale, formatTime,
-                                              parseTimeM)
-import           GHC.Generics                (Generic)
-import           Handler.Drivers.Helper      (RawDriver (..))
-import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..),
-                                              FeedRaceControl (..), FeedRadio (..),
-                                              FeedRow (..), FeedSession (..),
-                                              FeedStatus (..), FeedTrack (..),
-                                              FeedWeather (..))
-import           Handler.Season.Helper       (JolpicaRace (..))
-import           Provenance                  (isoInstant)
-import           Text.Printf                 (printf)
+import           App                    (EndMemory (..), ScheduledSession (..),
+                                         SectorMemory (..), WeatherHistory (..))
+import           Common.Origin          (Origin (..), Source (..))
+import           Common.RaceControl     (RaceControl (..), inSessionWindow,
+                                         sessionMessages)
+import           Common.Radio           (RadioMessage (..), sessionRadio)
+import           Common.Session         (SeasonRace (..), SeasonSession (..),
+                                         SessionCode (..), SessionKey (..),
+                                         latestStartedKey, sessionStarted)
+import           Common.Types           (Countdown (..), DriverStatus (..),
+                                         LapProgress (..), LiveTable (..),
+                                         LiveTimingRow (..), SessionClock (..),
+                                         SessionInfo (..), SessionState (..),
+                                         StartNotice (..), StateBasis (..),
+                                         StateReading (..), TrackCondition (..),
+                                         TyreStint (..), UpNext (..),
+                                         knockedOutIn, lapSeconds, partLabel,
+                                         sessionIsLive, sessionRolling,
+                                         sessionStateFrom)
+import           Common.Weather         (Weather (..), WeatherReading (..))
+import           Control.Applicative    ((<|>))
+import           Control.Monad          (join, mfilter)
+import           Data.Aeson             (FromJSON (..), ToJSON, Value (..),
+                                         decodeStrict, encode, withObject,
+                                         (.!=), (.:), (.:?))
+import           Data.Aeson.Types       (Parser)
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString.Char8  as BS8
+import qualified Data.ByteString.Lazy   as BL
+import           Data.Foldable          (toList)
+import           Data.Function          (on)
+import           Data.List              (find, maximumBy, minimumBy, sortOn)
+import           Data.List.NonEmpty     (nonEmpty)
+import qualified Data.List.NonEmpty     as NE
+import qualified Data.Map.Strict        as Map
+import           Data.Maybe             (fromMaybe, isJust, listToMaybe,
+                                         mapMaybe)
+import           Data.Ord               (Down (..), comparing)
+import qualified Data.Set               as Set
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import           Data.Text.Read         (decimal)
+import           Data.Time.Calendar     (toGregorian)
+import           Data.Time.Clock        (NominalDiffTime, UTCTime (..),
+                                         addUTCTime, diffUTCTime)
+import           Data.Time.Clock.POSIX  (utcTimeToPOSIXSeconds)
+import           Data.Time.Format       (defaultTimeLocale, formatTime,
+                                         parseTimeM)
+import           GHC.Generics           (Generic)
+import           Handler.Drivers.Helper (RawDriver (..))
+import           Handler.Feed.Helper    (FeedFlag (..), FeedLive (..),
+                                         FeedNotice (..), FeedRaceControl (..),
+                                         FeedRadio (..), FeedRow (..),
+                                         FeedSession (..), FeedStatus (..),
+                                         FeedTrack (..), FeedWeather (..))
+import           Handler.Season.Helper  (JolpicaRace (..))
+import           Provenance             (isoInstant)
+import           Text.Printf            (printf)
 
 -- | @/drivers@: identidad y equipo del piloto. El número y el acrónimo son
 -- obligatorios: sin uno de ellos no decodifica la lista entera. El equipo, nulo o
@@ -1205,8 +1194,7 @@ calendarEntries = map toEntry
 
 -- | Qué viene después de la sesión que se está enseñando, en ese instante.
 --
--- __Los seis casos salen de seis decisiones distintas y por eso no se
--- simplifican:__
+-- __Los seis casos:__
 --
 -- * __Rodando, la derecha calla__ ('Common.Types.NextSilent'). Qué cuenta como
 --   rodando lo decide 'Common.Types.sessionRolling': la sesión en marcha, el
@@ -1218,18 +1206,14 @@ calendarEntries = map toEntry
 --   clasificación. Una clasificación sin parte conocida no la tiene por última.
 -- * __Sin calendario, no se sabe__ ('Common.Types.NextUnknown'): es el estado con el
 --   que arranca el proceso, y dura lo que tarde la primera petición.
--- * __Sin empezar, se cuenta a ELLA__ ('Common.Types.NextStartsIn'): con la parrilla
---   ya publicada —el feed lo hace hasta cuarenta minutos antes—, lo que hace falta
---   saber es cuándo arranca lo que se está mirando, no lo de después.
+-- * __Sin empezar, se cuenta a ELLA__ ('Common.Types.NextStartsIn').
 -- * __Sin empezar y saliendo tarde, lo que dice control de carrera__
 --   ('Common.Types.siStart'): la hora anunciada ('Common.Types.NextAnnounced') o,
---   sin ella, que sale tarde ('Common.Types.NextDelayed'). El calendario ya no dice
---   cuándo sale, y contar a la siguiente sesión la confundiría con ésta.
+--   sin ella, que sale tarde ('Common.Types.NextDelayed').
 -- * __Acabada o sin estado, se cuenta a la siguiente__ ('Common.Types.NextAfter').
 --
 -- __La siguiente es la de arranque más próximo entre las que aún no han arrancado__,
--- y no la primera de la lista: el calendario llega ordenado, pero depender de ese
--- orden ataría esto a una promesa del calendario que nadie ha comprobado.
+-- y no la primera de la lista.
 --
 -- __La etiqueta es el gran premio, salvo dentro de su propio fin de semana__, donde es
 -- el nombre de la sesión (2026-09-17 (e)). Sin nombre de gran premio se cae al de la

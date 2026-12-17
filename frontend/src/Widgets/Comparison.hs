@@ -69,12 +69,11 @@ import           Common.Chart                  (SectorPace (..),
                                                 frontierCellsAt, sectorSpans)
 import           Common.Comparison             (Axis, Baseline (..),
                                                 ChartType (..), Curve (..),
-                                                LapChoice (..), LapPick (..),
-                                                GroupPick (..), Layer (..),
-                                                LiveCard (..),
-                                                LiveEntry (..), Pair (..),
-                                                WithGroups (..), addCar,
-                                                addedCars, addedLaps,
+                                                GroupPick (..), LapChoice (..),
+                                                LapPick (..), Layer (..),
+                                                LiveCard (..), LiveEntry (..),
+                                                Pair (..), WithGroups (..),
+                                                addCar, addedCars, addedLaps,
                                                 axesInOrder, axisFromKey,
                                                 axisKey, axisLabel, axisNotice,
                                                 axisValues, baselineFromKey,
@@ -85,12 +84,11 @@ import           Common.Comparison             (Axis, Baseline (..),
                                                 chartTypeTraces,
                                                 chartTypesInOrder, curveKey,
                                                 curvesOf, curvesWith,
-                                                defaultAxis,
-                                                defaultChartType, deltaFormula,
-                                                endedNotice, keepCars,
-                                                lapButtons, lapChoiceFromKey,
-                                                lapChoiceKey, lapPicks,
-                                                lapShown, leadingPair,
+                                                defaultAxis, defaultChartType,
+                                                deltaFormula, endedNotice,
+                                                keepCars, lapButtons,
+                                                lapChoiceFromKey, lapChoiceKey,
+                                                lapPicks, lapShown, leadingPair,
                                                 liveCardRows, liveCardStep,
                                                 liveLapLines,
                                                 liveMissingReference, maxCars,
@@ -98,18 +96,19 @@ import           Common.Comparison             (Axis, Baseline (..),
                                                 pickReference, removeCar,
                                                 withGroups)
 import           Common.ComparisonCard         (CardControl (..),
-                                                CardLayout (..), ChartFirst (..),
-                                                ChartMode, chartFirstAreas,
-                                                chartFirstFor, stackedLayout,
+                                                CardLayout (..),
+                                                ChartFirst (..), ChartMode,
                                                 Side (..), axisColumnWidth,
-                                                cardLayout, curveInset,
+                                                cardLayout, chartFirstAreas,
+                                                chartFirstFor, curveInset,
                                                 insideAxisLabels, modeEnabled,
                                                 modeFromKey, modeKey,
                                                 modeOption, modesInOrder,
                                                 otherSide, rowTitle, shownMode,
                                                 showsNames, showsValues,
-                                                tracesInset, valueHeight,
-                                                valuesFitMeasured, vsBeside)
+                                                stackedLayout, tracesInset,
+                                                valueHeight, valuesFitMeasured,
+                                                vsBeside)
 import           Common.Format                 (formatDelta, formatFixed)
 import           Common.Origin                 (Sourced (..))
 import           Common.Pilots                 (Inks (..), inksOr)
@@ -143,8 +142,8 @@ import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
-import           Data.Maybe                    (fromMaybe, isJust,
-                                                isNothing, listToMaybe)
+import           Data.Maybe                    (fromMaybe, isJust, isNothing,
+                                                listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
 import           Data.Time.Clock.POSIX         (utcTimeToPOSIXSeconds)
@@ -167,17 +166,17 @@ import           Widgets.Card                  (CardExtras (..), closeButton)
 import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 Refresh (..), View (..),
                                                 canvasDrawn, carAt, driverLabel,
-                                                dueGap, edgeNotes, gridFor,
-                                                groupLaps, indexedGrid,
+                                                dueGap, edgeNotes, frontPair,
+                                                gridFor, groupLaps, indexedGrid,
                                                 keepExceptions, leftOutNotice,
                                                 liveEntriesFor, liveFor,
                                                 liveInput, markedRule,
                                                 noLapNote, notRunOf, positionOf,
                                                 refreshOf, rowHeightNow,
-                                                rowItems, seriesOf, frontPair,
-                                                setException,
-                                                shownComparison, shownGap,
-                                                shownItemsOf, shownState, step)
+                                                rowItems, seriesOf,
+                                                setException, shownComparison,
+                                                shownGap, shownItemsOf,
+                                                shownState, step)
 import           Widgets.Live                  (LiveView (..), liveBadge)
 import           Widgets.Live.Helper           (indicatorOf)
 
@@ -196,8 +195,7 @@ import           Widgets.Live.Helper           (indicatorOf)
 -- elección del usuario se guarda aparte y vuelve en cuanto caben las dos líneas.
 -- Pulsar la fila la turna con la banda de sectores ('frontierRowAt'); abre con la fila.
 --
--- El selector va fuera de los 'dyn_', que lo devolverían a su valor inicial en cada
--- respuesta; sus opciones entran como 'Dynamic' (2026-08-07).
+-- El selector va fuera de los 'dyn_'; sus opciones entran como 'Dynamic' (2026-08-07).
 --
 -- @revealed@ avisa de que la tarjeta se acaba de enseñar tras estar oculta: oculta
 -- mide 0, así que al enseñarse se vuelve a medir.
