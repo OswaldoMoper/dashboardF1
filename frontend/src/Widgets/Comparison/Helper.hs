@@ -34,6 +34,7 @@ module Widgets.Comparison.Helper
   , rowHeightNow
   , canvasDrawn
   , seriesOf
+  , frontPair
   , rowSeries
     -- * Las vueltas de otras sesiones
   , groupLaps
@@ -50,11 +51,12 @@ import           Common.Account        (retryDue)
 import           Common.Chart          (axisRange, chartHeight, frontierCells)
 import           Common.Comparison     (Added (..), Axis, Baseline,
                                         ChartType (..), Curve (..),
-                                        LapChoice (..), LiveCard (..),
+                                        LapChoice (..), Layer (..),
+                                        LiveCard (..),
                                         LiveEntry (..), Pair (..),
                                         WithGroups (..), addedCars, axisValues,
-                                        chartTypeTraces, frontSeries,
-                                        lapChoicesOffered, lapFor,
+                                        chartTypeTraces, curvesOf,
+                                        frontSeries, lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
                                         liveNoLapFor, maxCars, missingReference,
                                         noLapFor, pairWith)
@@ -316,11 +318,11 @@ rowHeightNow :: ChartMode -> View -> CState -> Double
 rowHeightNow m v (Loaded c) | not (null (frontierCells (rowSeries v c))) = rowHeight m
 rowHeightNow _ _ _          = 0
 
--- | La Δ de la fila de fronteras y la banda: en las trazas, la del par ('seriesOf'); en
--- el tipo 1, la del coche al frente ('Common.Comparison.frontSeries').
+-- | La Δ de la fila de fronteras y la banda: en las trazas, la del par al frente ('seriesOf');
+-- en el tipo 1, la del coche al frente ('Common.Comparison.frontSeries').
 rowSeries :: View -> LapComparison -> [Double]
 rowSeries v
-  | chartTypeTraces (vType v) = seriesOf (vBase v)
+  | chartTypeTraces (vType v) = seriesOf (vBase v) (vFront v)
   | otherwise                 = frontSeries (vBase v) (vFront v)
 
 -- | El alto sin crecer del lienzo pintado: el de las trazas ('Common.Traces.tracesHeight')
@@ -334,10 +336,20 @@ canvasDrawn v (Loaded c)
   , _ : _ : _ <- lcEntries c = Just (tracesHeight (TraceRows (traceChannels (vType v) (vCharts v))))
 canvasDrawn _ _ = Nothing
 
--- | La serie que se pinta con una base: la Δ del coche que no es la base
--- ('Common.Comparison.pairWith'), o @[]@.
-seriesOf :: Baseline -> LapComparison -> [Double]
-seriesOf b = maybe [] pairDelta . pairWith b
+-- | La serie que se pinta con una base y el coche al frente: la Δ de 'frontPair', o @[]@.
+seriesOf :: Baseline -> Maybe Text -> LapComparison -> [Double]
+seriesOf b front = maybe [] pairDelta . frontPair b front
+
+-- | El par que resta la Δ de las trazas: la base y el coche de siglas @front@ si es uno de
+-- los comparados y no es la base; si no, el de los dos primeros ('Common.Comparison.pairWith').
+-- 'Nothing' sin dos coches.
+frontPair :: Baseline -> Maybe Text -> LapComparison -> Maybe Pair
+frontPair b front c =
+  case (find ((== Behind) . cvLayer) cvs, [cv | Just k <- [front], cv <- cvs, cvLayer cv == Front, ceDriver (cvEntry cv) == k]) of
+    (Just base, cv : _) -> Just (Pair (cvEntry base) (cvEntry cv) (cvDelta cv))
+    _                   -> pairWith b c
+  where
+    cvs = curvesOf b front c
 
 -- | Lo que se pinta de la petición de la vuelta de unos pilotos, por siglas, en la sesión de
 -- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla o si lo que

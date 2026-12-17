@@ -66,7 +66,7 @@ import           Common.Blend                (Blend (..), Mark (..), Overlay (..
                                               pointsAlong, pointsAttr, toPixels)
 import           Common.Carry                (Board (..), Carry (..), Grip (..),
                                               Hand (..), Held (..), Scene (..),
-                                              boardOf, heldStyle,
+                                              blockRect, boardOf, heldStyle,
                                               magnetDivisions, scene, stepBoard)
 import           Common.Chart                (SectorPace (..), SectorSpan (..),
                                               axisPoints, axisPointsAmong,
@@ -317,12 +317,14 @@ import           Common.TyreStrategy         (SetBar (..), SetRow (..),
                                               stintTitle, tyreSets)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
-                                              bandGaugesKey, compassPoint,
-                                              gaugeSeries, gaugeText, gauges,
-                                              gaugesFromStored, plotLines,
-                                              plotRange, plots, plottedGauges,
-                                              plottedGaugesKey, shownGaugesKey,
-                                              shownReadings, steadyReadings,
+                                              bandGaugesKey, carouselKey,
+                                              compassPoint, gaugeSeries,
+                                              gaugeText, gauges,
+                                              gaugesFromStored, pickedIndex,
+                                              plotLines, plotRange, plots,
+                                              plottedGauges, plottedGaugesKey,
+                                              shownGaugesKey, shownReadings,
+                                              steadyReadings, stepIndex,
                                               stepPoints, storedGauges)
 import           Config                      (Config (..), openF1Log,
                                               telemetrySocket)
@@ -6202,6 +6204,75 @@ main = hspec $ do
     prop "lo que enseña el contorno es lo que queda al soltar, y si no se deja queda la foto" $
       forAll reachableLayout (carryShowsDrop . snd)
 
+    it "por el título y por la esquina no hay compañera" $ do
+      sceneMate (scene True (toY 2.25 False)) `shouldBe` Nothing
+      sceneMate (scene True (boardOf raceOverviewCards)) `shouldBe` Nothing
+
+    -- Un lienzo de 1200 × 1200 px: 10 px por unidad en los dos ejes.
+    describe "por el tirador del bloque" $ do
+      let ida      = WidgetId "a"
+          idb      = WidgetId "b"
+          cardA    = rectNamed "a" LapComparison (0, 0, 60, 50)
+          cardB    = rectNamed "b" LiveTiming (60, 0, 60, 40)
+          cardC    = rectNamed "c" ConstructorStats (0, 50, 120, 30)
+          square   = (1200, 1200)
+          pair     = [cardA, cardB]
+          trio     = [cardA, cardB, cardC]
+          virtual  = cardA { wcW = 120, wcH = 50 }
+          grab l   = stepBoard True (Press ida (ByBlock idb) (500, 500) square) (boardOf l)
+          by (dx, dy) l = stepBoard True (Point (500 + dx, 500 + dy) False) (grab l)
+          dropAt d l    = boardLayout (stepBoard True Release (by d l))
+          -- El layout de la virtual tras el empuje, repartido a las dos.
+          spread l = case l of
+            v : rest -> Just (cardA { wcX = wcX v, wcY = wcY v } : cardB { wcX = wcX v + 60, wcY = wcY v } : rest)
+            _        -> Nothing
+
+      it "el rectángulo que envuelve a las dos" $
+        blockRect cardA cardB `shouldBe` (0, 0, 120, 50)
+
+      it "+50 px en y: las dos bajan 5 sin cambiar anchos ni altos" $
+        rects (dropAt (0, 50) pair) `shouldBe` [(0, 5, 60, 50), (60, 5, 60, 40)]
+
+      it "con el imán, +23 px cae en 0 y +27 en 5" $
+        map (\dy -> map wcY (dropAt (0, dy) pair)) [23, 27] `shouldBe` [[0, 0], [5, 5]]
+
+      it "hacia la izquierda más allá del borde: x clavado en 0 y la compañera en 60" $ do
+        rects (dropAt (-90000, 0) pair) `shouldBe` [(0, 0, 60, 50), (60, 0, 60, 40)]
+        fmap heldX (sceneHeld (scene True (by (-90000, 0) pair))) `shouldBe` Just 0
+        fmap heldX (sceneMate (scene True (by (-90000, 0) pair))) `shouldBe` Just 60
+
+      it "Esc deja la foto" $ do
+        boardLayout (stepBoard True Cancel (by (0, 50) pair)) `shouldBe` pair
+        boardCarry (stepBoard True Cancel (by (0, 50) pair)) `shouldBe` Nothing
+
+      it "con una compañera que no está, coger no hace nada" $
+        stepBoard True (Press ida (ByBlock (WidgetId "nadie")) (500, 500) square) (boardOf pair)
+          `shouldBe` boardOf pair
+
+      it "la cogida y la compañera se pintan con el mismo desplazamiento" $ do
+        let s = scene True (by (0, 50) pair)
+        sceneHeld s `shouldBe` Just (Held ida 0 5 60 50 True)
+        sceneMate s `shouldBe` Just (Held idb 60 5 60 40 True)
+        fmap (\t -> (wcX t, wcY t, wcW t, wcH t)) (sceneTarget s) `shouldBe` Just (0, 5, 60, 50)
+
+      it "con una tercera debajo y +100 px, las dos quedan como la virtual de 120 × 50 tras el empuje" $ do
+        let expected = applyDrag gridDivisions [virtual, cardC] (MoveTo ida 0 10) >>= spread
+        fmap (map wcY) expected `shouldBe` Just [10, 10, 60]
+        Just (dropAt (0, 100) trio) `shouldBe` expected
+        Just (sceneCards (scene True (by (0, 100) trio))) `shouldBe` expected
+
+      prop "las dos se mueven como la virtual repartida; si no se deja, queda la foto" $
+        forAll ((,) <$> choose (-400, 1400) <*> choose (-400, 400)) $ \(dy, dx) ->
+          let moved   = by (fromIntegral (dx :: Int), fromIntegral (dy :: Int)) trio
+              s       = scene True moved
+              dropped = boardLayout (stepBoard True Release moved)
+          in case (sceneHeld s, dropped) of
+               (Just h, a' : b' : _) | heldFits h ->
+                 dropped == sceneCards s
+                   && wcY a' == wcY b' && wcX b' == wcX a' + 60
+                   && Just dropped == (applyDrag gridDivisions [virtual, cardC] (MoveTo ida (wcX a') (wcY a')) >>= spread)
+               _ -> dropped == trio && sceneCards s == trio
+
   describe "Common.Saved" $ do
     let place w (x, y, wd, ht) = w { wcX = x, wcY = y, wcW = wd, wcH = ht }
         -- Constructores sube arriba del todo y Lap Comparison baja a 30.
@@ -7552,6 +7623,37 @@ main = hspec $ do
     it "la banda recuerda lo suyo aparte de los dos menús del widget" $ do
       let keys = [shownGaugesKey, plottedGaugesKey, bandGaugesKey]
       length (nub keys) `shouldBe` length keys
+
+    it "la gráfica elegida tiene su clave, distinta de las otras tres" $ do
+      let keys = [shownGaugesKey, plottedGaugesKey, bandGaugesKey, carouselKey]
+      length (nub keys) `shouldBe` length keys
+
+    it "pickedIndex: sin dato, 0" $
+      pickedIndex Nothing plots `shouldBe` 0
+
+    it "pickedIndex: el índice del título guardado" $
+      pickedIndex (Just "Presión") plots `shouldBe` 2
+
+    it "pickedIndex: un texto que no es título, 0" $
+      pickedIndex (Just "Lluvia") plots `shouldBe` 0
+
+    it "pickedIndex: sin gráficas, 0" $
+      pickedIndex (Just "Viento") [] `shouldBe` 0
+
+    it "stepIndex: de la última, da la vuelta a la primera" $
+      stepIndex 4 3 1 `shouldBe` 0
+
+    it "stepIndex: de la primera, da la vuelta a la última" $
+      stepIndex 4 0 (-1) `shouldBe` 3
+
+    it "stepIndex: avanza una" $
+      stepIndex 4 1 1 `shouldBe` 2
+
+    it "stepIndex: sin gráficas, 0" $
+      stepIndex 0 5 1 `shouldBe` 0
+
+    it "stepIndex: con una sola, 0" $
+      stepIndex 1 0 1 `shouldBe` 0
 
     it "steadyReadings: la pista a 0 °C entre dos de 30 se quita, y las de alrededor no" $
       tracks (steadyReadings [track 1 30, track 2 0, track 3 30.5])

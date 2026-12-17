@@ -146,6 +146,7 @@ import           Pages.Dashboard.Helper        (JunctionHold (..), addCard,
                                                 droppable, forgetCard,
                                                 grabJunction, junctionSpots,
                                                 junctionStrips, pairBlocks,
+                                                pairHandles,
                                                 slotAttrs, spotStyle,
                                                 stepJunction, stripStyle,
                                                 unpairCard)
@@ -912,8 +913,9 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
     pairOutlines (sceneCards <$> shown) pairs
     downs <- pairStrips (fmap holdPair <$> junction) (loose <$> board) pairs
     links <- pairLinks (loose <$> board) pairs
+    handled <- pairHandleButtons (sceneCards <$> shown) pairs
     let joined f = switchDyn (f . Map.elems <$> outs)
-    pure ( joined (\os -> leftmost [p | (p, _, _, _, _, _) <- os])
+    pure ( leftmost [joined (\os -> leftmost [p | (p, _, _, _, _, _) <- os]), handled]
          , joined (\os -> mconcat [t | (_, t, _, _, _, _) <- os])
          , joined (\os -> leftmost [g | (_, _, g, _, _, _) <- os])
          , joined (\os -> leftmost [s | (_, _, _, s, _, _) <- os])
@@ -1175,6 +1177,42 @@ pairLinks cards pairs = do
                                          , ("stroke-linecap", "round"), ("stroke-linejoin", "round") ]) $ do
       svgEl "path" ("d" =: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71") blank
       svgEl "path" ("d" =: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71") blank
+
+-- | El tirador «⠿ Mover las dos» de cada emparejado que se toca ('pairHandles'), colgado
+-- del borde superior de las dos; la hoja solo lo enseña en edición. Devuelve, por cada vez
+-- que se aprieta el botón izquierdo sobre él, la primera del emparejado, el agarre por el
+-- bloque con la otra ('ByBlock') y dónde, en px de la ventana; al coger, el navegador no
+-- selecciona texto.
+pairHandleButtons :: MonadWidget t m
+                  => Dynamic t [WidgetConfig] -> Dynamic t [CardPair]
+                  -> m (Event t (WidgetId, Grip, (Double, Double)))
+pairHandleButtons cards pairs = do
+  downs <- listWithKey (handles <$> cards <*> pairs) $ \_ d -> do
+    (e, _) <- elDynAttr' "button" (attrs <$> d) (text "⠿ Mover las dos")
+    let raw = DOM.uncheckedCastTo DOM.HTMLElement (_element_raw e)
+    grabs <- fmapMaybe id <$> wrapDomEvent raw (`DOM.on` DOM.mouseDown) grab
+    pure (attachWith (\(CardPair a b, _) at -> (a, ByBlock b, at)) (current d) grabs)
+  pure (switchDyn (leftmost . Map.elems <$> downs))
+  where
+    handles ws ps = Map.fromList [ (key p, h) | h@(p, _) <- pairHandles ws ps ]
+    key (CardPair a b) = (min a b, max a b)
+    attrs (CardPair (WidgetId a) (WidgetId b), at) = Map.fromList
+      [ ("type", "button")
+      , ("class", "pair-handle")
+      , ("style", spotStyle at)
+      , ("data-card", a)
+      , ("data-mate", b)
+      , ("title", "Arrastra: mueve el bloque entero")
+      , ("aria-label", "Arrastra: mueve el bloque entero")
+      ]
+    grab = do
+      which <- Mouse.getButton =<< DOM.event
+      if which /= 0
+        then pure Nothing
+        else do
+          DOM.preventDefault
+          (x, y) <- DOM.mouseClientXY
+          pure (Just (fromIntegral x, fromIntegral y))
 
 -- | Envuelve un widget en su __slot__: el rectángulo que le da sitio en el
 -- lienzo, con el estilo que calcula 'slotStyle', y con la esquina ◢ que solo se ve

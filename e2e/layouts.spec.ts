@@ -289,6 +289,61 @@ test.describe('el arrastre', () => {
     expect(await units(page)).toEqual([[0, 0, 60, 90], [60, 0, 60, 95], [0, 90, 60, 30], [60, 95, 60, 25]]);
   });
 
+  test('el tirador mueve las dos emparejadas', async ({ page }) => {
+    const layer = page.locator('.canvas__layer').first();
+    const handle = layer.locator('.pair-handle');
+    await page.getByRole('button', { name: '✎ Editar layout' }).click();
+    await layer.getByTitle('Emparejar Live Timing con Lap Comparison').click();
+    await page.waitForTimeout(600);
+    await expect(handle).toHaveCount(1);
+    await expect(handle).toBeVisible();
+    await expect(handle).toHaveText('⠿ Mover las dos');
+    await expect(handle).toHaveAttribute('title', 'Arrastra: mueve el bloque entero');
+    await expect(handle).toHaveAttribute('aria-label', 'Arrastra: mueve el bloque entero');
+
+    // Cuelga del borde de arriba de las dos, centrado sobre la junta, sin pisar la banda.
+    const box = (await handle.boundingBox())!;
+    const lane = (await layer.boundingBox())!;
+    const band = (await page.locator('.session-band').boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - (lane.x + lane.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y + box.height - lane.y)).toBeLessThanOrEqual(1);
+    expect(box.y - (band.y + band.height)).toBeGreaterThanOrEqual(-EPS);
+
+    const before = await units(page);
+    const grab = async (dy: number) => {
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + (dy * lane.height) / 120, { steps: 12 });
+    };
+
+    // Esc a mitad: las dos se llevan y vuelven.
+    await grab(30);
+    await expect(page.locator('.widget-slot--held')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    expect(await units(page)).toEqual(before);
+
+    // Soltar: las dos bajan lo mismo, sin cambiar de tamaño, y las de debajo se apartan.
+    await grab(30);
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    await expect(page.locator('.widget-slot--held')).toHaveCount(0);
+    const after = await units(page);
+    const dy = after[0][1] - before[0][1];
+    expect(dy).toBeGreaterThan(0);
+    expect(after[1][1] - before[1][1]).toBe(dy);
+    expect(after[0][0]).toBe(before[0][0]);
+    expect(after[1][0]).toBe(before[1][0]);
+    for (const i of [0, 1]) expect(after[i].slice(2)).toEqual(before[i].slice(2));
+    expect([after[2], after[3]]).not.toEqual([before[2], before[3]]);
+
+    await page.getByRole('button', { name: '✓ Terminar edición' }).click();
+    await expect(handle).toBeHidden();
+  });
+
   test('fuera de edición el título no coge la tarjeta', async ({ page }) => {
     await carry(page, 3, 0, -88);
     await page.mouse.up();

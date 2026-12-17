@@ -8,7 +8,8 @@ import           Common.Comparison           (Baseline (..), ChartType (..),
                                               LiveEntry (..), chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
                                               Added (..), WithGroups (..),
-                                              Curve (..), Layer (..))
+                                              Curve (..), Layer (..),
+                                              deltaFormula)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race,
@@ -127,6 +128,18 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
         `shouldBe` [(0, 0, 120, 120)]
       D.pairBlocks [live, drivers] [joined] `shouldBe` [(0, 0, 60, 90)]
 
+    it "el tirador: arriba de las dos, en la junta o en el centro si una va sobre otra" $ do
+      let stacked = CardPair (WidgetId "drivers") (WidgetId "live")
+          wide    = drivers {wcW = 80}
+          self    = CardPair (WidgetId "live") (WidgetId "live")
+          apart   = CardPair (WidgetId "drivers") (WidgetId "lap-comparison")
+      D.pairHandles [live, lap, drivers] [joined, stacked, self, apart]
+        `shouldBe` [(joined, (60, 0)), (stacked, (30, 0))]
+      D.pairHandles [lap, live] [CardPair (WidgetId "lap-comparison") (WidgetId "live")]
+        `shouldBe` [(CardPair (WidgetId "lap-comparison") (WidgetId "live"), (60, 0))]
+      D.pairHandles [live, wide] [stacked] `shouldBe` [(stacked, (40, 0))]
+      D.pairHandles [live] [joined] `shouldBe` []
+
   describe "el separador de la junta" $ do
     let live    = cfg (WidgetId "live") LiveTiming (0, 0, 60, 90)
         far     = cfg (WidgetId "far") ConstructorStats (60, 90, 60, 30)
@@ -176,22 +189,29 @@ dashboardSpec = describe "Pages.Dashboard.Helper" $ do
 
   describe "slotAttrs" $ do
     it "sin nada cogido, su clase y el rectángulo con el que la pinta la escena" $
-      D.slotAttrs lap (Scene [moved] Nothing Nothing)
+      D.slotAttrs lap (Scene [moved] Nothing Nothing Nothing)
         `shouldBe` Map.fromList [("class", D.slotClass moved), ("style", slotStyle moved)]
 
     it "sin estar en la escena, su propio rectángulo" $
-      D.slotAttrs lap (Scene [] Nothing Nothing)
+      D.slotAttrs lap (Scene [] Nothing Nothing Nothing)
         `shouldBe` Map.fromList [("class", D.slotClass lap), ("style", slotStyle lap)]
 
     it "la que se lleva sigue al puntero, y si ahí no se deja va marcada" $ do
       let held fits = Held (widgetId lap) 1 2 30 40 fits
-      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just (held f)) Nothing)) | f <- [True, False] ]
+      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just (held f)) Nothing Nothing)) | f <- [True, False] ]
         `shouldBe` map Just ["widget-slot widget-slot--held", "widget-slot widget-slot--held widget-slot--blocked"]
-      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just (held True)) Nothing)) `shouldBe` Just (heldStyle (held True))
+      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just (held True)) Nothing Nothing)) `shouldBe` Just (heldStyle (held True))
+
+    it "la compañera que se lleva con el tirador sigue al puntero como la cogida" $ do
+      let mate fits = Held (widgetId lap) 61 2 60 85 fits
+          other     = Held (WidgetId "live") 1 2 60 90 True
+      [ Map.lookup "class" (D.slotAttrs lap (Scene [lap] (Just other) Nothing (Just (mate f)))) | f <- [True, False] ]
+        `shouldBe` map Just ["widget-slot widget-slot--held", "widget-slot widget-slot--held widget-slot--blocked"]
+      Map.lookup "style" (D.slotAttrs lap (Scene [lap] (Just other) Nothing (Just (mate True)))) `shouldBe` Just (heldStyle (mate True))
 
     it "otra cogida no cambia la suya" $
-      D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing)
-        `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing)
+      D.slotAttrs lap (Scene [lap] (Just (Held (WidgetId "otra") 1 2 30 40 True)) Nothing Nothing)
+        `shouldBe` D.slotAttrs lap (Scene [lap] Nothing Nothing Nothing)
 
   describe "addCard y dropCard" $ do
     let boards = map widgets [raceOverview, qualy, strategy, race]
@@ -352,17 +372,30 @@ canvasSpec = do
       flat = filter (not . chartTypeTraces) chartTypesInOrder
   describe "seriesOf" $
     it "con los dos coches con vuelta, una Δ por frontera; si a uno le falta, ninguna" $ do
-      length (C.seriesOf AgainstReference both) `shouldBe` 4
-      C.seriesOf AgainstReference refNoLap `shouldBe` []
+      length (C.seriesOf AgainstReference Nothing both) `shouldBe` 4
+      C.seriesOf AgainstReference Nothing refNoLap `shouldBe` []
 
   describe "rowSeries" $
-    it "en el tipo 1, la Δ del coche al frente; en las trazas, la del par" $ do
+    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, en las trazas la de los dos primeros" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "16" (26, 27, 27), car "4" (26, 27.5, 27), car "1" (25, 27, 27)]}
           front f t = (view t AgainstReference) {C.vFront = f}
       C.rowSeries (front (Just "1") SectorDelta) three `shouldBe` [0, -1, -1, -1]
       C.rowSeries (front Nothing SectorDelta) three `shouldBe` [0, 0, 0.5, 0.5]
-      C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
+      C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, -1, -1, -1]
+      C.rowSeries (front Nothing TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
+
+  describe "frontPair" $
+    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar o con un pulsado ajeno, los dos primeros" $ do
+      let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
+          three = (comparisonN 0) {lcEntries = [car "LEC" (26, 27, 27), car "NOR" (26, 27.5, 27), car "RUS" (25, 27, 27)]}
+          formula = fmap deltaFormula
+      formula (C.frontPair AgainstReference (Just "RUS") three) `shouldBe` Just "RUS − LEC"
+      formula (C.frontPair AgainstReference (Just "NOR") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference Nothing three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "LEC") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "XXX") three) `shouldBe` Just "NOR − LEC"
+      formula (C.frontPair AgainstReference (Just "RUS") (comparisonN 0)) `shouldBe` Nothing
 
   describe "groupLaps" $
     it "las vueltas de los pilotos pedidos, en su orden; nada del ejemplo ni de un fallo" $ do
@@ -942,6 +975,59 @@ weatherSpec = describe "Widgets.Weather.Helper" $ do
   it "tickLabel: HH:MM con el desfase" $ do
     W.tickLabel 0 3600 `shouldBe` "01:00"
     W.tickLabel (-21600) 0 `shouldBe` "18:00"
+
+  it "weatherMode: el primero que quepa, de más a menos" $ do
+    let ps = plots
+    W.weatherMode (1800, 1000) 6 ps `shouldBe` W.Stacked
+    W.weatherMode (900, 300) 6 ps `shouldBe` W.Columns 4 4
+    W.weatherMode (450, 300) 6 ps `shouldBe` W.Columns 2 4
+    W.weatherMode (450, 220) 6 ps `shouldBe` W.Columns 2 2
+    W.hiddenPlots (W.weatherMode (450, 220) 6 ps) ps `shouldBe` drop 2 ps
+    W.weatherMode (450, 180) 6 ps `shouldBe` W.Columns 2 2
+    W.weatherMode (200, 140) 6 ps `shouldBe` W.OneAtATime 70
+    W.weatherMode (200, 100) 6 ps `shouldBe` W.FiguresOnly
+    W.hiddenPlots (W.weatherMode (200, 100) 6 ps) ps `shouldBe` ps
+    W.weatherMode (200, 100) 6 [] `shouldBe` W.FiguresOnly
+
+  it "notFitNotice: nombra las que no caben" $ do
+    let [temp, hum, pres, wind] = plots
+    W.notFitNotice [] `shouldBe` Nothing
+    W.notFitNotice [pres, wind] `shouldBe` Just "Presión y Viento no caben: agranda la tarjeta"
+    W.notFitNotice [wind] `shouldBe` Just "Viento no cabe: agranda la tarjeta"
+    W.notFitNotice [hum, pres, wind] `shouldBe` Just "Humedad, Presión y Viento no caben: agranda la tarjeta"
+    W.notFitNotice [temp, hum] `shouldBe` Just "Temperatura y Humedad no caben: agranda la tarjeta"
+
+  it "weatherMode: nunca Columns sin columnas ni sin gráficas, y lo oculto completa lo enseñado" $
+    property $ forAll (choose (100, 2000)) $ \w -> forAll (choose (100, 2000)) $ \h ->
+      forAll (choose (1, 4)) $ \k -> do
+        let ps = take k plots
+            m  = W.weatherMode (w, h) 6 ps
+            hidden = W.hiddenPlots m ps
+            shown  = take (length ps - length hidden) ps
+        counterexample (show m) $
+          (case m of
+             W.Columns c n -> c >= 1 && n >= 1
+             _             -> True)
+            && shown ++ hidden == ps
+
+  it "weatherMode: más alto con el mismo ancho nunca enseña menos gráficas" $
+    property $ forAll (choose (100, 2000)) $ \w -> forAll (choose (100, 1999)) $ \h ->
+      forAll (choose (1, 4)) $ \k -> forAll (choose (1, 50)) $ \d -> do
+        let ps = take k plots
+            rank m = case m of
+              W.FiguresOnly  -> 0 :: Int
+              W.OneAtATime _ -> 1
+              W.Columns _ j  -> 1 + j
+              W.Stacked      -> 100
+        counterexample (show (W.weatherMode (w, h) 6 ps, W.weatherMode (w, h + d) 6 ps)) $
+          rank (W.weatherMode (w, h) 6 ps) <= rank (W.weatherMode (w, h + d) 6 ps)
+
+  it "plotCaption: título y la última cifra de cada línea" $ do
+    W.plotCaption temperature [(GaugeAir, 24.6), (GaugeTrack, 28)] `shouldBe` "Temperatura Aire 24.6 · Pista 28.0"
+    W.plotCaption humidity [(GaugeHumidity, 58.3)] `shouldBe` "Humedad % 58.3"
+
+  it "spanLabels: inicio y fin del eje" $
+    W.spanLabels 0 (9 * 3600 + 6 * 60, 11 * 3600 + 30 * 60) `shouldBe` ("09:06", "11:30")
   where
     withTrack w x = w {weReading = (weReading w) {wrTrackTemp = x}}
 

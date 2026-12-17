@@ -23,6 +23,23 @@ module Widgets.Weather.Helper
   , tickAnchor
   , tickLabel
   , gaugeClass
+  , WeatherMode (..)
+  , figuresLineHeight
+  , columnWidth
+  , columnBlockHeight
+  , columnPlotHeight
+  , noticeHeight
+  , carouselBarHeight
+  , carouselHoursHeight
+  , carouselMinPlot
+  , carouselMaxPlot
+  , tileRows
+  , stackedHeight
+  , weatherMode
+  , hiddenPlots
+  , notFitNotice
+  , plotCaption
+  , spanLabels
   ) where
 
 import           Common.Format          (formatFixed)
@@ -145,3 +162,76 @@ gaugeClass = \case
   GaugePressure -> "pressure"
   GaugeWind     -> "wind"
   GaugeRain     -> "rain"
+
+-- | Cómo se reparte el cuerpo de la tarjeta.
+data WeatherMode
+  = Stacked               -- ^ Cifras en rejilla y todas las gráficas, una bajo otra.
+  | Columns Int Int       -- ^ Cifras en una línea; @Columns columnas cuántasGráficas@.
+  | OneAtATime Double     -- ^ Cifras en una línea y una gráfica a la vez, de ese alto en px.
+  | FiguresOnly           -- ^ Sólo la línea de cifras.
+  deriving (Eq, Show)
+
+-- | Medidas en px del modo por columnas y del carrusel.
+figuresLineHeight, columnWidth, columnBlockHeight, columnPlotHeight, noticeHeight,
+  carouselBarHeight, carouselHoursHeight, carouselMinPlot, carouselMaxPlot :: Double
+figuresLineHeight   = 30
+columnWidth         = 220
+columnBlockHeight   = 120
+columnPlotHeight    = 80
+noticeHeight        = 18
+carouselBarHeight   = 24
+carouselHoursHeight = 16
+carouselMinPlot     = 48
+carouselMaxPlot     = 120
+
+-- | Las filas de cifras en rejilla para ese ancho de cuerpo y ese número de cifras.
+tileRows :: Double -> Int -> Int
+tileRows w n = ceiling (fromIntegral n / fromIntegral (max 1 (floor ((w - 8) / 144) :: Int)) :: Double)
+
+-- | El alto en px del modo 'Stacked' con esas gráficas.
+stackedHeight :: Double -> Int -> [Plot] -> Double
+stackedHeight w nf ps =
+  16 + 54 * fromIntegral (tileRows w nf) + sum [plotHeight p + 22 | p <- ps] + 22
+
+-- | El modo que cabe en un cuerpo de ese (ancho, alto) con esas cifras y esas gráficas
+-- (ya filtradas con 'Common.Weather.plotLines'); el primero que quepa, de más a menos.
+weatherMode :: (Double, Double) -> Int -> [Plot] -> WeatherMode
+weatherMode (w, h) nf ps
+  | h >= stackedHeight w nf ps = Stacked
+  | n == 0                     = FiguresOnly
+  | rows <= fit 0              = Columns c n
+  | fit noticeHeight >= 1      = Columns c (min n (c * fit noticeHeight))
+  | avail >= carouselBarHeight + carouselMinPlot + carouselHoursHeight
+                               = OneAtATime (min carouselMaxPlot (avail - carouselBarHeight - carouselHoursHeight))
+  | otherwise                  = FiguresOnly
+  where
+    n     = length ps
+    avail = h - figuresLineHeight
+    c     = max 1 (min n (floor (w / columnWidth)))
+    rows  = ceiling (fromIntegral n / fromIntegral c :: Double) :: Int
+    fit r = floor ((avail - r) / columnBlockHeight) :: Int
+
+-- | Las gráficas que ese modo no enseña, en su orden.
+hiddenPlots :: WeatherMode -> [a] -> [a]
+hiddenPlots (Columns _ k) xs = drop k xs
+hiddenPlots FiguresOnly xs   = xs
+hiddenPlots _ _              = []
+
+-- | El aviso de las gráficas que no caben; 'Nothing' sin ninguna.
+notFitNotice :: [Plot] -> Maybe Text
+notFitNotice [] = Nothing
+notFitNotice ps = Just (names <> verb <> ": agranda la tarjeta")
+  where
+    ts    = map plotTitle ps
+    names = case ts of
+      [t] -> t
+      _   -> T.intercalate ", " (take (length ts - 1) ts) <> " y " <> T.concat (drop (length ts - 1) ts)
+    verb  = if length ts == 1 then " no cabe" else " no caben"
+
+-- | El título de una gráfica con la última cifra de cada línea: @Temperatura Aire 24.6 · Pista 28.0@.
+plotCaption :: Plot -> [(Gauge, Double)] -> Text
+plotCaption p gvs = T.intercalate " " (plotTitle p : [T.intercalate " · " [lineLabel p g v | (g, v) <- gvs] | not (null gvs)])
+
+-- | La hora de inicio y la de fin del eje, @HH:MM@, con ese desfase.
+spanLabels :: Int -> (Int, Int) -> (Text, Text)
+spanLabels zone (t0, t1) = (tickLabel zone t0, tickLabel zone t1)

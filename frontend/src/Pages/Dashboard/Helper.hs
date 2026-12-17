@@ -1,6 +1,6 @@
 -- | Lo puro de 'Pages.Dashboard': la clase y el estilo de cada slot, meter y sacar
 -- tarjetas del tablero, dónde van el eslabón de cada junta, el separador de cada
--- emparejado y el contorno de cada bloque, y el arrastre del separador.
+-- emparejado, su tirador y el contorno de cada bloque, y el arrastre del separador.
 --
 -- __No importa Reflex ni nada del navegador__: @frontend-test@ lo compila con GHC
 -- nativo.
@@ -20,6 +20,7 @@ module Pages.Dashboard.Helper
   , junctionSpots
   , junctionStrips
   , pairBlocks
+  , pairHandles
   , slotAttrs
   , slotClass
   , spotStyle
@@ -42,16 +43,18 @@ import           Control.Monad         (guard)
 import           Data.List             (elemIndex, find, nub, partition, tails)
 import           Data.Map              (Map)
 import qualified Data.Map              as Map
-import           Data.Maybe            (fromMaybe, listToMaybe, mapMaybe)
+import           Data.Maybe            (catMaybes, fromMaybe, listToMaybe,
+                                        mapMaybe)
 import           Data.Text             (Text)
 import qualified Data.Text             as T
 
 -- | Clase y estilo del slot según lo que se pinta: la que se lleva sigue al puntero
--- ('heldStyle') y se marca si ahí no se deja; las demás, en su rectángulo.
+-- ('heldStyle') y se marca si ahí no se deja, y la compañera que se lleva con ella
+-- ('sceneMate'), igual; las demás, en su rectángulo.
 slotAttrs :: WidgetConfig -> Scene -> Map Text Text
-slotAttrs wc s = case sceneHeld s of
-  Just h | heldId h == widgetId wc -> Map.fromList [("class", heldClass h), ("style", heldStyle h)]
-  _ -> Map.fromList [("class", slotClass r), ("style", slotStyle r)]
+slotAttrs wc s = case find ((== widgetId wc) . heldId) (catMaybes [sceneHeld s, sceneMate s]) of
+  Just h -> Map.fromList [("class", heldClass h), ("style", heldStyle h)]
+  _      -> Map.fromList [("class", slotClass r), ("style", slotStyle r)]
   where
     r = fromMaybe wc (find ((== widgetId wc) . widgetId) (sceneCards s))
     heldClass h
@@ -156,6 +159,29 @@ pairBlocks ws = mapMaybe box . foldr join [] . map (\(CardPair a b) -> [a, b])
       cs -> let x = minimum (map wcX cs)
                 y = minimum (map wcY cs)
             in Just (x, y, maximum [wcX c + wcW c | c <- cs] - x, maximum [wcY c + wcH c | c <- cs] - y)
+
+-- | El tirador de cada emparejado que se toca: el emparejado y su punto de anclaje, en
+-- unidades del lienzo. Arriba, el borde superior de las dos; en horizontal, la junta si
+-- están lado a lado ('Beside') y el centro del rectángulo que las envuelve si una está
+-- sobre la otra ('Above'). En el orden de la lista; los que no se tocan, no están en el
+-- tablero o emparejan una tarjeta consigo misma no salen.
+pairHandles :: [WidgetConfig] -> [CardPair] -> [(CardPair, (Double, Double))]
+pairHandles ws = mapMaybe handle
+  where
+    handle p@(CardPair i k) = do
+      guard (i /= k)
+      a <- find ((== i) . widgetId) ws
+      b <- find ((== k) . widgetId) ws
+      j <- junctionOf a b
+      let top = fromIntegral (min (wcY a) (wcY b))
+      pure (p, (across j a b, top))
+    across Beside a b
+      | wcX a + wcW a == wcX b = fromIntegral (wcX b)
+      | otherwise              = fromIntegral (wcX a)
+    across Above a b =
+      let x0 = min (wcX a) (wcX b)
+          x1 = max (wcX a + wcW a) (wcX b + wcW b)
+      in fromIntegral (x0 + x1) / 2
 
 -- | El estilo de lo que se centra en un punto del lienzo (en unidades): @left@ y @top@.
 spotStyle :: (Double, Double) -> Text
