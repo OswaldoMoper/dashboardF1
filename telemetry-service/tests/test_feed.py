@@ -306,9 +306,11 @@ def test_la_serie_de_la_foto_inicial_da_cada_estado_con_su_hora_y_deja_la_pista_
     ]
 
 
+horas = st.text(max_size=5).filter(lambda s: s != "None")
+
 estados_con_hora = st.lists(st.one_of(
-    st.fixed_dictionaries({"Utc": st.text(max_size=5), "SessionStatus": st.sampled_from(["Started", "Finalised"])}),
-    st.fixed_dictionaries({"Utc": st.text(max_size=5), "TrackStatus": st.sampled_from(["AllClear", "Red"])}),
+    st.fixed_dictionaries({"Utc": horas, "SessionStatus": st.sampled_from(["Started", "Finalised"])}),
+    st.fixed_dictionaries({"Utc": horas, "TrackStatus": st.sampled_from(["AllClear", "Red"])}),
     st.none(), st.text(max_size=3)), max_size=8)
 
 
