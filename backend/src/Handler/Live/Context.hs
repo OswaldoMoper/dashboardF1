@@ -71,14 +71,13 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               Of1Meeting (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
-                                              fastf1Lap, fastf1Session,
+                                              fastf1Lap, fastf1Table,
                                               feedRaceControl, feedRadio,
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock,
                                               needsOpenF1Stints,
                                               openf1ClockPeriod,
-                                              orderedPositions,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
                                               readWeatherLines, rememberSectors, rememberEnd,
@@ -188,7 +187,8 @@ askPast env key = do
       pure (Provenanced Fresh (Just FastF1) Nothing table)
 
 -- | Una sesión pasada de FastF1, por el microservicio (2026-11-14 (c)): de qué sesión
--- habla, su clasificación (la posición, por el orden), sus vueltas, su parrilla y sus
+-- habla, su clasificación (la posición, por el orden, y en una clasificación sus partes:
+-- 'Handler.Live.Helper.fastf1Table'), sus vueltas, su parrilla y sus
 -- stints ('pastStintsOf', sin OpenF1), y si salió entera. Sin intervalos: los huecos
 -- salen de la clasificación ('Handler.Live.Helper.classificationGaps').
 --
@@ -204,8 +204,8 @@ pastFromFastF1 env key = do
   laps    <- Manager.fetchFastF1Laps cfg rendered
   (stints, whole) <- uncurry pastStints <$> pastStintsOf Manager.fetchFastF1Stints cfg key Nothing
   let drivers = mapMaybe rawDriverOf1 grid
-      rows = assembleRows drivers (orderedPositions results) [] (mapMaybe fastf1Lap laps) results
-      table = LiveTable (Just (fastf1Session key info)) rows (assembleStints drivers stints) NextUnknown Nothing
+      (session, rows) = fastf1Table key info drivers results (mapMaybe fastf1Lap laps)
+      table = LiveTable (Just session) rows (assembleStints drivers stints) NextUnknown Nothing
   pure (table, whole && not (null rows))
 
 -- | Lo que contestan sobre los stints de una sesión pasada ('Nothing', no contestó o no se

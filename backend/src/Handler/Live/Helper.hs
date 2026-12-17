@@ -114,6 +114,7 @@ module Handler.Live.Helper
   , entryDriverOf1
   , FastF1Session (..)
   , fastf1Session
+  , fastf1Table
   , sessionTypeOf
   , FastF1Lap (..)
   , fastf1Lap
@@ -144,12 +145,13 @@ import           Common.Types                (Countdown (..), DriverEntry (..),
                                               StartNotice (..), StateBasis (..),
                                               StateReading (..),
                                               TrackCondition (..), UpNext (..),
-                                              lapSeconds, partLabel,
+                                              knockedOutIn, lapSeconds,
+                                              partLabel,
                                               sessionIsLive, sessionRolling,
                                               sessionStateFrom)
 import           Common.Weather              (Weather (..), WeatherReading (..))
 import           Control.Applicative         ((<|>))
-import           Control.Monad               (mfilter)
+import           Control.Monad               (join, mfilter)
 import           Data.Aeson                  (FromJSON (..), ToJSON, Value (..),
                                               decodeStrict, encode, withObject,
                                               (.!=), (.:), (.:?))
@@ -345,6 +347,9 @@ data Of1Result = Of1Result
   , orDuration :: Maybe Double
     -- ^ El tiempo que la clasificación ordena, en segundos; 'Nothing' si el piloto
     -- no tiene ninguno. Ver 'classificationTime': __no siempre es una vuelta__.
+  , orParts    :: [Maybe Double]
+    -- ^ En una clasificación, el tiempo de cada parte en segundos, en orden y con
+    -- 'Nothing' en la que no tiene ninguno; vacía si @duration@ no es un arreglo.
   }
   deriving (Eq, Show)
 
@@ -358,13 +363,15 @@ data Of1Result = Of1Result
 -- @duration@ entra por la misma puerta y por el mismo motivo que los dos gaps de
 -- 'Of1Interval': con @.:? … .!= Null@, la clave ausente y el nulo comparten rama.
 instance FromJSON Of1Result where
-  parseJSON = withObject "Of1Result" $ \o ->
+  parseJSON = withObject "Of1Result" $ \o -> do
+    duration <- o .:? "duration" .!= Null
     Of1Result
       <$> o .: "driver_number"
       <*> o .:? "dnf" .!= False
       <*> o .:? "dns" .!= False
       <*> o .:? "dsq" .!= False
-      <*> (classificationTime <$> (o .:? "duration" .!= Null))
+      <*> pure (classificationTime duration)
+      <*> pure (partTimes duration)
 
 -- | El tiempo por el que la clasificación ordena, a partir del valor crudo de
 -- @duration@.
@@ -383,6 +390,13 @@ classificationTime (Number n) = Just (realToFrac n)
 classificationTime (Array xs) =
   NE.last <$> nonEmpty [ realToFrac n :: Double | Number n <- toList xs ]
 classificationTime _ = Nothing
+
+-- | El tiempo de cada parte de una clasificación a partir del valor crudo de
+-- @duration@: uno por elemento del arreglo, 'Nothing' en el que no es un número.
+-- Cualquier otra forma da la lista vacía.
+partTimes :: Value -> [Maybe Double]
+partTimes (Array xs) = [ case v of { Number n -> Just (realToFrac n); _ -> Nothing } | v <- toList xs ]
+partTimes _          = []
 
 -- | Estado de un piloto a partir de las tres banderas de @/session_result@.
 --
@@ -1943,6 +1957,51 @@ fastf1Session key info =
     , siEntries = []
     , siCutOffTime = Nothing
     }
+
+-- | La sesión y las filas de la tabla de FastF1 de una sesión pasada: la sesión de
+-- 'fastf1Session' y las filas de 'assembleRows' con la posición por el orden de la
+-- clasificación ('orderedPositions') y sin intervalos. En una clasificación, además,
+-- sus partes ('withParts').
+fastf1Table :: SessionKey -> FastF1Session -> [Of1Driver] -> [Of1Result] -> [Of1Lap]
+            -> (SessionInfo, [LiveTimingRow])
+fastf1Table key info drivers results laps =
+  withParts results (fastf1Session key info)
+    (assembleRows drivers (orderedPositions results) [] laps results)
+
+-- | Lo que la tabla final del feed da de una clasificación, sacado de 'orParts': la
+-- última parte en 'siPart'; en 'siEntries', los @n@ coches de la clasificación, los
+-- 10 de la última parte y entre medias @n - (n - 10) \`div\` 2@ (@[22, 16, 10]@,
+-- @[20, 15, 10]@); y en 'siCutOffTime', el 107 % de la mejor de la primera parte,
+-- truncado al milésimo. Por fila, la mejor de cada parte ('ltPartBests', @"-"@ sin
+-- tiempo), la de la última ('ltPartBestLap'), si cayó antes
+-- ('Common.Types.knockedOutIn' por su posición) y si no tiene vuelta de la primera
+-- parte dentro del 107 % ('ltCutoff').
+--
+-- Sin partes en ningún resultado, o con menos de tres, o con 10 coches o menos, la
+-- sesión y las filas salen como entran.
+withParts :: [Of1Result] -> SessionInfo -> [LiveTimingRow] -> (SessionInfo, [LiveTimingRow])
+withParts results s rows
+  | parts /= 3 || cars <= 10 = (s, rows)
+  | otherwise                = (session, map row rows)
+  where
+    parts = maximum (0 : map (length . orParts) results)
+    cars = length results
+    session = s { siPart       = Just parts
+                , siEntries    = [cars, cars - (cars - 10) `div` 2, 10]
+                , siCutOffTime = formatLap <$> cutoff }
+    firstOf = join . listToMaybe
+    cutoff = (\best -> fromIntegral (floor (best * 1.07 * 1000 + 1e-6) :: Int) / 1000)
+               . minimum <$> nonEmpty (mapMaybe (firstOf . orParts) results)
+    row r =
+      let times = take parts (maybe [] orParts (find ((== ltCar r) . T.pack . show . orNumber) results)
+                              <> repeat Nothing)
+          shown = map (maybe "-" formatLap) times
+      in r { ltPartBests   = shown
+           , ltPartBestLap = last ("-" : shown)
+           , ltKnockedOut  = isJust (knockedOutIn session (ltPosition r))
+           , ltCutoff      = case (firstOf times, cutoff) of
+               (Just lap, Just limit) -> lap > limit
+               _                      -> True }
 
 -- | El tipo de sesión tal como lo nombra el feed, por el código de la clave.
 sessionTypeOf :: SessionCode -> Text

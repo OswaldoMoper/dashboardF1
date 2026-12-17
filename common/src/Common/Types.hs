@@ -205,12 +205,24 @@ rowBreaks session = map (\r -> session >>= breakAbove r)
   where
     breakAbove r s = do
       part <- siPart s
-      let passing q = listToMaybe (drop q (siEntries s))
-          above n   = Just (ltPosition r - 1) == passing n
+      let above n = Just (ltPosition r - 1) == passingFrom s n
       if ltKnockedOut r
         then (\q -> BreakKnockedOut ("fuera en " <> partLabel s q))
                <$> listToMaybe (filter above [1 .. part - 1])
         else if above part then Just BreakCut else Nothing
+
+-- | Cuántos pasan de la parte @q@ de una clasificación, que son los que entran en la
+-- siguiente ('siEntries'); 'Nothing' si no se sabe o si @q@ es la última.
+passingFrom :: SessionInfo -> Int -> Maybe Int
+passingFrom s q = listToMaybe (drop q (siEntries s))
+
+-- | En qué parte anterior a la en curso ('siPart') cae quien acaba en esa posición, por
+-- la misma regla que 'rowBreaks': con 'siEntries' @[22, 16, 10]@ y la Q3 en curso, el
+-- 17 cae en la Q1 y el 11 en la Q2. 'Nothing' si pasa, o sin parte o sin entradas.
+knockedOutIn :: SessionInfo -> Int -> Maybe Int
+knockedOutIn s pos = do
+  part <- siPart s
+  listToMaybe [ q | q <- [1 .. part - 1], Just n <- [passingFrom s q], pos > n ]
 
 -- | El 107 % junto al título de Live Timing: @107 %: 1:45.800@. Solo en la Q1: en las
 -- siguientes el feed sigue mandando el último.

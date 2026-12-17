@@ -411,7 +411,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               closesFeedWindow, derivedState,
                                               driverEntryOf, endMargin,
                                               entryDriverOf1, fastf1Lap,
-                                              fastf1Session, feedRaceControl,
+                                              fastf1Session, fastf1Table, feedRaceControl,
                                               feedRadio, feedRows,
                                               feedSession, feedStatus,
                                               feedVerdict, feedWindowLead,
@@ -7459,6 +7459,56 @@ main = hspec $ do
                       , (2, "NOR", "+10.000", "+10.000", "1:23.456")
                       , (3, "LEC", "+25.500", "+15.500", "0:59.500") ]
 
+  describe "Handler.Live.Helper.fastf1Table (las partes de una clasificación)" $ do
+    -- Q de 22 coches: Q1 desde 1:38.879 (el 107 %, 1:45.800, el de la Q de Malasia), el
+    -- 21 fuera del 107 % y el 22 sin tiempo; el 16 pasó a la Q2 sin marcar vuelta.
+    let q22 i = [ if i == 22 then Nothing else Just (if i == 21 then 106.0 else 98.879 + fromIntegral (i - 1) / 10)
+                , if i <= 16 && i /= 16 then Just (97.0 + fromIntegral i / 10) else Nothing
+                , if i <= 10 then Just (96.0 + fromIntegral i / 10) else Nothing ]
+        (qSession, qRows) = partsTable (SessionKey 2026 22 Qualifying) "Qualifying" 22 q22
+        row p = [ r | r <- qRows, ltPosition r == p ]
+
+    it "decodifica las tres partes de duration, con Nothing donde no hay tiempo" $
+      map orParts (either error id (eitherDecodeStrict (partsResultsJson 2 (\i -> [Just 90.5, if i == 1 then Just 89.25 else Nothing, Nothing]))) :: [Of1Result])
+        `shouldBe` [[Just 90.5, Just 89.25, Nothing], [Just 90.5, Nothing, Nothing]]
+
+    it "Q de 22: la última parte, cuántos entran en cada una y el 107 % de la Q1" $
+      (siPart qSession, siEntries qSession, siCutOffTime qSession)
+        `shouldBe` (Just 3, [22, 16, 10], Just "1:45.800")
+
+    it "Q de 22: eliminados del 11 al 22, con las rayas de la tabla final del feed" $
+      ( [ ltPosition r | r <- qRows, ltKnockedOut r ]
+      , [ (ltPosition r, b) | (r, Just b) <- zip qRows (rowBreaks (Just qSession) qRows) ] )
+        `shouldBe` ([11 .. 22], [(11, BreakKnockedOut "fuera en Q2"), (17, BreakKnockedOut "fuera en Q1")])
+
+    it "Q de 22: la mejor de cada parte, la de la última y el 107 %" $
+      map (\r -> (ltPosition r, ltPartBests r, ltPartBestLap r, ltCutoff r)) (concatMap row [1, 16, 17, 21, 22])
+        `shouldBe` [ (1, ["1:38.879", "1:37.100", "1:36.100"], "1:36.100", False)
+                   , (16, ["1:40.379", "-", "-"], "-", False)
+                   , (17, ["1:40.479", "-", "-"], "-", False)
+                   , (21, ["1:46.000", "-", "-"], "-", True)
+                   , (22, ["-", "-", "-"], "-", True) ]
+
+    it "sprint quali de 20: SQ, entradas 20, 15 y 10, y las rayas de SQ1 y SQ2" $
+      let sq i = [ Just (100.0 + fromIntegral i / 10)
+                 , if i <= 15 then Just (99.0 + fromIntegral i / 10) else Nothing
+                 , if i <= 10 then Just (98.0 + fromIntegral i / 10) else Nothing ]
+          (s, rows) = partsTable (SessionKey 2026 22 SprintQualifying) "Sprint Qualifying" 20 sq
+      in ( siPart s, siEntries s, siCutOffTime s
+         , [ ltPosition r | r <- rows, ltKnockedOut r ]
+         , [ (ltPosition r, b) | (r, Just b) <- zip rows (rowBreaks (Just s) rows) ]
+         , map ltPartBestLap (take 1 rows) )
+           `shouldBe` ( Just 3, [20, 15, 10], Just "1:47.107", [11 .. 20]
+                      , [(11, BreakKnockedOut "fuera en SQ2"), (16, BreakKnockedOut "fuera en SQ1")]
+                      , ["1:38.100"] )
+
+    it "fuera de clasificación no hay partes: la tabla de siempre" $
+      let (s, rows) = fastf1Table (SessionKey 2026 22 Race) (FastF1Session "Gran Premio" "Race" True)
+                        (mapMaybe rawDriverOf1 (decodeDrivers driverGrid))
+                        (either error id (eitherDecodeStrict fastF1ResultsJson)) []
+      in (siPart s, siEntries s, siCutOffTime s, map (\r -> (ltPartBests r, ltPartBestLap r, ltKnockedOut r, ltCutoff r)) rows)
+           `shouldBe` (Nothing, [], Nothing, replicate 3 ([], "", False, False))
+
   describe "Common.RaceControl" $ do
     let start = 1795795200
         end   = start + 3600
@@ -11816,7 +11866,30 @@ timedResult number duration =
     , orDns      = False
     , orDsq      = False
     , orDuration = duration
+    , orParts    = []
     }
+
+-- | Una clasificación de FastF1 de @n@ coches con la forma de @\/fastf1\/results@, en el
+-- orden de la clasificación: el coche @100 + i@ acaba @i@, y su @duration@ es el arreglo
+-- de partes que dé @parts i@ (@null@ donde no hay tiempo).
+partsResultsJson :: Int -> (Int -> [Maybe Double]) -> ByteString
+partsResultsJson n parts =
+  "[" <> BC.intercalate "," [ entry i | i <- [1 .. n] ] <> "]"
+  where
+    entry i =
+      "{\"position\":" <> BC.pack (show i)
+        <> ",\"driver_number\":" <> BC.pack (show (100 + i))
+        <> ",\"dnf\":false,\"dns\":false,\"dsq\":false"
+        <> ",\"duration\":[" <> BC.intercalate "," (map (maybe "null" (BC.pack . show)) (parts i)) <> "]}"
+
+-- | La tabla de FastF1 de una clasificación de @n@ coches ya decodificada, con su
+-- parrilla (coche @100 + i@, acrónimo @Ci@) y sin vueltas.
+partsTable :: SessionKey -> T.Text -> Int -> (Int -> [Maybe Double]) -> (SessionInfo, [LiveTimingRow])
+partsTable key name n parts =
+  fastf1Table key (FastF1Session "Gran Premio" name True) drivers results []
+  where
+    results = either error id (eitherDecodeStrict (partsResultsJson n parts)) :: [Of1Result]
+    drivers = [ Of1Driver (100 + i) (T.pack ("C" <> show i)) "Equipo" | i <- [1 .. n] ]
 
 -- | Un arreglo JSON a partir de sus elementos. 'Data.Aeson.Array' pide un @Vector@,
 -- y traerlo aquí haría depender la suite de @vector@ solo por el constructor.
