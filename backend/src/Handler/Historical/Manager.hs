@@ -1,14 +1,11 @@
 -- | Cliente Jolpica (Ergast) — plumbing HTTP de estadísticas históricas.
 --
 -- Acceso a la API pública de Jolpica (@api.jolpi.ca\/ergast\/f1@) con el cliente
--- @req@. Base de URL propia: NO reusa 'Handler.OpenF1.Manager.fetchList', que está
--- fijado a @openf1Base@ + @session_key=latest@. Si más adelante hay >1 consumidor de
--- Jolpica, se extraerá un cliente compartido (mismo criterio que OpenF1).
+-- @req@. Base de URL propia. Si más adelante hay >1 consumidor de Jolpica, se extraerá
+-- un cliente compartido.
 --
--- Lo que sí comparte con OpenF1 es la __política de fallo__, y vive en
--- 'Handler.PublicApi.Manager': las dos son redes públicas y no pueden degradar a
--- velocidades distintas. Se importa de allí y no de 'Handler.OpenF1.Manager' para
--- que este cliente no dependa del otro. Lo mismo la línea del log de cada petición
+-- La __política de fallo__ vive en 'Handler.PublicApi.Manager', para que no diverja
+-- de la de otra red pública. Lo mismo la línea del log de cada petición
 -- ('Handler.PublicApi.Helper'), que aquí sale siempre.
 module Handler.Historical.Manager
   ( jolpicaBase

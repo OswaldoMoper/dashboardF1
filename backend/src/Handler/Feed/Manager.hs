@@ -39,8 +39,7 @@ feedBase host = http host /: "fastf1" /: "live"
 -- como fallo.
 --
 -- __Lo que el llamador tiene que saber:__ pasar de este techo no es «tarda mucho»,
--- es un fallo del feed, y un fallo del feed sirve desde la cache __sin__ intentar
--- OpenF1 (2026-09-12). O sea que este número decide cuánto se espera antes de
+-- es un fallo del feed, y un fallo del feed sirve desde la cache. O sea que este número decide cuánto se espera antes de
 -- enseñar dato viejo, no cuánto se espera antes de reintentar.
 --
 -- __El margen sobre los 17 s no es de adorno:__ cada cliente abierto sostiene su
@@ -64,7 +63,7 @@ feedTimeout = responseTimeout (feedTimeoutSeconds * 1000000)
 -- __La tabla vacía es la respuesta normal cuando no hay sesión en marcha__, y no un
 -- error: el microservicio reserva el @503@ para el feed caído. Los dos casos llegan
 -- aquí distintos —filas vacías frente a excepción— porque la escalera los trata al
--- revés, y fundirlos cerraría el camino a OpenF1 fuera de sesión.
+-- revés, y fundirlos cerraría el camino al relevo fuera de sesión.
 --
 -- Lanza si el servicio está apagado, si vence el techo o si responde otra forma; es
 -- el @try@ del 'Handler.Live.Context' quien decide qué hacer con eso.

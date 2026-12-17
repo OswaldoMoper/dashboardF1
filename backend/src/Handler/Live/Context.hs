@@ -14,7 +14,7 @@
 --
 -- __Y antes de nada se mira si toca preguntarle__ ('Handler.Live.Helper.feedWindowOpen'):
 -- la foto cuesta 16-23 s y fuera de sesión no trae nada que servir, así que el
--- calendario de OpenF1 dice cuándo abre la ventana y el propio feed, al dar la
+-- calendario de FastF1 dice cuándo abre la ventana y el propio feed, al dar la
 -- sesión por finalizada, dice cuándo se cierra. Con la ventana cerrada se sirve lo
 -- guardado y el refresco deja de pagar la foto.
 --
@@ -52,9 +52,8 @@ import           Control.Exception           (SomeException, displayException,
                                               throwIO, try)
 import           Control.Monad               (forM_, forever, void, when)
 import qualified Data.ByteString             as BS
-import           Data.Map.Strict             (Map)
 import qualified Data.Map.Strict             as Map
-import           Data.Maybe                  (fromMaybe, listToMaybe, mapMaybe)
+import           Data.Maybe                  (fromMaybe, mapMaybe)
 import           Data.Text                   (Text)
 import qualified Data.Text                   as T
 import qualified Data.Text.IO                as TIO
@@ -67,18 +66,15 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               FastF1CalendarSession, FastF1Stints, FeedVerdict (..),
                                               Handover (..), handover,
                                               handoverPhotoDue, relayServed, carryHeard,
-                                              Of1Driver,
-                                              Of1Interval,
                                               assembleStints,
-                                              Of1Meeting (..),
-                                              assembleRows, calendarEntries,
+                                              calendarEntries,
                                               clockVerdict, closesFeedWindow,
                                               fastf1Lap, fastf1Table,
                                               feedRaceControl, feedRadio,
                                               feedVerdict, feedWindowOpen,
                                               fetchFailure, finaliseBox,
                                               freezeClock,
-                                              openf1ClockPeriod,
+                                              liveClockPeriod,
                                               pastRaceControl, pastStints,
                                               pastWeather, rawDriverOf1,
                                               readWeatherLines, rememberSectors, rememberEnd,
@@ -94,7 +90,6 @@ import qualified Handler.Live.Manager        as Manager
 import           Handler.Query.Helper        (sessionKeyParam)
 import           Handler.Season.Context      (getSeasonForKey)
 import           Handler.Season.Helper       (readJolpica)
-import           Network.HTTP.Req            (Option, Scheme (..))
 import           Outcome                     (Outcome (..), classify,
                                               httpStatusOf)
 import           Provenance                  (Provenanced (..), isoInstant)
@@ -111,7 +106,7 @@ type LiveResult = Provenanced LiveTable
 -- | La tabla de live timing, por la escalera de cuatro peldaños.
 --
 -- Antes de la escalera se mira la ventana del feed; cerrada, se sirve lo guardado
--- sin pagar la foto ('fromOpenF1'). Solo está cerrada cuando el calendario dice que
+-- sin pagar la foto ('fromRelay'). Solo está cerrada cuando el calendario dice que
 -- no hay sesión o cuando el feed dio la última por finalizada (2026-09-15 (c) y (d)).
 --
 -- Con la ventana abierta decide lo que devuelve el feed (2026-09-12 (u) y
@@ -139,7 +134,7 @@ getLiveTiming env = do
           try (Feed.fetchFeedLive (envConfig env))
             :: IO (Either SomeException FeedLive)
         either (const (fromCache env)) (fromFeed env) feed
-      else fromOpenF1 env
+      else fromRelay env
   withUpNext env result >>= withEnd env
 
 -- | @\/api\/live@ con su @?session=@: sin él, 'getLiveTiming'; con una clave, la sesión
@@ -402,36 +397,29 @@ noteFinalised env at = do
     modifyTVar' (envFeedWindow env) (\w -> w {fwFinalisedAt = Just at})
   refreshFeedWindow env
 
--- | Pide el calendario, le pone el nombre de cada gran premio y lo guarda.
+-- | Pide el calendario, con el nombre de cada gran premio, y lo guarda.
 --
--- Un fallo conserva lo que había (2026-09-15 (d)), y las dos peticiones caen
--- juntas: nunca se guarda un calendario sin sus nombres (2026-09-17 (d)).
+-- Un fallo conserva lo que había (2026-09-15 (d)).
 --
 -- Al arrancar el proceso la lista está vacía, así que hasta que esto salga bien una
 -- vez se pregunta al feed siempre (2026-09-15 (d)).
---
--- Los nombres de gran premio de la misma respuesta se guardan también para
--- 'grandPrixName', en la misma transacción que el calendario (2026-09-18 (b)).
 refreshFeedWindow :: Env -> IO ()
 refreshFeedWindow env = do
   now <- getCurrentTime
   result <-
     try (fetchSchedule (envConfig env) now)
-      :: IO (Either SomeException ([ScheduledSession], Map Int Text))
+      :: IO (Either SomeException [ScheduledSession])
   either
     (noteFailure "el calendario")
-    (\(sessions, names) ->
-       atomically $ do
-         modifyTVar' (envFeedWindow env) (\w -> w {fwSessions = sessions})
-         modifyTVar' (envMeetingNames env) (Map.union names))
+    (\sessions ->
+       atomically $
+         modifyTVar' (envFeedWindow env) (\w -> w {fwSessions = sessions}))
     result
 
 -- | El calendario sin acabar (upcomingSchedule), con el nombre de cada gran premio
--- indexado por su ronda ('fetchUpcoming' sobre el microservicio).
-fetchSchedule :: Config -> UTCTime -> IO ([ScheduledSession], Map Int Text)
-fetchSchedule cfg now = do
-  sessions <- fetchUpcoming (Manager.fetchCalendar cfg) now
-  pure (sessions, Map.fromList [(ssMeeting s, ssGrandPrix s) | s <- sessions])
+-- ('fetchUpcoming' sobre el microservicio).
+fetchSchedule :: Config -> UTCTime -> IO [ScheduledSession]
+fetchSchedule cfg = fetchUpcoming (Manager.fetchCalendar cfg)
 
 -- | 'upcomingSchedule' con esa petición de un año. El fallo de la del año en curso
 -- sale de aquí como excepción, sin @try@: lo pone quien llama. El de la del año
@@ -615,8 +603,8 @@ appendRadioDisk dir start added = do
 -- | Entre sesiones (ventana cerrada): lo guardado, sin salir a la red, con el sello de
 -- 'Handler.Live.Helper.relayServed' —al día mientras el relevo lo confirme—; con la
 -- caja vacía, el relevo ('warmUp').
-fromOpenF1 :: Env -> IO LiveResult
-fromOpenF1 env = do
+fromRelay :: Env -> IO LiveResult
+fromRelay env = do
   cached <- readTVarIO (envLiveCache env)
   maybe (warmUp env Nothing) serveRelayed cached
   where
@@ -630,7 +618,7 @@ fromOpenF1 env = do
 -- vacía se sale, por el relevo ('warmUp'), con la foto del feed que ya se tiene.
 --
 -- __El sello lo pone la edad de lo guardado__ ('Handler.Live.Helper.servedFromBox'):
--- 'Common.Origin.Recent' hasta 'Handler.Live.Helper.openf1BoxStale',
+-- 'Common.Origin.Recent' hasta 'Handler.Live.Helper.boxStale',
 -- 'Common.Origin.Cached' después.
 fromBox :: Env -> Maybe FeedLive -> IO LiveResult
 fromBox env photo = do
@@ -750,7 +738,7 @@ liveClock env = forever $ do
   outcome <- try (tick env) :: IO (Either SomeException ())
   either (noteFailure "el reloj del directo") pure outcome
   where
-    tickDelay = round (realToFrac openf1ClockPeriod * 1e6 :: Double)
+    tickDelay = round (realToFrac liveClockPeriod * 1e6 :: Double)
 
 -- | Un tic: mirar qué toca —el relevo o la foto del feed— y hacerlo.
 --
@@ -766,7 +754,7 @@ tick env = do
   let feedOpen =
         feedWindowOpen now (map ssStart (fwSessions window)) (fwFinalisedAt window)
   case clockVerdict now feedOpen asked of
-    ClockAsks      -> relayTick env
+    ClockRelay     -> relayTick env
     ClockFeedPhoto -> Feed.fetchFeedLive (envConfig env) >>= void . fromFeed env
     ClockFeedAsked -> pure ()
     ClockIdle      -> pure ()
@@ -800,62 +788,6 @@ fromCache env = do
 -- | El dato de ejemplo, sin fuente ni sesión porque no salió de ninguna.
 sample :: LiveResult
 sample = Provenanced Sample Nothing Nothing (LiveTable Nothing dummy [] NextUnknown Nothing)
-
--- | Los GET de OpenF1 de una sesión, con la parrilla ya pedida, y el ensamblado puro a
--- @[LiveTimingRow]@. @\/position@, @\/laps@ y @\/session_result@ son «todo o nada»;
--- @\/intervals@ no ('fetchIntervalsOrEmpty'): fuera de carrera no existe.
-fetchRowsOf :: Config -> Option 'Https -> [Of1Driver] -> IO [LiveTimingRow]
-fetchRowsOf cfg session drivers = do
-  positions <- Manager.fetchPositions cfg session
-  intervals <- fetchIntervalsOrEmpty cfg session
-  laps      <- Manager.fetchLaps cfg session
-  results   <- Manager.fetchResults cfg session
-  pure (assembleRows drivers positions intervals laps results)
-
--- | El nombre de un gran premio, preguntándolo __solo si no se sabía__: un gran premio
--- no se renombra a mitad de fin de semana.
---
--- __Lo que se pregunta no se guarda si vino en blanco.__ @\/meetings@ puede devolver
--- el arreglo vacío, y guardar esa cadena convertiría un fallo de un momento en uno
--- permanente: no saberlo hoy no es saber que no lo tiene.
---
--- __Un fallo de la petición no se atrapa aquí__: lo decide quien llama.
-grandPrixName :: Env -> Int -> IO Text
-grandPrixName env key = do
-  known <- readTVarIO (envMeetingNames env)
-  case Map.lookup key known of
-    Just name -> pure name
-    Nothing   -> do
-      meetings <- Manager.fetchMeeting (envConfig env) key
-      let name = maybe "" omName (listToMaybe meetings)
-      if T.null name
-        then pure name
-        else do
-          atomically $
-            modifyTVar' (envMeetingNames env) (Map.insert key name)
-          pure name
-
--- | @\/intervals@ con su propio @try@: una lista vacía si el GET no sale, en vez de
--- propagar y tirar los otros cuatro.
---
--- __La ausencia de intervalos es el caso normal, no la excepción.__ Medido el
--- 2026-09-12: el endpoint da @404 «No results found»@ en las tres prácticas y en la
--- Qualy, y solo la carrera lo publica — cuatro de las cinco sesiones del fin de
--- semana. Con los cinco GET en un @try@ común, ese 404 tiraba la tabla entera y la
--- página enseñaba el dummy con la red viva.
---
--- __La lista vacía no vacía las columnas:__ 'Handler.Live.Helper.assembleRows' las
--- rellena entonces desde la clasificación. Y la procedencia sigue siendo @Fresh@,
--- porque lo que se sirve acaba de llegar.
---
--- __Es el único @try@ de este módulo que calla__, y por lo mismo que no es un fallo:
--- hablaría en cada refresco de cuatro sesiones de cada cinco para contar lo previsto,
--- y un log que avisa siempre deja de leerse.
-fetchIntervalsOrEmpty :: Config -> Option 'Https -> IO [Of1Interval]
-fetchIntervalsOrEmpty cfg session = do
-  result <-
-    try (Manager.fetchIntervals cfg session) :: IO (Either SomeException [Of1Interval])
-  pure (either (const []) id result)
 
 -- | Top 3 estático (respaldo cuando aún no hay respuesta real de ninguna fuente).
 --

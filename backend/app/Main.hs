@@ -17,8 +17,8 @@ import           System.IO                (BufferMode (..), hSetBuffering,
                                            stdout)
 
 -- El calendario se pide una vez al arrancar, y después solo cuando el feed da una
--- sesión por finalizada. No puede tumbar el arranque: si OpenF1 no contesta —lo que
--- hace durante una sesión— el proceso levanta igual y pregunta al feed siempre,
+-- sesión por finalizada. No puede tumbar el arranque: si el calendario no contesta
+-- el proceso levanta igual y pregunta al feed siempre,
 -- hasta que un refresco posterior salga bien.
 --
 -- El reloj del directo arranca en reposo y no baja hasta que alguien pregunte, así

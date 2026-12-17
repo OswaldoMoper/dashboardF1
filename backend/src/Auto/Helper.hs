@@ -575,7 +575,6 @@ verdictWord v = case v of
 -- | Las líneas del log de la instancia que dicen «error», por clase.
 data LogCount = LogCount
   { lcErrors      :: Int  -- ^ Las que cuentan como error.
-  , lcRateLimited :: Int  -- ^ Los 429 de OpenF1, cuyo cuerpo dice @"error"@.
   , lcFeedCuts    :: Int  -- ^ Los cortes del feed (@Broken pipe@, @SSLError@, @Socket closed@) y la conexión que no abre (@urlopen error@).
   }
   deriving (Eq, Show)
@@ -589,24 +588,23 @@ sinceLastStart = reverse . takeWhile (not . (T.pack startupMark `T.isInfixOf`)) 
 -- en un @Broken pipe@, cuatro en un @Socket closed@. Las de Jolpica (@[jolpica]@) no
 -- cuentan: no son de la grabación.
 countLog :: [Text] -> LogCount
-countLog = foldr (tally . T.toLower) (LogCount 0 0 0)
+countLog = foldr (tally . T.toLower) (LogCount 0 0)
   where
     tally l c
-      | not ("error" `T.isInfixOf` l)                      = c
-      | "[jolpica]" `T.isInfixOf` l                        = c
-      | "[openf1]" `T.isInfixOf` l && " 429 " `T.isInfixOf` l = c {lcRateLimited = lcRateLimited c + 1}
-      | any (`T.isInfixOf` l) feedCuts                     = c {lcFeedCuts = lcFeedCuts c + 1}
-      | otherwise                                          = c {lcErrors = lcErrors c + 1}
+      | not ("error" `T.isInfixOf` l)   = c
+      | "[jolpica]" `T.isInfixOf` l     = c
+      | any (`T.isInfixOf` l) feedCuts  = c {lcFeedCuts = lcFeedCuts c + 1}
+      | otherwise                       = c {lcErrors = lcErrors c + 1}
     feedCuts = ["broken pipe", "ssl", "socket closed", "socketclosederror", "urlopen error"]
 
--- | El juicio del log y su detalle: un error es FALLA; solo 429 o cortes, AVISO.
+-- | El juicio del log y su detalle: un error es FALLA; solo cortes, AVISO.
 logCheck :: LogCount -> (Verdict, Text)
-logCheck c = (verdict, T.pack (printf "%d con «error», %d de OpenF1 429, %d de cortes del feed" (lcErrors c) (lcRateLimited c) (lcFeedCuts c)))
+logCheck c = (verdict, T.pack (printf "%d con «error», %d de cortes del feed" (lcErrors c) (lcFeedCuts c)))
   where
     verdict
-      | lcErrors c > 0                          = Falla
-      | lcRateLimited c > 0 || lcFeedCuts c > 0 = Aviso
-      | otherwise                               = Ok
+      | lcErrors c > 0   = Falla
+      | lcFeedCuts c > 0 = Aviso
+      | otherwise        = Ok
 
 -- | Hasta cuándo tiene que valer el token, con todo el calendario, ese día y sus sesiones:
 -- el fin de la última sesión de hoy y el de la última de su gran premio (el de hoy si no se
@@ -1659,7 +1657,7 @@ masterUnitRunning :: Maybe Text -> Bool
 masterUnitRunning unitState = unitState `elem` map Just ["active", "activating", "reloading"]
 
 -- | Los argumentos de @systemd-run@ que arrancan @master@ como el de la guía del GP
--- (@OPENF1_LOG=1 PORT=3000 dashboardF1-dev@), con ese @nix@, desde 'masterDir'. Su
+-- (@PORT=3000 dashboardF1-dev@), con ese @nix@, desde 'masterDir'. Su
 -- salida va al diario de systemd; parar la unidad le manda SIGINT, como Ctrl+C.
 masterRunArgs :: FilePath -> FilePath -> [String]
 masterRunArgs nix dir =
@@ -1668,7 +1666,6 @@ masterRunArgs nix dir =
   , "--description=master en :3000"
   , "--property=KillSignal=SIGINT"
   , "--working-directory=" <> dir
-  , "--setenv=OPENF1_LOG=1"
   , "--setenv=PORT=3000"
   , "--"
   , nix

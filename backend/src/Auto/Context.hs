@@ -88,7 +88,6 @@ import qualified Data.ByteString.Char8      as BS8
 import qualified Data.ByteString.Lazy       as BL
 import           Data.IORef                 (newIORef, readIORef, writeIORef)
 import           Data.List                  (isPrefixOf, sortOn)
-import           Data.Map.Strict            (Map)
 import           Data.Maybe                 (fromMaybe, isJust, isNothing)
 import           Data.String                (fromString)
 import           Data.Text                  (Text)
@@ -764,8 +763,8 @@ fastf1Calendar :: IO (Maybe [CalendarEntry])
 fastf1Calendar = do
   cfg <- loadConfig
   now <- getCurrentTime
-  result <- trySync (fetchSchedule cfg now) :: IO (Either SomeException ([ScheduledSession], Map Int Text))
-  pure (either (const Nothing) (nonEmpty . calendarEntries . fst) result)
+  result <- trySync (fetchSchedule cfg now) :: IO (Either SomeException [ScheduledSession])
+  pure (either (const Nothing) (nonEmpty . calendarEntries) result)
 
 -- | El 'GpState' de ese fichero; 'Left' con el motivo si no existe o no se entiende.
 readGpState :: FilePath -> IO (Either Text GpState)

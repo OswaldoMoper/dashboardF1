@@ -35,7 +35,7 @@ import           Data.Text      (Text)
 --
 -- __Las filas son obligatorias y la sesión no__, y la asimetría no es un descuido.
 -- Una respuesta sin filas es una respuesta legítima —significa que no hay sesión
--- rodando, y es lo que manda a 'Handler.Live.Context' a probar OpenF1—, mientras
+-- rodando, y es lo que manda a 'Handler.Live.Context' a servir lo guardado—, mientras
 -- que una respuesta sin el campo entero es un contrato roto, y un contrato roto
 -- tiene que llegar como fallo para que la escalera sirva desde la cache en vez de
 -- confundirlo con «no hay sesión».

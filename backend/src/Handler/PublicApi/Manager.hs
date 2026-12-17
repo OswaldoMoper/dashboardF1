@@ -1,18 +1,14 @@
--- | Política de fallo de los clientes de __redes públicas__ — lo común a OpenF1 y
--- Jolpica ('Handler.OpenF1.Manager' y 'Handler.Historical.Manager').
+-- | Política de fallo de los clientes de __redes públicas__
+-- ('Handler.Historical.Manager').
 --
 -- Existe por la misma razón que 'Handler.FastF1.Manager' y no por reuso de código:
--- la política de fallo __no puede divergir entre clientes__. Si OpenF1 esperara
--- 15 s y Jolpica 180 s, la misma red caída degradaría a velocidades distintas
--- según el widget, y el usuario lo leería como que unos widgets funcionan y otros
--- no. Aquí no hay nada más que compartir: la base de URL, la sesión @latest@ y la
--- forma de la respuesta son propias de cada API, y de ahí que los dos clientes
--- sigan existiendo.
+-- la política de fallo __no puede divergir entre clientes__. Si un cliente esperara
+-- 15 s y otro 180 s, la misma red caída degradaría a velocidades distintas según el
+-- widget, y el usuario lo leería como que unos widgets funcionan y otros no. La base
+-- de URL y la forma de la respuesta son propias de cada API.
 --
--- __No vive en ninguno de los dos clientes__ a propósito. Ponerla en
--- 'Handler.OpenF1.Manager' obligaría al cliente de Jolpica a importar del de
--- OpenF1 — un @Manager@ importando otro @Manager@, que es la anomalía que el
--- 2026-08-03 anotó como riesgo y de la que el 2026-08-04 se salió extrayendo
+-- __No vive en ningún cliente__ a propósito: un @Manager@ importando otro @Manager@
+-- es la anomalía que se evita extrayéndola a un módulo aparte, como
 -- 'Handler.FastF1.Manager'.
 module Handler.PublicApi.Manager
   ( publicApiRetries
@@ -37,9 +33,9 @@ import           Network.HTTP.Req
 --
 -- __Reintentar aquí sí aporta__, y ésa es la diferencia con
 -- 'Handler.FastF1.Manager', donde se dejó __un solo intento__: el microservicio es
--- local y nuestro, así que si no está no va a estar 50 ms después. OpenF1 y
--- Jolpica son redes públicas, donde un fallo transitorio es lo normal y el segundo
--- intento tiene una razón para salir bien.
+-- local y nuestro, así que si no está no va a estar 50 ms después. Jolpica es una
+-- red pública, donde un fallo transitorio es lo normal y el segundo intento tiene
+-- una razón para salir bien.
 publicApiRetries :: Int
 publicApiRetries = 2
 
@@ -84,7 +80,6 @@ publicApiTimeout :: Int -> Option 'Https
 publicApiTimeout seconds = responseTimeout (seconds * 1000000)
 
 -- | Las 'Option' que todo GET a una API pública necesita, ya resueltas desde la
--- 'Config'. Los clientes añaden las suyas con @\<\>@ (por ejemplo el
--- @session_key=latest@ de OpenF1).
+-- 'Config'. Los clientes añaden las suyas con @\<\>@.
 publicApiOptions :: Config -> Option 'Https
 publicApiOptions cfg = publicApiTimeout (cfgPublicApiTimeout cfg)

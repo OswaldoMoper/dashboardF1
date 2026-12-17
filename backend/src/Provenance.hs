@@ -81,15 +81,14 @@ withProvenance (Provenanced origin source fetchedAt body) =
 -- («14:03»), y los microsegundos de 'getCurrentTime' solo serían ruido en la
 -- cabecera.
 --
--- La forma la pone 'isoInstant', que es la misma que el filtro del calendario de
--- OpenF1 manda en la URL. El nombre se queda porque dice para qué es este uso, que
--- la función general no puede decir.
+-- La forma la pone 'isoInstant'. El nombre se queda porque dice para qué es este uso,
+-- que la función general no puede decir.
 fetchedAtText :: UTCTime -> Text
 fetchedAtText = isoInstant
 
 -- | Un instante en la forma ISO 8601 que este proyecto emite, con segundos enteros.
 --
--- La usan el filtro del calendario de OpenF1 y la cabecera @X-Data-Fetched-At@. Son
--- dos usos distintos de la __misma__ forma, y por eso vive aquí en vez de dos veces.
+-- La usan la cabecera @X-Data-Fetched-At@ y los demás instantes que el proyecto emite
+-- con esta forma, y por eso vive aquí en vez de repetirse.
 isoInstant :: UTCTime -> Text
 isoInstant = T.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ"

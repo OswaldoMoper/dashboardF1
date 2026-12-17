@@ -1,8 +1,7 @@
 -- | Invariantes de la lógica pura de las áreas Historical
 -- ('Handler.Historical.Helper'), Comparison ('Handler.Comparison.Helper', con la
 -- resolución de parámetros), Drivers (ídem), Live
--- ('Handler.Live.Helper' y las cabeceras de procedencia de 'Handler.Live') y los
--- tipos crudos compartidos de OpenF1 ('Handler.OpenF1.Helper'). Con el último no
+-- ('Handler.Live.Helper' y las cabeceras de procedencia de 'Handler.Live'). No
 -- queda ninguna función pura del backend sin cubrir.
 --
 -- TyreStrategy es la primera área que se prueba __contra dos respuestas a la vez__,
@@ -326,8 +325,7 @@ import           Common.Weather              (Gauge (..), Plot (..),
                                               shownGaugesKey, shownReadings,
                                               steadyReadings, stepIndex,
                                               stepPoints, storedGauges)
-import           Config                      (Config (..), openF1Log,
-                                              telemetrySocket)
+import           Config                      (Config (..), telemetrySocket)
 import           Control.Concurrent          (ThreadId, forkIO, threadDelay)
 import           Control.Concurrent.MVar     (MVar, newEmptyMVar, newMVar,
                                               putMVar, readMVar, takeMVar)
@@ -401,18 +399,15 @@ import           Handler.Live.Helper         (Announced (..),
                                               FeedVerdict (..), Handover (..),
                                               Notice (..),
                                               Of1Interval, Of1Lap (..),
-                                              Of1Listed (..), Of1Meeting (..),
                                               Of1Position (..), Of1Result (..),
-                                              Of1Session (..),
                                               advanceClock,
                                               addedSamples, announcedAt,
                                               assembleRows,
                                               calendarEntries, chequeredGrace,
                                               classificationGaps,
                                               classificationTime, clockVerdict,
-                                              closesFeedWindow, derivedState,
-                                              driverEntryOf, endMargin,
-                                              entryDriverOf1, fastf1Lap,
+                                              closesFeedWindow, endMargin,
+                                              fastf1Lap,
                                               fastf1Session, fastf1Table, feedRaceControl,
                                               feedRadio, feedRows,
                                               feedSession, feedStatus,
@@ -423,10 +418,9 @@ import           Handler.Live.Helper         (Announced (..),
                                               handoverPhotoDue,
                                               handoverPhotoPeriod, relayServed, carryHeard,
                                               lapProgress, latestByDriver,
-                                              meetingNames,
-                                              openf1ClockIdle,
-                                              openf1ClockPeriod, openf1MinGap,
-                                              openf1Session, orderedPositions,
+                                              liveClockIdle,
+                                              liveClockPeriod, warmUpMinGap,
+                                              orderedPositions,
                                               parseFeedInstant, parseGmtOffset,
                                               parseNotice,
                                               parseRemaining,
@@ -444,13 +438,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               readRadioLines, storedRadio,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Context        as LiveContext
-import qualified Handler.Live.Manager        as LiveManager
-import           Handler.OpenF1.Helper       (Answer (..), alwaysWritten,
-                                              answerOf,
-                                              brakeWait, brakeWindow,
-                                              requestLine)
-import           Handler.OpenF1.Manager      (endsAfter, latestSession,
-                                              openf1Config)
+import           Handler.PublicApi.Helper    (Answer (..), answerOf)
 import qualified Handler.PublicApi.Helper    as PublicApi
 import           Handler.PublicApi.Manager   (publicApiConfig)
 import           Handler.Query.Helper        (sessionKeyParam)
@@ -459,8 +447,7 @@ import           Handler.Season.Helper       (FastF1Event (..),
                                               seasonHasStarted, seasonRaces,
                                               seasonYear, withFastF1Names)
 import qualified Network.HTTP.Client         as Client
-import           Network.HTTP.Req            (HttpException (..),
-                                              queryParamToList, renderUrl)
+import           Network.HTTP.Req            (HttpException (..), renderUrl)
 import qualified Network.HTTP.Req            as Req
 import qualified Network.Socket              as Socket
 import qualified Network.Socket.ByteString   as SocketBS
@@ -504,16 +491,6 @@ main = hspec $ do
     it "con una ruta, esa ruta" $
       telemetrySocket (Just "/run/user/1000/dashboardF1/fastf1-8080.sock")
         `shouldBe` Just "/run/user/1000/dashboardF1/fastf1-8080.sock"
-
-  describe "openF1Log" $ do
-    it "sin la variable, solo los fallos" $
-      openF1Log Nothing `shouldBe` False
-
-    it "vacía cuenta como no definida" $
-      openF1Log (Just "") `shouldBe` False
-
-    it "con cualquier valor, todas las peticiones" $
-      openF1Log (Just "1") `shouldBe` True
 
   describe "assembleStats" $ do
     it "emite una fila por piloto, en el orden de la clasificación y con la identidad completa" $
@@ -2244,7 +2221,7 @@ main = hspec $ do
 
     it "con lector reciente y sin sesión, baja" $
       clockVerdict (addUTCTime 10 raceStartsAt) False (Just raceStartsAt)
-        `shouldBe` ClockAsks
+        `shouldBe` ClockRelay
 
     it "con sesión y la página preguntando, el reloj se salta la foto: ya la pidió ella" $
       -- La página pregunta cada 10 s y el periodo son 20: con ella abierta, el reloj
@@ -2277,18 +2254,18 @@ main = hspec $ do
       -- Dos periodos son 40 s. A los 39,9 todavía hay lector; a los 40 exactos, no.
       map (\s -> clockVerdict (addUTCTime s raceStartsAt) False (Just raceStartsAt))
           [0, 20, 39.9, 40, 60]
-        `shouldBe` [ClockAsks, ClockAsks, ClockAsks, ClockIdle, ClockIdle]
+        `shouldBe` [ClockRelay, ClockRelay, ClockRelay, ClockIdle, ClockIdle]
 
     it "un instante del futuro cuenta como lector, no como reposo" $
       -- Solo sale de un reloj del sistema que ha retrocedido. Darlo por viejo
       -- pararía el reloj con la página abierta delante, que es el fallo caro.
       clockVerdict raceStartsAt False (Just (addUTCTime 300 raceStartsAt))
-        `shouldBe` ClockAsks
+        `shouldBe` ClockRelay
 
     it "el umbral de reposo son dos periodos, y sale del periodo" $
       -- Si alguien cambia el periodo, el umbral tiene que moverse con él: son el
       -- mismo número dicho dos veces, no dos números que mantener sincronizados.
-      openf1ClockIdle `shouldBe` 2 * openf1ClockPeriod
+      liveClockIdle `shouldBe` 2 * liveClockPeriod
 
     prop "con la ventana del feed abierta nunca baja ni reposa, mire quien mire"
       neverAsksInsideFeedWindow
@@ -2299,7 +2276,7 @@ main = hspec $ do
     it "el periodo de la foto es el del reloj" $
       -- La propiedad de arriba escribe 20 a mano; si el periodo cambia, esto avisa
       -- antes de que la propiedad pase a comprobar otra cosa.
-      openf1ClockPeriod `shouldBe` 20
+      liveClockPeriod `shouldBe` 20
 
   describe "servedFromBox" $ do
     it "el borde del umbral: hasta los 40 s es reciente, desde ahí ya no" $
@@ -2979,10 +2956,10 @@ main = hspec $ do
 
   -- El freno a llenar la caja vacía: cuenta desde el intento, y una pantalla que
   -- pregunta cada 'liveRefreshSeconds' solo puede saltarse preguntas enteras.
-  describe "openf1MinGap y stillRecent" $ do
+  describe "warmUpMinGap y stillRecent" $ do
     it "con la caja vacía, una pantalla reintenta como mucho una vez cada cinco minutos" $
       let poll   = liveRefreshSeconds
-          gap    = ceiling openf1MinGap :: Int
+          gap    = ceiling warmUpMinGap :: Int
           period = until (>= gap) (+ poll) poll
        in (period, 3600 `div` period) `shouldBe` (300, 12)
 
@@ -3027,66 +3004,6 @@ main = hspec $ do
   -- REALES medidas el 2026-09-15, no formas inventadas: lo que se prueba incluye que
   -- el decode ignore los campos que no modela, y eso solo lo ancla la respuesta
   -- entera.
-  describe "Of1Session y Of1Meeting" $ do
-    it "decodifica /sessions e ignora las ocho claves que no modela" $
-      tryOf1Sessions openF1SessionArray
-        `shouldBe` Right
-          [Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring") (Just 7200)]
-
-    it "una sesión sin circuito entra igual, sin circuito" $
-      -- Medido el 2026-09-23: las 131 sesiones de 2026 lo traen. Si un día falta,
-      -- perder la sesión entera por él sería peor que enseñarla sin circuito.
-      fmap (map osCircuit) (tryOf1Sessions openF1SessionNoCircuit)
-        `shouldBe` Right [Nothing]
-
-    it "el desfase se lee en segundos, y uno al oeste sale negativo" $
-      fmap (map osGmtOffset) (tryOf1Sessions (withGmtOffset "\"-04:00:00\""))
-        `shouldBe` Right [Just (-14400)]
-
-    it "un desfase que no se lee, que no es texto o que es null no impide leer la sesión" $
-      map (fmap (map osGmtOffset) . tryOf1Sessions . withGmtOffset) ["\"x\"", "7200", "null"]
-        `shouldBe` replicate 3 (Right [Nothing])
-
-    it "una sesión sin desfase entra igual, sin desfase" $
-      fmap (map osGmtOffset) (tryOf1Sessions openF1SessionNoCircuit)
-        `shouldBe` Right [Nothing]
-
-    it "decodifica /meetings, que es de donde sale el nombre del gran premio" $
-      -- `/sessions` trae la clave del gran premio pero NO su nombre. Medido: lo más
-      -- parecido que tiene son `location` y `country_name`, y ninguno es el nombre.
-      tryOf1Meetings openF1MeetingArray
-        `shouldBe` Right [Of1Meeting 1294 "Spanish Grand Prix"]
-
-    it "una sesión sin tipo tumba la lista, y eso es lo que se quiere" $
-      -- Al contrario que las banderas de `Of1Result`, aquí no hay default
-      -- semánticamente correcto: una sesión de tipo vacío no existe. El fallo sube
-      -- hasta el `try` del `Context` y sale como «no se sabe», sin tocar la tabla.
-      tryOf1Sessions openF1SessionNoType `shouldSatisfy` isLeft
-
-    it "ni sin hora de arranque, que es de lo que cuelga la ventana" $
-      tryOf1Sessions openF1SessionNoStart `shouldSatisfy` isLeft
-
-    it "ni sin hora de fin, que es de lo que cuelga el estado deducido" $
-      tryOf1Sessions openF1SessionNoEnd `shouldSatisfy` isLeft
-
-    it "la hora de fin llega con su desplazamiento, igual que la de arranque" $
-      -- El fixture ya traía `date_end` desde que se escribió, a la espera de que al
-      -- tipo le llegara el turno. Le llegó.
-      fmap (map osEnd) (tryOf1Sessions openF1SessionArray)
-        `shouldBe` Right [raceEndsAt]
-
-    it "y un gran premio sin nombre, igual" $
-      tryOf1Meetings openF1MeetingNoName `shouldSatisfy` isLeft
-
-    it "ni sin clave, que es por donde se junta con sus sesiones" $
-      tryOf1Meetings openF1MeetingNoKey `shouldSatisfy` isLeft
-
-    it "la hora de arranque llega con el desplazamiento que OpenF1 emite" $
-      -- `date_start` viene como «…T13:00:00+00:00» y no con la Z, así que lo que se
-      -- afirma es que el decode lee ese desplazamiento y no lo ignora.
-      fmap (map osStart) (tryOf1Sessions openF1SessionArray)
-        `shouldBe` Right [raceStartsAt]
-
   describe "parseGmtOffset" $ do
     it "lee horas, minutos y segundos, con signo o sin él" $
       map parseGmtOffset ["02:00:00", "-04:00:00", "+05:30:00"]
@@ -3095,95 +3012,6 @@ main = hspec $ do
     it "lo que no es hh:mm:ss no se lee" $
       map parseGmtOffset ["", "2h"] `shouldBe` [Nothing, Nothing]
 
-  describe "openf1Session" $ do
-    it "lleva el desfase de la sesión a siGmtOffset tal cual" $
-      map
-        (\off ->
-           siGmtOffset
-             (openf1Session
-                raceStartsAt
-                (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing off)
-                ""))
-        [Just 7200, Just (-14400), Nothing]
-        `shouldBe` [Just 7200, Just (-14400), Nothing]
-
-    it "sirve tipo, nombre, gran premio y circuito, y deja vacío lo que OpenF1 no publica" $
-      -- Las vueltas y el reloj no son un degradado: OpenF1 no los emite. El estado
-      -- queda vacío aquí porque se pregunta con la sesión rodando, que es justo el
-      -- borde en el que no se deduce nada.
-      openf1Session
-        (addUTCTime (60 * 60) raceStartsAt)
-        (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt (Just "Madring") Nothing)
-        "Spanish Grand Prix"
-        `shouldBe` SessionInfo
-          { siType    = "Race"
-          , siName    = "Race"
-          , siMeeting = "Spanish Grand Prix"
-          , siCircuit = Just "Madring"
-          , siGmtOffset = Nothing
-          , siState   = Nothing
-          , siLaps    = Nothing
-          , siClock   = Nothing
-          , siPart    = Nothing
-          , siTrack   = Nothing
-          , siCountdown = Nothing
-          , siStart   = Nothing
-          , siEntries = []
-          , siCutOffTime = Nothing
-          }
-
-    it "pasado el margen sí dice que acabó, y lo dice MARCADO como deducido" $
-      -- La marca es lo único que separa esto de un `Finalised` oído del feed. Sin
-      -- ella, el día que se repitan sesiones pasadas todas serían deducidas y nadie
-      -- podría notarlo.
-      siState
-        (openf1Session
-           (addUTCTime (4 * 3600) raceEndsAt)
-           (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing Nothing)
-           "")
-        `shouldBe` Just (StateReading SessionFinalised Derived)
-
-    it "y en el borde sigue siendo «no se sabe», que es donde la medición manda" $
-      -- Medido sobre la carrera 11369: arrancó cuatro minutos después de su
-      -- `date_start` y acabó trece antes de su `date_end`, así que la deducción
-      -- miente justo ahí. El hueco del tipo se conserva para ese tramo.
-      map
-        (\t ->
-           siState
-             (openf1Session
-                t
-                (Of1Session "Race" "Race" 1294 raceStartsAt raceEndsAt Nothing Nothing)
-                ""))
-        [raceStartsAt, raceEndsAt, addUTCTime (3 * 3600) raceEndsAt]
-        `shouldBe` [Nothing, Nothing, Nothing]
-
-    it "sin gran premio la sesión se sirve igual, con el nombre en blanco" $
-      -- `/meetings` puede devolver el arreglo vacío, y desde el 2026-09-18 la caja
-      -- del `Env` puede no tener la clave. El tipo y el nombre siguen diciendo de
-      -- qué se habla, así que perder la sesión entera sería peor.
-      openf1Session
-        (addUTCTime (30 * 60) raceStartsAt)
-        (Of1Session "Qualifying" "Qualifying" 1294 raceStartsAt raceEndsAt Nothing Nothing)
-        ""
-        `shouldBe` SessionInfo
-          { siType    = "Qualifying"
-          , siName    = "Qualifying"
-          , siMeeting = ""
-          , siCircuit = Nothing
-          , siGmtOffset = Nothing
-          , siState   = Nothing
-          , siLaps    = Nothing
-          , siClock   = Nothing
-          , siPart    = Nothing
-          , siTrack   = Nothing
-          , siCountdown = Nothing
-          , siStart   = Nothing
-          , siEntries = []
-          , siCutOffTime = Nothing
-          }
-
-  -- Cómo el backend guarda el calendario de @\/fastf1\/calendar\/{año}@: cada sesión
-  -- con su ronda y su gran premio, sin las que ya acabaron.
   describe "schedule" $ do
     it "decodifica la respuesta del microservicio, con las horas en UTC" $
       eitherDecodeStrict
@@ -3310,22 +3138,6 @@ main = hspec $ do
        in eitherDecode (encode entries) `shouldBe` Right entries
 
   -- El índice que el `Env` guarda para no volver a preguntar por una clave de gran premio.
-  describe "meetingNames" $ do
-    it "indexa por clave, que es por donde se busca en los dos consumidores" $
-      meetingNames
-        [ Of1Meeting 1295 "Azerbaijan Grand Prix"
-        , Of1Meeting 1294 "Spanish Grand Prix"
-        ]
-        `shouldBe` Map.fromList
-          [(1294, "Spanish Grand Prix"), (1295, "Azerbaijan Grand Prix")]
-
-    it "sin grandes premios da el índice vacío, que es «no se sabe ninguno»" $
-      -- Es lo que hay al arrancar el proceso, y lo que hace que se pregunte.
-      meetingNames [] `shouldBe` Map.empty
-
-  -- Qué enseña la mitad derecha de la banda. Cada caso sale de una decisión distinta
-  -- y por eso hay uno por cada una, más los controles que impiden que pasen por el
-  -- motivo equivocado.
   describe "upNext" $ do
     it "sin calendario dice que aún no se sabe" $
       -- El estado con el que arranca el proceso, y dura lo que tarde la primera
@@ -3366,8 +3178,7 @@ main = hspec $ do
         `shouldBe` NextAfter "Practice 2" (3 * 3600)
 
     it "sin estado conocido también cuenta a la siguiente" $
-      -- Es el caso de OpenF1 en el borde, donde `derivedState` calla: no saber en qué
-      -- punto está no es saber que está rodando.
+      -- No saber en qué punto está no es saber que está rodando.
       upNext raceEndsAt (Just (stateless "Spanish Grand Prix")) bakuWeekend
         `shouldBe` NextAfter "Azerbaijan Grand Prix" (10 * 86400 + 17 * 3600 + 30 * 60)
 
@@ -3422,90 +3233,25 @@ main = hspec $ do
     it "y el techo tapa una absurdamente larga" $
       endMargin "Race" (24 * 3600) `shouldBe` 4 * 3600
 
-  describe "derivedState" $ do
-    it "no dice nada mientras no se cruce el margen, NI JUSTO AL CRUZARLO" $
-      -- El borde es lo que esta función existe para no cruzar: la carrera acaba a
-      -- las 15:00 previstas, el margen son 3 h, y a las 18:00 en punto todavía no se
-      -- afirma nada. Un segundo después, sí.
-      map
-        (\t -> derivedState t (scheduled "Race" "Race" raceStartsAt raceEndsAt))
-        [ raceStartsAt
-        , raceEndsAt
-        , addUTCTime (3 * 3600) raceEndsAt
-        , addUTCTime (3 * 3600 + 1) raceEndsAt
-        ]
-        `shouldBe` [Nothing, Nothing, Nothing, Just SessionFinalised]
-
-    it "solo deduce que acabó, nunca que empezó ni que está rodando" $
-      -- Entre el arranque y el fin previstos no se dice nada, y no es un hueco sin
-      -- rellenar: está medido que ahí las horas mienten —la 11369 arrancó cuatro
-      -- minutos tarde—, así que afirmar sería inventar.
-      derivedState
-        (addUTCTime (60 * 60) raceStartsAt)
-        (scheduled "Race" "Race" raceStartsAt raceEndsAt)
-        `shouldBe` Nothing
-
-    it "el Sprint se da por acabado antes de que empiece la sesión siguiente" $
-      -- El caso concreto de Singapur, medido el 2026-09-17: el Sprint acaba a las
-      -- 10:00 y la clasificación siguiente empieza a las 13:00. Con el margen por
-      -- tipo la banda se pasaría esas tres horas sin poder decir que acabó, y al
-      -- poder decirlo ya habría empezado otra sesión.
-      derivedState
-        (addUTCTime (60 * 60) sprintEndsAt)
-        (scheduled "Race" "Sprint" sprintStartsAt sprintEndsAt)
-        `shouldBe` Just SessionFinalised
-
-    it "y la carrera larga NO, con ese mismo retraso" $
-      -- El control negativo del caso de arriba: si las dos se dieran por acabadas a
-      -- la hora, el test anterior pasaría sin que el nombre discriminara nada.
-      derivedState
-        (addUTCTime (60 * 60) raceEndsAt)
-        (scheduled "Race" "Race" raceStartsAt raceEndsAt)
-        `shouldBe` Nothing
-
-  -- El único caso de la suite que mira un parámetro de salida en vez de un dato de
-  -- entrada. Existe porque el fallo que ancla no se ve leyendo el código ni
-  -- ejecutando las otras pruebas: la URL la construye `req`, y una forma mal armada
-  -- vuelve como 404 que el `Context` se traga.
-  describe "endsAfter" $
-    it "pega el operador al valor, sin un = entre medias" $
-      -- Con `("date_end>=" =:)` sale `date_end%3E%3D=2026-…` y OpenF1 responde
-      -- 404 «No results found», así que el calendario no llega nunca y la ventana
-      -- del feed no se cierra jamás. Medido el 2026-09-15 contra las dos formas.
-      queryParamToList (endsAfter "2026-09-24T08:30:00Z")
-        `shouldBe` [("date_end>=2026-09-24T08:30:00Z", Nothing)]
-
-  -- La línea que deja cada petición a OpenF1: una petición, una línea, para poder
-  -- contarlas y ver cuáles rechaza la fuente.
+  -- La línea que deja cada petición a una API pública: una petición, una línea, para
+  -- poder contarlas y ver cuáles rechaza la fuente.
   describe "requestLine" $ do
     it "una buena: instante con milisegundos, ruta con parámetros, código y duración" $
-      requestLine fetchInstant "position" latest 0.7984 (Answered 200 "")
+      PublicApi.requestLine "jolpica" fetchInstant "drivers" [("session_key", Just "latest")] 0.7984 (Answered 200 "")
         `shouldBe`
-          "2026-09-11T14:03:22.123Z [openf1] position?session_key=latest 200 0.798 s"
+          "2026-09-11T14:03:22.123Z [jolpica] drivers?session_key=latest 200 0.798 s"
 
     it "un rechazo lleva su texto" $
-      requestLine fetchInstant "intervals" latest 0.471
+      PublicApi.requestLine "jolpica" fetchInstant "drivers" [] 0.471
         (Answered 404 "{\"detail\":\"No results found.\"}")
         `shouldBe`
-          "2026-09-11T14:03:22.123Z [openf1] intervals?session_key=latest 404 0.471 s: \
+          "2026-09-11T14:03:22.123Z [jolpica] drivers 404 0.471 s: \
           \{\"detail\":\"No results found.\"}"
 
     it "sin código, --- y la causa" $
-      requestLine fetchInstant "position" latest 5.0021 (Unanswered "ResponseTimeout")
+      PublicApi.requestLine "jolpica" fetchInstant "drivers" [] 5.0021 (Unanswered "ResponseTimeout")
         `shouldBe`
-          "2026-09-11T14:03:22.123Z [openf1] position?session_key=latest --- 5.002 s: \
-          \ResponseTimeout"
-
-    it "un parámetro sin valor sale pegado, como lo manda req" $
-      requestLine fetchInstant "sessions"
-        (queryParamToList (endsAfter "2026-09-24T08:30:00Z")) 0.5 (Answered 200 "")
-        `shouldBe`
-          "2026-09-11T14:03:22.123Z [openf1] sessions?date_end>=2026-09-24T08:30:00Z \
-          \200 0.500 s"
-
-    it "sin parámetros, la ruta sola" $
-      requestLine fetchInstant "drivers" [] 0.5 (Answered 200 "")
-        `shouldBe` "2026-09-11T14:03:22.123Z [openf1] drivers 200 0.500 s"
+          "2026-09-11T14:03:22.123Z [jolpica] drivers --- 5.002 s: ResponseTimeout"
 
     it "la de Jolpica, con su etiqueta y la ruta tras ergast/f1, con la barra final" $
       PublicApi.requestLine "jolpica" fetchInstant
@@ -3513,31 +3259,13 @@ main = hspec $ do
         `shouldBe` "2026-09-11T14:03:22.123Z [jolpica] 2026/15/driverStandings/ 200 0.432 s"
 
     it "siempre una línea: los saltos del texto se vuelven espacios" $
-      requestLine fetchInstant "laps" [] 1 (Answered 429 "{\n\"detail\": \"x\"\n}")
-        `shouldBe` "2026-09-11T14:03:22.123Z [openf1] laps 429 1.000 s: { \"detail\": \"x\" }"
+      PublicApi.requestLine "jolpica" fetchInstant "laps" [] 1 (Answered 429 "{\n\"detail\": \"x\"\n}")
+        `shouldBe` "2026-09-11T14:03:22.123Z [jolpica] laps 429 1.000 s: { \"detail\": \"x\" }"
 
     it "el texto se corta a 200 caracteres" $
-      requestLine fetchInstant "laps" [] 1 (Answered 500 (BC.replicate 300 'x'))
+      PublicApi.requestLine "jolpica" fetchInstant "laps" [] 1 (Answered 500 (BC.replicate 300 'x'))
         `shouldBe`
-          "2026-09-11T14:03:22.123Z [openf1] laps 500 1.000 s: " <> T.replicate 200 "x"
-
-  -- Qué sale sin OPENF1_LOG: los fallos, salvo el 404 con el que OpenF1 dice que aún
-  -- no hay datos (/intervals fuera de carrera lo da en cada refresco).
-  describe "alwaysWritten" $ do
-    it "una buena, no" $
-      alwaysWritten (Answered 200 "") `shouldBe` False
-
-    it "el 404, no" $
-      alwaysWritten (Answered 404 "{\"detail\":\"No results found.\"}") `shouldBe` False
-
-    it "el 429, sí" $
-      alwaysWritten (Answered 429 "") `shouldBe` True
-
-    it "un 5xx, sí" $
-      alwaysWritten (Answered 503 "") `shouldBe` True
-
-    it "sin respuesta, sí" $
-      alwaysWritten (Unanswered "ResponseTimeout") `shouldBe` True
+          "2026-09-11T14:03:22.123Z [jolpica] laps 500 1.000 s: " <> T.replicate 200 "x"
 
   describe "answerOf" $ do
     it "techo vencido: solo el motivo, sin la petición que arrastra la excepción" $
@@ -3549,44 +3277,6 @@ main = hspec $ do
     it "un 200 que no se deja leer: el texto de aeson" $
       answerOf (JsonHttpException "Error in $: expected Array")
         `shouldBe` Unanswered "Error in $: expected Array"
-
-  -- El freno de OpenF1: 3 salidas por ventana de 1,2 s. Las horas van de la más
-  -- reciente a la más vieja, como las guarda el freno.
-  describe "brakeWait" $ do
-    let ago s = addUTCTime (negate s) fetchInstant
-    it "sin salidas previas, sale ya" $
-      brakeWait fetchInstant [] `shouldBe` 0
-
-    it "con dos en la ventana, la tercera sale ya" $
-      brakeWait fetchInstant [ago 0.16, ago 0.34] `shouldBe` 0
-
-    it "con tres en la ventana, espera a que la más vieja salga de ella" $
-      -- Un refresco del directo: drivers, position e intervals salen en 0,34 s, y
-      -- laps espera hasta 1,2 s después de drivers.
-      brakeWait fetchInstant [ago 0.16, ago 0.34, ago 0.5] `shouldBe` 0.7
-
-    it "si la más vieja de las tres ya salió de la ventana, sale ya" $
-      brakeWait fetchInstant [ago 0.2, ago 0.4, ago 1.3] `shouldBe` 0
-
-    it "una hora del futuro (reloj que retrocede) no espera más que la ventana" $
-      brakeWait fetchInstant [ago (-10), ago (-11), ago (-12)] `shouldBe` brakeWindow
-
-  -- Los reintentos de req también pasan por el freno. El GET va directo con
-  -- 'openf1Config', sin 'fetchListWith', así que el freno solo apunta los reintentos.
-  describe "openf1Config" $ do
-    let probe status = statusServer status $ \p hits -> do
-          brake <- newMVar []
-          config <- openf1Config brake
-          _ <- try (Req.runReq config $
-                 Req.req Req.GET (Req.http "127.0.0.1") Req.NoReqBody Req.ignoreResponse (Req.port p))
-                 :: IO (Either HttpException Req.IgnoreResponse)
-          (,) <$> readMVar hits <*> (length <$> readMVar brake)
-
-    it "un 504 se intenta 3 veces y cada reintento espera su turno" $
-      probe "504 Gateway Timeout" `shouldReturn` (3, 2)
-
-    it "control: un 200 sale una vez y no pide turno" $
-      probe "200 OK" `shouldReturn` (1, 0)
 
   -- Los dos bucles de req —el de los status y el de los techos vencidos— comparten la
   -- cuenta: 3 intentos en total también cuando se mezclan.
@@ -3884,8 +3574,7 @@ main = hspec $ do
                    ]
 
     it "sin gran premio no queda un separador suelto" $
-      -- OpenF1 sirve la sesión con el gran premio en blanco cuando no lo sabe
-      -- (`openf1Session`), y entonces el título es el nombre a secas.
+      -- Con el gran premio en blanco, el título es el nombre a secas.
       sessionTitle (namedSession "Race" "Race" "") `shouldBe` "Race"
 
     it "el circuito va entre el gran premio y el nombre" $
@@ -7380,13 +7069,6 @@ main = hspec $ do
       [latestStartedKey 2500 season Nothing, latestStartedKey 2500 [] (named "Race"), latestStartedKey 500 season (named "Race")]
         `shouldBe` [Nothing, Nothing, Nothing]
 
-  describe "Handler.Live.Helper.Of1Listed" $ do
-    it "la lista de un año lee la clave y si se canceló; sin la marca, no cancelada" $
-      map (\l -> (lsKey l, lsCancelled l, osName (lsSession l)))
-          <$> (eitherDecodeStrict openF1YearSessions :: Either String [Of1Listed])
-        `shouldBe` Right [(11412, False, "Race"), (9999, True, "Race")]
-
-  -- Los stints de una sesión pasada (2026-11-14 (a)), con lo medido en la 151.
   describe "Handler.Live.Helper.pastStints" $ do
     it "lo que da el microservicio se lee, compuesto nulo y vida nula incluidos" $
       (\f -> (fsComplete f, length (fsStints f), map osAge (fsStints f)))
@@ -7401,11 +7083,6 @@ main = hspec $ do
 
     it "sin respuesta: ninguno, y no se guarda" $
       pastStints Nothing `shouldBe` ([], False)
-
-  describe "Handler.Live.Helper.driverEntryOf" $ do
-    prop "un piloto pasa al tipo de common y vuelve igual" $ \(NonNegative n) acronym team ->
-      let d = Of1Driver n (T.pack acronym) (T.pack team)
-      in entryDriverOf1 (driverEntryOf d) === Just d
 
   -- La tabla de una sesión pasada de FastF1 (2026-11-14 (c), (g) y (h)): lo que da el
   -- microservicio, con la forma que lee 'assembleRows'.
@@ -8702,7 +8379,7 @@ main = hspec $ do
     it "se arranca como en la guía del GP, desde su carpeta" $
       Auto.masterRunArgs "/run/current-system/sw/bin/nix" "/home/piloto/MOPER/dashboardF1"
         `shouldBe` [ "--user", "--unit=dashboardF1-master", "--description=master en :3000", "--property=KillSignal=SIGINT"
-                   , "--working-directory=/home/piloto/MOPER/dashboardF1", "--setenv=OPENF1_LOG=1", "--setenv=PORT=3000"
+                   , "--working-directory=/home/piloto/MOPER/dashboardF1", "--setenv=PORT=3000"
                    , "--", "/run/current-system/sw/bin/nix", "run", ".#dev" ]
 
     it "una pieza sin socket se programa sin TELEMETRY_SOCKET" $
@@ -9121,28 +8798,27 @@ main = hspec $ do
         `shouldBe` [Nothing, Nothing, Just Auto.VigiaRelayed, Just Auto.VigiaCapped]
 
   describe "Auto.countLog y logCheck" $ do
-    it "los 429 de OpenF1 y los cortes del feed no son errores (líneas de un log de GP)" $
-      Auto.countLog gpLogLines `shouldBe` Auto.LogCount 0 1 6
+    it "los cortes del feed no son errores (líneas de un log de GP)" $
+      Auto.countLog gpLogLines `shouldBe` Auto.LogCount 0 6
 
-    it "las líneas de Jolpica no cuentan, aunque digan «error» o 429; las mismas de OpenF1, sí" $ do
+    it "las líneas de Jolpica no cuentan, aunque digan «error» o 429" $ do
       let jolpica =
             [ "backend | 2026-11-19T18:41:03.556Z [jolpica] 2026/15/driverStandings/ 429 0.120 s: {\"error\": \"rate\"}"
             , "backend | 2026-11-19T18:41:04.001Z [jolpica] 2026/races.json --- 30.001 s: ConnectionFailure error"
             ]
-      Auto.countLog jolpica `shouldBe` Auto.LogCount 0 0 0
-      Auto.countLog (map (T.replace "[jolpica]" "[openf1]") jolpica) `shouldBe` Auto.LogCount 1 1 0
+      Auto.countLog jolpica `shouldBe` Auto.LogCount 0 0
 
     it "«Socket closed» es un corte del feed: sus cuatro líneas con «error», ninguna error" $
-      Auto.countLog socketClosedLines `shouldBe` Auto.LogCount 0 0 4
+      Auto.countLog socketClosedLines `shouldBe` Auto.LogCount 0 4
 
     it "la conexión al feed que no abre es un corte: sus dos líneas de «urlopen error», ninguna error" $
-      Auto.countLog feedRefusedLines `shouldBe` Auto.LogCount 0 0 2
+      Auto.countLog feedRefusedLines `shouldBe` Auto.LogCount 0 2
 
     it "un error de verdad es FALLA aunque haya avisos; solo avisos, AVISO; nada, OK" $
       map (fst . Auto.logCheck . Auto.countLog)
           [ "src/Handler/Live.hs:12:3: error: [GHC-88464]" : gpLogLines
           , gpLogLines
-          , ["backend | 2026-10-23T16:00:01.200Z [openf1] meetings?year=2026 200 0.412 s"]
+          , ["backend | 2026-10-23T16:00:01.200Z [jolpica] 2026/races.json 200 0.412 s"]
           ]
         `shouldBe` [Auto.Falla, Auto.Aviso, Auto.Ok]
 
@@ -9155,14 +8831,14 @@ main = hspec $ do
              : "backend | 2026-10-02T06:07:25Z F1 Dashboard backend en http://localhost:3000/"
              : take 1 gpLogLines
              ))
-        `shouldBe` Auto.LogCount 0 1 0
+        `shouldBe` Auto.LogCount 0 1
 
     it "sin línea de arranque, el log entero" $
       Auto.sinceLastStart gpLogLines `shouldBe` gpLogLines
 
     it "el detalle dice cuántas de cada clase" $
-      snd (Auto.logCheck (Auto.LogCount 0 3 6))
-        `shouldBe` "0 con «error», 3 de OpenF1 429, 6 de cortes del feed"
+      snd (Auto.logCheck (Auto.LogCount 0 6))
+        `shouldBe` "0 con «error», 6 de cortes del feed"
 
   describe "Auto: las líneas de los ficheros" $ do
     it "comprobaciones.txt: hora de México y UTC, palabra, qué y detalle" $
@@ -9581,18 +9257,6 @@ main = hspec $ do
       FastF1.chosenSessionTimeout `shouldBe` 30
       FastF1.sessionTimeout 60 "2026-21-R" `shouldBe` 60
 
-  -- Un microservicio que acepta la conexión y no contesta, como el colgado: con el techo de
-  -- la configuración a 1 s, los stints de la última sesión fallan antes de 3 s; los de una
-  -- sesión elegida, de control, siguen esperando a los 3 s (su techo es de 30). Solo se atrapa
-  -- 'HttpException': un @try@ más ancho se tragaría el corte del propio 'timeout'.
-  describe "Handler.Live.Manager: el techo de los stints de la última sesión" $ do
-    let stints fetch = silentService $ \cfg ->
-          timeout 3000000 (try (fetch cfg "2026-20-R") :: IO (Either HttpException FastF1Stints))
-    it "los de la última sesión, con el techo de la configuración" $
-      (fmap isLeft <$> stints LiveManager.fetchLatestStints) `shouldReturn` Just True
-    it "control: los de una sesión elegida siguen esperando" $
-      (fmap isLeft <$> stints LiveManager.fetchFastF1Stints) `shouldReturn` Nothing
-
   describe "Handler.FastF1: el estado de la cuenta para la página" $ do
     it "vale, caducó (también justo ahora, como en Auto), no hay o no se entiende" $
       let now = atUtc 23 16 0
@@ -9738,7 +9402,7 @@ main = hspec $ do
       map Auto.logVerdict [Nothing, Just ("/home/x/dev.txt", Nothing), Just ("/home/x/dev.txt", Just gpLogLines)]
         `shouldBe` [ (Auto.Aviso, "sin --log: no se mira")
                    , (Auto.Falla, "no existe /home/x/dev.txt")
-                   , (Auto.Aviso, "0 con «error», 1 de OpenF1 429, 6 de cortes del feed")
+                   , (Auto.Aviso, "0 con «error», 6 de cortes del feed")
                    ]
 
     it "lo que escribe una tanda: su línea en comprobaciones.txt y la cuenta en resumen.txt" $
@@ -10802,14 +10466,6 @@ tryOf1Drivers = eitherDecodeStrict
 tryFeedRows :: ByteString -> Either String [FeedRow]
 tryFeedRows = eitherDecodeStrict
 
--- | Los dos espejos para las respuestas que nombran la sesión en OpenF1. Mismo
--- motivo que los anteriores: sus ramas negativas son parte de lo que se prueba.
-tryOf1Sessions :: ByteString -> Either String [Of1Session]
-tryOf1Sessions = eitherDecodeStrict
-
-tryOf1Meetings :: ByteString -> Either String [Of1Meeting]
-tryOf1Meetings = eitherDecodeStrict
-
 decodeStints :: ByteString -> [Of1Stint]
 decodeStints raw =
   either (error . ("fixture no decodificable: " <>)) id (eitherDecodeStrict raw)
@@ -11264,25 +10920,6 @@ openF1GridNumberAsText :: ByteString
 openF1GridNumberAsText =
   "[{\"driver_number\":\"1\",\"name_acronym\":\"NOR\",\"team_name\":\"McLaren\"}]"
 
--- | Un servidor HTTP en un puerto libre de 127.0.0.1 que contesta a cada conexión con
--- @status@ y la cierra, y cuántas conexiones lleva.
-statusServer :: ByteString -> (Int -> MVar Int -> IO a) -> IO a
-statusServer status act =
-  bracket (Socket.socket Socket.AF_INET Socket.Stream Socket.defaultProtocol) Socket.close $ \s -> do
-    Socket.bind s (Socket.SockAddrInet 0 (Socket.tupleToHostAddress (127, 0, 0, 1)))
-    Socket.listen s 8
-    p <- Socket.socketPort s
-    hits <- newMVar 0
-    let answer = do
-          (c, _) <- Socket.accept s
-          _ <- SocketBS.recv c 4096
-          takeMVar hits >>= putMVar hits . (+ 1)
-          SocketBS.sendAll c ("HTTP/1.1 " <> status <> "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-          Socket.close c
-          answer
-    _ <- forkIO (() <$ (try answer :: IO (Either SomeException ())))
-    act (fromIntegral p) hits
-
 -- | Como 'statusServer', pero la conexión @n@ (desde 1) contesta @504@ si @every > 0@ y
 -- @n@ es múltiplo de @every@, y si no calla 2 s y cierra: con @0@ todas callan; con @1@
 -- todas dan @504@.
@@ -11323,11 +10960,10 @@ silentService act =
     let name = "\0dashboardF1-backend-test-silencio"
     Socket.bind s (Socket.SockAddrUnix name)
     Socket.listen s 4
-    brake <- newMVar []
     act Config
       { cfgPort = 0, cfgStaticDir = "", cfgTelemetryHost = "127.0.0.1", cfgTelemetryPort = 0
       , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 1, cfgPublicApiTimeout = 1
-      , cfgOpenF1Log = False, cfgOpenF1Brake = brake, cfgWeatherDir = ""
+      , cfgWeatherDir = ""
       }
 
 -- | La hora de arranque prevista de la carrera 11369, tal como OpenF1 la publica.
@@ -11338,27 +10974,6 @@ raceStartsAt = UTCTime (fromGregorian 2026 9 13) (13 * 3600)
 -- real fue trece minutos antes, y esa diferencia es la que obliga a 'endMargin'.
 raceEndsAt :: UTCTime
 raceEndsAt = UTCTime (fromGregorian 2026 9 13) (15 * 3600)
-
--- | El Sprint de Singapur, del calendario real medido el 2026-09-17: el 10 de
--- octubre de 09:00 a 10:00 UTC, con la clasificación siguiente a las 13:00.
---
--- __Es el caso que decidió que el margen lo eligiera el nombre y no el tipo:__ su
--- @session_type@ es @\"Race\"@ igual que el de la carrera larga, y dura la mitad.
-sprintStartsAt :: UTCTime
-sprintStartsAt = UTCTime (fromGregorian 2026 10 10) (9 * 3600)
-
-sprintEndsAt :: UTCTime
-sprintEndsAt = UTCTime (fromGregorian 2026 10 10) (10 * 3600)
-
--- | Una sesión del calendario armada a mano, con el tipo y el nombre a la vista.
---
--- __El tipo entra aunque 'endMargin' no lo mire__, y es a propósito: los casos del
--- Sprint existen para enseñar que el tipo dice @\"Race\"@ y aun así el margen es el
--- corto. Con el tipo escondido en el helper no se vería.
---
--- La clave del gran premio es la de España, que los casos del margen no miran.
-scheduled :: T.Text -> T.Text -> UTCTime -> UTCTime -> Of1Session
-scheduled sType name start end = Of1Session sType name 1294 start end Nothing Nothing
 
 -- | Las dos primeras sesiones de Bakú y los instantes que rodean a la primera,
 -- tomados del calendario real el 2026-09-15: P1 el 24 a las 08:30 UTC y P2 el mismo
@@ -11445,98 +11060,6 @@ malasiaInLeadP1 = UTCTime (fromGregorian 2026 10 2) (4 * 3600 + 20 * 60)
 malasiaP1Finalised, malasiaAfterP1 :: UTCTime
 malasiaP1Finalised = UTCTime (fromGregorian 2026 10 2) (5 * 3600 + 35 * 60)
 malasiaAfterP1 = UTCTime (fromGregorian 2026 10 2) (5 * 3600 + 40 * 60)
-
--- | @GET \/sessions?session_key=latest@ __verbatim__, medido el 2026-09-15 con la
--- carrera 11369 como última sesión. Las quince claves son las que OpenF1 emite; el
--- tipo consume tres, y que las otras doce no estorben es contrato del decode.
---
--- __Lleva @date_start@ y @date_end@ a propósito aunque el tipo aún no los lea:__ son
--- los campos con los que se decidirá cuándo mirar el feed, y el fixture tiene que
--- seguir siendo la respuesta entera cuando les llegue el turno.
-openF1SessionArray :: ByteString
-openF1SessionArray =
-  "[{\"session_key\":11369,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
-  \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"meeting_key\":1294,\
-  \\"circuit_key\":153,\"circuit_short_name\":\"Madring\",\"country_key\":1,\
-  \\"country_code\":\"ESP\",\"country_name\":\"Spain\",\"location\":\"Madrid\",\
-  \\"gmt_offset\":\"02:00:00\",\"year\":2026,\"is_cancelled\":false}]"
-
--- | 'openF1SessionArray' sin @circuit_short_name@, con el resto de obligatorios.
-openF1SessionNoCircuit :: ByteString
-openF1SessionNoCircuit =
-  "[{\"session_key\":11369,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
-  \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"meeting_key\":1294}]"
-
--- | Una sesión de OpenF1 con el @gmt_offset@ que se le pida, como valor JSON tal cual
--- (un texto va con sus comillas).
-withGmtOffset :: ByteString -> ByteString
-withGmtOffset off =
-  "[{\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
-  \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"meeting_key\":1294,\
-  \\"gmt_offset\":" <> off <> "}]"
-
--- | 'openF1SessionArray' sin @session_type@. No hay default semánticamente correcto
--- —una sesión de tipo vacío no existe—, así que tumbar la lista es lo correcto: el
--- fallo sale del 'Handler.Live.Context' como «no se sabe», sin tocar la tabla.
---
--- __Lleva el resto de campos obligatorios__, las dos horas incluidas: sin ellas
--- fallaría también por eso y el caso pasaría por el motivo equivocado.
-openF1SessionNoType :: ByteString
-openF1SessionNoType =
-  "[{\"session_key\":11369,\"session_name\":\"Race\",\"meeting_key\":1294,\
-  \\"date_start\":\"2026-09-13T13:00:00+00:00\",\
-  \\"date_end\":\"2026-09-13T15:00:00+00:00\"}]"
-
--- | Y sin @date_start@, que es el campo del que cuelga la ventana entera: sin hora
--- de arranque esa sesión no puede decidir nada, así que tampoco entra a medias.
-openF1SessionNoStart :: ByteString
-openF1SessionNoStart =
-  "[{\"session_key\":11369,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"meeting_key\":1294,\"date_end\":\"2026-09-13T15:00:00+00:00\"}]"
-
--- | Y sin @date_end@, que es de lo que cuelga el estado deducido. Va aparte del
--- anterior por lo mismo que aquél va aparte del de tipo: un fixture al que le falten
--- dos campos obligatorios no dice cuál de los dos lo tumbó.
-openF1SessionNoEnd :: ByteString
-openF1SessionNoEnd =
-  "[{\"session_key\":11369,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"meeting_key\":1294,\"date_start\":\"2026-09-13T13:00:00+00:00\"}]"
-
--- | @GET \/meetings?meeting_key=1294@ __verbatim__, medido el mismo día. Diecisiete
--- claves, de las que el tipo consume una.
---
--- La eñe del nombre oficial va escapada y no como byte: el valor no lo lee nadie, y
--- un literal 'ByteString' con UTF-8 crudo se trunca por carácter.
-openF1MeetingArray :: ByteString
-openF1MeetingArray =
-  "[{\"meeting_key\":1294,\"meeting_name\":\"Spanish Grand Prix\",\
-  \\"meeting_official_name\":\
-  \\"FORMULA 1 TAG HEUER GRAN PREMIO DE ESPA\\u00d1A 2026\",\
-  \\"location\":\"Madrid\",\"country_key\":1,\"country_code\":\"ESP\",\
-  \\"country_name\":\"Spain\",\
-  \\"country_flag\":\"https://media.formula1.com/spain-flag.png\",\
-  \\"circuit_key\":153,\"circuit_short_name\":\"Madring\",\
-  \\"circuit_type\":\"Temporary - Street\",\
-  \\"circuit_info_url\":\"https://api.multiviewer.app/api/v1/circuits/153/2026\",\
-  \\"circuit_image\":\"https://media.formula1.com/Spain%20carbon.png\",\
-  \\"gmt_offset\":\"02:00:00\",\
-  \\"date_start\":\"2026-09-11T11:30:00+00:00\",\
-  \\"date_end\":\"2026-09-13T15:00:00+00:00\",\"year\":2026,\
-  \\"is_cancelled\":false}]"
-
--- | 'openF1MeetingArray' sin @meeting_name@. __Lleva la clave__, que es el otro
--- campo obligatorio: sin ella el caso pasaría por el motivo equivocado.
-openF1MeetingNoName :: ByteString
-openF1MeetingNoName = "[{\"meeting_key\":1294,\"location\":\"Madrid\"}]"
-
--- | Y sin @meeting_key@, que es por donde cada gran premio se junta con sus
--- sesiones. Desde que se piden todos los del año, sin clave no sirve de nada.
-openF1MeetingNoKey :: ByteString
-openF1MeetingNoKey =
-  "[{\"meeting_name\":\"Spanish Grand Prix\",\"location\":\"Madrid\"}]"
 
 -- | Recorte de @GET \/stints@ de OpenF1 (sesión 11353, 2026-08-25): dos stints de
 -- cada coche, __intercalados__ para que el orden de salida no pueda venir de
@@ -12193,9 +11716,7 @@ namelessTableFixture = LiveTable Nothing liveRowsFixture [] NextUnknown Nothing
 fetchInstant :: UTCTime
 fetchInstant = UTCTime (fromGregorian 2026 9 11) 50602.123456
 
--- | Los parámetros de la sesión en curso, sacados de la opción que se manda de verdad.
-latest :: [(T.Text, Maybe T.Text)]
-latest = queryParamToList latestSession
+
 
 -- | Un minuto después de 'fetchInstant': el «ahora» de 'Handler.FastF1.Helper.fastf1Step', distinto
 -- de la hora de lo guardado para que no se puedan confundir.
@@ -12540,13 +12061,12 @@ runningP2 = (Just (liveOf "Practice 2" SessionStarted Heard), Just Feed)
 finalP2 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just Feed)
 relayP2 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just FastF1)
 
--- | Líneas tal cual de los logs de días de GP: un 429 de OpenF1 y dos cortes del feed
+-- | Líneas tal cual de los logs de días de GP: dos cortes del feed
 -- (un `Broken pipe` y un `SSLError`, con las tres líneas de cada uno que dicen «error»),
 -- y otras del mismo log que no lo dicen aunque nombren `ssl` o el corte.
 gpLogLines :: [T.Text]
 gpLogLines =
-  [ "backend | 2026-10-10T08:10:13.721Z [openf1] laps?session_key=latest 429 0.153 s: {\"detail\":\"Rate limit exceeded. Max 3 requests/second.\",\"error\":\"Too Many Requests\"}"
-  , "fastf1  | 2026-10-10T14:45:40Z Receive error: [Errno 32] Broken pipe"
+  [ "fastf1  | 2026-10-10T14:45:40Z Receive error: [Errno 32] Broken pipe"
   , "fastf1  | 2026-10-10T14:45:40Z   File \"/nix/store/h097imm3w6dpx10qynrd2sz9fks2wbq8-python3-3.12.11/lib/python3.12/ssl.py\", line 1232, in recv"
   , "fastf1  | 2026-10-10T14:45:40Z BrokenPipeError: [Errno 32] Broken pipe"
   , "fastf1  | 2026-10-10T14:45:40Z <signalrcore.transport.websockets.websocket_transport.WebsocketTransport object at 0x7425096da4e0> [Errno 32] Broken pipe"
@@ -12554,7 +12074,7 @@ gpLogLines =
   , "fastf1  | 2026-10-02T05:50:26Z Receive error: [SSL] record layer failure (_ssl.c:2580)"
   , "fastf1  | 2026-10-02T05:50:26Z ssl.SSLError: [SSL] record layer failure (_ssl.c:2580)"
   , "fastf1  | 2026-10-02T05:50:26Z [SSL] record layer failure (_ssl.c:2580) <class 'ssl.SSLError'>"
-  , "backend | 2026-10-10T08:08:47.986Z [openf1] sessions?date_end>=2026-10-10T08:08:47Z 200 0.757 s"
+  , "backend | 2026-10-10T08:08:47.986Z [jolpica] 2026/races.json 200 0.757 s"
   ]
 
 -- | Un corte «Socket closed» tal cual, del log del viernes de EE. UU.: cuatro líneas dicen
@@ -12609,18 +12129,6 @@ miami =
   JolpicaRace 2026 4 "Miami Grand Prix"
     [ (Race, utcAt 2026 5 3 20 0), (Practice1, utcAt 2026 5 1 16 30), (SprintQualifying, utcAt 2026 5 1 20 30)
     , (Sprint, utcAt 2026 5 2 16 0), (Qualifying, utcAt 2026 5 2 20 0) ]
-
--- | Dos sesiones de @/sessions?year=@: una entera y otra cancelada sin más campos que
--- los obligatorios; la primera sin @is_cancelled@.
-openF1YearSessions :: ByteString
-openF1YearSessions =
-  "[{\"session_key\":11412,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"date_start\":\"2026-11-08T17:00:00+00:00\",\
-  \\"date_end\":\"2026-11-08T19:00:00+00:00\",\"meeting_key\":1300},\
-  \{\"session_key\":9999,\"session_type\":\"Race\",\"session_name\":\"Race\",\
-  \\"date_start\":\"2026-04-12T15:00:00+00:00\",\
-  \\"date_end\":\"2026-04-12T17:00:00+00:00\",\"meeting_key\":1280,\
-  \\"is_cancelled\":true}]"
 
 -- | Lo que da @/fastf1/stints@ de una sesión cortada, con un compuesto y una vida nulos.
 fastF1StintsJson :: ByteString

@@ -27,9 +27,8 @@ import           Sync                    (Flights, newFlights)
 
 -- | Una sesión del calendario, con lo que el backend necesita de ella.
 --
--- __Es un tipo de aquí y no el crudo de OpenF1__, que es lo que mantiene a este
--- módulo —infra— sin conocer los tipos de una fuente. Antes se guardaban solo
--- instantes por esa misma razón; dejó de bastar cuando hubo que poder decir __cuál__
+-- __Es un tipo de aquí y no el crudo del calendario de la fuente__, que es lo que
+-- mantiene a este módulo —infra— sin conocer los tipos de una fuente. Dice __cuál__
 -- es la sesión siguiente y no solo cuándo empieza.
 --
 -- __Las horas son las previstas, no las reales.__ La de arranque llega tarde y la de
@@ -51,8 +50,8 @@ data ScheduledSession = ScheduledSession
 --
 -- __La lista vacía es «no se sabe» y hace preguntar__, no callar: no saber cuándo
 -- empieza la siguiente sesión no es saber que no hay ninguna. Es el estado con el
--- que arranca el proceso y en el que se queda si OpenF1 no contesta — que es lo que
--- hace durante una sesión, justo cuando más falta haría saberlo.
+-- que arranca el proceso y en el que se queda si el calendario no contesta, justo
+-- cuando más falta haría saberlo.
 data FeedWindow = FeedWindow
   { fwSessions    :: [ScheduledSession]
     -- ^ Las sesiones que aún no habían terminado cuando se pidió el calendario.
@@ -118,7 +117,7 @@ data Env = Env
     --
     -- __Es lo que sirve el endpoint, no un respaldo__: desde que la refresca un reloj
     -- propio ('Handler.Live.Context.liveClock'), quien pregunta la lee y no baja, y
-    -- por eso el gasto a OpenF1 dejó de depender de cuántas pantallas miren. Sale a
+    -- por eso el gasto a la red no depende de cuántas pantallas miren. Sale a
     -- la red solo con la caja vacía.
     --
     -- __Su edad decide el sello__ ('Handler.Live.Helper.servedFromBox'), y ahí es
@@ -178,26 +177,6 @@ data Env = Env
     -- No es una cache: no guarda una respuesta para volver a servirla, sino lo que
     -- hace falta para decidir si preguntar. De ahí que no caduque ni tenga
     -- respaldo — su valor vacío significa «se pregunta», no «se sirve el dummy».
-  , envMeetingNames    :: TVar (Map Int Text)
-    -- ^ El nombre de cada gran premio __por su clave__, para no volver a
-    -- preguntarlo.
-    --
-    -- __No es una cache de respaldo sino un ahorro de peticiones__, y esa es la
-    -- diferencia con las seis de arriba: aquí no se guarda una respuesta para
-    -- servirla cuando la fuente calle, sino un dato que __no cambia__ para no tener
-    -- que pedirlo otra vez. Un gran premio no se renombra a mitad de fin de semana.
-    --
-    -- Lo justifica un presupuesto medido el 2026-09-17: OpenF1 acepta __30
-    -- peticiones por minuto__ y las dice él mismo en su rechazo, mientras que un
-    -- refresco de @\/api\/live@ costaba siete. Ésta era una de las siete, y se pagaba
-    -- cada diez segundos para traducir una clave al mismo nombre.
-    --
-    -- El calendario ('Handler.Live.Context.fetchSchedule') añade los suyos por
-    -- ronda, que no coincide con ninguna clave; las claves se llenan pregunta a
-    -- pregunta.
-    --
-    -- __Un nombre en blanco no entra__, o el fallo se volvería permanente: no
-    -- saberlo hoy no es saber que no lo tiene.
   , envLiveAsked       :: TVar (Maybe UTCTime)
     -- ^ Cuándo preguntó alguien por última vez a @/api\/live@. @Nothing@ es «nunca»,
     -- y es el estado con el que arranca el proceso.
@@ -271,7 +250,6 @@ mkEnv cfg = do
   seasonCache <- newTVarIO Nothing
   comparisonCache <- newTVarIO Map.empty
   feedWindow <- newTVarIO (FeedWindow [] Nothing)
-  meetingNames <- newTVarIO Map.empty
   driversCache <- newTVarIO Map.empty
   liveAsked <- newTVarIO Nothing
   liveTried <- newTVarIO Nothing
@@ -293,7 +271,6 @@ mkEnv cfg = do
       , envSeasonCache     = seasonCache
       , envComparisonCache = comparisonCache
       , envFeedWindow      = feedWindow
-      , envMeetingNames    = meetingNames
       , envLiveAsked       = liveAsked
       , envLiveTried       = liveTried
       , envRelaySeen       = relaySeen

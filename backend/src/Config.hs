@@ -5,17 +5,11 @@
 -- (2026-07-31). Los techos de duración se cambian sin recompilar (2026-08-04,
 -- 2026-08-19); el número de reintentos no
 -- ('Handler.PublicApi.Manager.publicApiRetries').
---
--- __Lleva además una pieza viva que no sale de ninguna variable__: la memoria del
--- freno de OpenF1, creada aquí porque la configuración es lo que reciben todas las
--- peticiones ('Handler.OpenF1.Manager.fetchListWith').
 module Config where
 
-import           Control.Concurrent.MVar (MVar, newMVar)
 import           Data.Maybe              (fromMaybe)
 import           Data.Text               (Text)
 import qualified Data.Text               as T
-import           Data.Time.Clock         (UTCTime)
 import           System.Environment      (lookupEnv)
 import           Text.Read               (readMaybe)
 
@@ -26,9 +20,7 @@ data Config = Config
   , cfgTelemetryPort    :: Int      -- ^ TELEMETRY_PORT: puerto del microservicio FastF1 (default 8000)
   , cfgTelemetrySocket  :: Maybe FilePath -- ^ TELEMETRY_SOCKET: socket Unix del microservicio; si está, sustituye a host y puerto
   , cfgTelemetryTimeout :: Int   -- ^ TELEMETRY_TIMEOUT: segundos de espera por intento (default 5)
-  , cfgPublicApiTimeout :: Int   -- ^ PUBLIC_API_TIMEOUT: segundos de espera por intento en OpenF1/Jolpica (default 5)
-  , cfgOpenF1Log        :: Bool     -- ^ OPENF1_LOG: con cualquier valor no vacío, una línea por cada petición a OpenF1 y no solo por sus fallos
-  , cfgOpenF1Brake      :: MVar [UTCTime] -- ^ las horas de las últimas salidas a OpenF1, la más reciente primero ('Handler.OpenF1.Helper.brakeWait')
+  , cfgPublicApiTimeout :: Int   -- ^ PUBLIC_API_TIMEOUT: segundos de espera por intento en Jolpica (default 5)
   , cfgWeatherDir       :: FilePath -- ^ WEATHER_DIR: dónde se guarda el tiempo del directo, un fichero por sesión (default @.weather-history@, relativo a donde corre el backend)
   }
 
@@ -47,9 +39,7 @@ loadConfig = do
   msock  <- lookupEnv "TELEMETRY_SOCKET"
   mtout  <- lookupEnv "TELEMETRY_TIMEOUT"
   mptout <- lookupEnv "PUBLIC_API_TIMEOUT"
-  mlog   <- lookupEnv "OPENF1_LOG"
   mwdir  <- lookupEnv "WEATHER_DIR"
-  brake  <- newMVar []
   pure
     Config
       { cfgPort          = fromMaybe 8080 (mport >>= readMaybe)
@@ -65,8 +55,6 @@ loadConfig = do
         -- (0.15–3.4 s). Subirlo si una de las dos APIs va lenta; bajarlo
         -- convierte una red viva pero lenta en un dummy.
       , cfgPublicApiTimeout = fromMaybe 5 (mptout >>= readMaybe)
-      , cfgOpenF1Log = openF1Log mlog
-      , cfgOpenF1Brake = brake
       , cfgWeatherDir = weatherDir mwdir
       }
 
@@ -81,8 +69,3 @@ weatherDir _                           = ".weather-history"
 telemetrySocket :: Maybe String -> Maybe FilePath
 telemetrySocket (Just "") = Nothing
 telemetrySocket msock     = msock
-
--- | Si @OPENF1_LOG@ enciende el registro completo. Vacía cuenta como no definida,
--- igual que en 'telemetrySocket'.
-openF1Log :: Maybe String -> Bool
-openF1Log = maybe False (not . null)
