@@ -1,7 +1,7 @@
 -- | Lo que se guarda de un layout en el navegador, cómo se vuelve a leer y el aviso
 -- cuando lo guardado no encaja. Se guarda el rectángulo de cada tarjeta, por su id, y
--- de cada Lap Comparison el lado de su tabla de mando, la banda, el modo, la vuelta y
--- las gráficas ('Common.ComparisonCard.CardControl'); de cada Live Timing, Pilotos y
+-- de cada Lap Comparison y Telemetría comparativa el lado de su tabla de mando, la banda,
+-- el modo, la vuelta y las gráficas ('Common.ComparisonCard.CardControl'); de cada Live Timing, Pilotos y
 -- Constructores el orden y las cerradas de sus columnas; los grupos del layout y en cuáles
 -- está cada tarjeta, y los emparejados ('Common.Pair.CardPair').
 --
@@ -25,9 +25,8 @@ module Common.Saved
   ) where
 
 import           Common.Columns        (ConstructorColumn, DriverColumn,
-                                        LiveColumn, TableColumn,
-                                        columnsInOrder, menuFromSaved,
-                                        menuToSaved)
+                                        LiveColumn, TableColumn, columnsInOrder,
+                                        menuFromSaved, menuToSaved)
 import           Common.Comparison     (LapChoice)
 import           Common.ComparisonCard (CardControl (..), ChartMode, Side,
                                         defaultControl)
@@ -59,18 +58,18 @@ import           GHC.Generics          (Generic)
 -- lado de su tabla de mando, la banda, el modo, la vuelta y las gráficas; los grupos en
 -- los que está y su tipo. Lo que no tiene no se escribe; ausente, se lee como 'Nothing'.
 data SavedCard = SavedCard
-  { savedId     :: WidgetId
-  , savedX      :: Int
-  , savedY      :: Int
-  , savedW      :: Int
-  , savedH      :: Int
-  , savedSide   :: Maybe Side
-  , savedBand   :: Maybe Bool
-  , savedMode   :: Maybe ChartMode
-  , savedLap    :: Maybe LapChoice
-  , savedGroups :: Maybe [GroupId]
-  , savedCharts :: Maybe [Channel]
-  , savedType   :: Maybe WidgetType
+  { savedId      :: WidgetId
+  , savedX       :: Int
+  , savedY       :: Int
+  , savedW       :: Int
+  , savedH       :: Int
+  , savedSide    :: Maybe Side
+  , savedBand    :: Maybe Bool
+  , savedMode    :: Maybe ChartMode
+  , savedLap     :: Maybe LapChoice
+  , savedGroups  :: Maybe [GroupId]
+  , savedCharts  :: Maybe [Channel]
+  , savedType    :: Maybe WidgetType
   , savedColumns :: Maybe ([Text], [Text])
     -- ^ De un Live Timing, Pilotos o Constructores, el orden y las cerradas de
     -- «Columnas ▾», por nombre ('Common.Columns.menuToSaved'); ausente, las de fábrica.
@@ -128,11 +127,15 @@ data Restored
 savedKey :: LayoutId -> Text
 savedKey (LayoutId l) = "dashboardF1.layout." <> l
 
--- | Lo de fábrica de cada Lap Comparison de un layout ('defaultControl'); las demás
--- tarjetas no tienen.
+-- | Lo de fábrica de cada Lap Comparison o Telemetría comparativa de un layout
+-- ('defaultControl'); las demás tarjetas no tienen.
 factoryControls :: [WidgetConfig] -> Map WidgetId CardControl
 factoryControls ws =
-  Map.fromList [(widgetId w, defaultControl) | w <- ws, widgetType w == LapComparison]
+  Map.fromList [(widgetId w, defaultControl) | w <- ws, hasControl (widgetType w)]
+
+-- | Si las tarjetas del tipo llevan 'CardControl': Lap Comparison y Telemetría comparativa.
+hasControl :: WidgetType -> Bool
+hasControl t = t == LapComparison || t == TelemetryComparison
 
 -- | Lo que se ve de un layout de fábrica.
 factoryShown :: Layout -> Shown
@@ -249,7 +252,7 @@ restoreLayout factory (Just t) = maybe Unfit FromSaved $ do
     controlsFor isTyped placed cards
       | isTyped   = Map.fromList
                       [ (widgetId w, Map.findWithDefault defaultControl (widgetId w) (controlsOf cards))
-                      | w <- placed, widgetType w == LapComparison ]
+                      | w <- placed, hasControl (widgetType w) ]
       | otherwise = Map.intersection (controlsOf cards) controls <> controls
     place w c     = w { wcX = savedX c, wcY = savedY c, wcW = savedW c, wcH = savedH c
                       , widgetGroups = fromMaybe [] (savedGroups c) }

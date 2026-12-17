@@ -35,6 +35,7 @@ import           Common.Carry                  (Board (..), Carry (..),
                                                 Grip (..), Hand (..),
                                                 Scene (..), boardOf, scene,
                                                 stepBoard)
+import           Common.Comparison             (ChartType (..))
 import           Common.ComparisonCard         (CardControl, defaultControl)
 import           Common.Format                 (ClockForm (..), formatClock)
 import           Common.Group                  (GroupEdit, applyGroupEdit)
@@ -1664,7 +1665,7 @@ editToggle editing = do
       | otherwise = "✎ Editar layout"
 
 -- | Despacha una 'WidgetConfig' a su widget según 'widgetType'. Total sobre los
--- __nueve__ constructores de 'WidgetType'; los aún no implementados caen en un
+-- __diez__ constructores de 'WidgetType'; los aún no implementados caen en un
 -- placeholder (no @error@ parcial). 'params' no se consume todavía.
 --
 -- 'HistoricalStats' y 'ConstructorStats' son dos ramas desde 2026-08-26, una por
@@ -1673,11 +1674,11 @@ editToggle editing = do
 -- __solo bajo GHCJS__ (@-Wall@ del paquete @frontend@).
 --
 -- __El refresco del directo, el aviso de que la capa se enseña, lo de Lap Comparison
--- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las nueve ramas y
+-- al arrancar y lo que ponen «Restablecer» y «Cancelar» atraviesan las diez ramas y
 -- cada uno lo usa una__, por la misma razón por la que el rectángulo no lo lleva el
 -- widget: quien conoce el dato es quien monta, y darlo solo a la rama que lo pide
--- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison
--- devuelve sus cambios; las demás, 'never'. Live Timing, Pilotos y Tyre Strategy devuelven
+-- exigiría que el @case@ devolviera funciones de tipos distintos. Solo Lap Comparison y
+-- Telemetría comparativa devuelven sus cambios; las demás, 'never'. Live Timing, Pilotos y Tyre Strategy devuelven
 -- además la sigla de cada pulsación para el atajo (2026-11-24 (l)); las demás, 'never'. Las
 -- columnas van igual: solo las usan Live Timing, Pilotos y Constructores, que devuelven sus
 -- cambios; las demás, 'never'.
@@ -1696,7 +1697,8 @@ renderWidget :: MonadWidget t m
              -> m (Event t CardControl, Event t GroupEdit, Event t Text, Event t (Maybe ([Text], [Text])))
 renderWidget blend session live (fetched, fetchedLive) revealed control put cols putCols extras wc = case widgetType wc of
   LiveTiming       -> (\(g, taps, r) -> (never, g, taps, r)) <$> liveTimingWidget session live extras cols putCols
-  LapComparison    -> (\(c, g) -> (c, g, never, never)) <$> comparisonWidget blend session live revealed control put extras
+  LapComparison    -> (\(c, g) -> (c, g, never, never)) <$> comparisonWidget Nothing blend session live revealed control put extras
+  TelemetryComparison -> (\(c, g) -> (c, g, never, never)) <$> comparisonWidget (Just TelemetryTraces) blend session live revealed control put extras
   TyreStrategy     -> tapped <$> tyreStrategyWidget session live extras
   HistoricalStats  -> (\(g, taps, r) -> (never, g, taps, r)) <$> driverStatsWidget session extras cols putCols
   ConstructorStats -> (\r -> (never, never, never, r)) <$> constructorStatsWidget session cols putCols

@@ -21,72 +21,71 @@ module Widgets.Groups
   , pill
   ) where
 
-import           Client                    (fetchJson)
-import           Common.Group              (GroupDraft (..), GroupEdit (..),
-                                            GroupSession (..),
-                                            SeasonOption (..), SeasonPick (..),
-                                            SessionChoice (..), addedSessions,
-                                            autoName,
-                                            cardCountText, cardGroups,
-                                            cardsInGroup, choicesHint,
-                                            chosenName, draftReady,
-                                            gpShortName, groupDraft,
-                                            highlightedDrivers, isAutoName,
-                                            otherDrivers,
-                                            readGroupSession,
-                                            seasonHint,
-                                            seasonOptions, sessionChoices,
-                                            sessionTag)
-import           Common.Comparison         (GroupPick (..))
-import           Common.Highlight          (withShortcut)
-import           Common.Pilots             (Inks (..), inksOr, pilotTeams,
-                                            unknownInk)
-import           Common.Route              (driversPathFor, seasonPath)
-import           Common.Session            (CircuitRound, SeasonRace (..),
-                                            SeasonSession (..),
-                                            SessionKey (..), latestStartedKey,
-                                            renderSessionKey, sessionCodeText,
-                                            sessionQuery)
-import           Common.Types              (CardGroup (..), DriverEntry (..),
-                                            GroupId,
-                                            HistoricalStat (..), Layout (..),
-                                            LayoutId (..), SessionInfo,
-                                            StatEntity (..), WidgetConfig (..),
-                                            WidgetId, WidgetType (..))
-import           Control.Applicative       ((<|>))
-import           Control.Monad             (forM_)
-import           Control.Monad.IO.Class    (liftIO)
-import           Data.List                 (find)
-import           Data.Maybe                (fromMaybe, isJust, listToMaybe)
-import           Data.Text                 (Text)
-import qualified Data.Text                 as T
-import           Data.Time.Clock           (getCurrentTime)
-import           Data.Time.Clock.POSIX     (utcTimeToPOSIXSeconds)
-import qualified GHCJS.DOM                 as DOM (currentWindowUnchecked)
-import qualified GHCJS.DOM.DOMRectReadOnly as DOM (getBottom, getLeft, getTop)
-import qualified GHCJS.DOM.Element         as DOM (getBoundingClientRect)
-import qualified GHCJS.DOM.Types           as DOM (Element (..), IsElement)
-import qualified GHCJS.DOM.Window          as Window (getInnerHeight,
-                                                      getInnerWidth)
+import           Client                      (fetchJson)
+import           Common.Comparison           (GroupPick (..))
+import           Common.Group                (GroupDraft (..), GroupEdit (..),
+                                              GroupSession (..),
+                                              SeasonOption (..),
+                                              SeasonPick (..),
+                                              SessionChoice (..), addedSessions,
+                                              autoName, cardCountText,
+                                              cardGroups, cardsInGroup,
+                                              choicesHint, chosenName,
+                                              draftReady, gpShortName,
+                                              groupDraft, highlightedDrivers,
+                                              isAutoName, otherDrivers,
+                                              readGroupSession, seasonHint,
+                                              seasonOptions, sessionChoices,
+                                              sessionTag)
+import           Common.Highlight            (withShortcut)
+import           Common.Pilots               (Inks (..), inksOr, pilotTeams,
+                                              unknownInk)
+import           Common.Route                (driversPathFor, seasonPath)
+import           Common.Session              (CircuitRound, SeasonRace (..),
+                                              SeasonSession (..),
+                                              SessionKey (..), latestStartedKey,
+                                              renderSessionKey, sessionCodeText,
+                                              sessionQuery)
+import           Common.Types                (CardGroup (..), DriverEntry (..),
+                                              GroupId, HistoricalStat (..),
+                                              Layout (..), LayoutId (..),
+                                              SessionInfo, StatEntity (..),
+                                              WidgetConfig (..), WidgetId,
+                                              WidgetType (..))
+import           Control.Applicative         ((<|>))
+import           Control.Monad               (forM_)
+import           Control.Monad.IO.Class      (liftIO)
+import           Data.List                   (find)
+import           Data.Maybe                  (fromMaybe, isJust, listToMaybe)
+import           Data.Text                   (Text)
+import qualified Data.Text                   as T
+import           Data.Time.Clock             (getCurrentTime)
+import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
+import qualified GHCJS.DOM                   as DOM (currentWindowUnchecked)
+import qualified GHCJS.DOM.DOMRectReadOnly   as DOM (getBottom, getLeft, getTop)
+import qualified GHCJS.DOM.Element           as DOM (getBoundingClientRect)
+import qualified GHCJS.DOM.Types             as DOM (Element (..), IsElement)
+import qualified GHCJS.DOM.Window            as Window (getInnerHeight,
+                                                        getInnerWidth)
 import           Language.Javascript.JSaddle (JSM, liftJSM)
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..))
-import           Widgets.Historical        (HState (..), historicalState)
+import           Widgets.Card                (CardExtras (..))
+import           Widgets.Historical          (HState (..), historicalState)
 
 -- | Lo que la fila de una tarjeta lee de la página.
 data GroupContext t = GroupContext
-  { gcEditing :: Dynamic t Bool
-  , gcGroups  :: Dynamic t [CardGroup]
+  { gcEditing  :: Dynamic t Bool
+  , gcGroups   :: Dynamic t [CardGroup]
     -- ^ Los grupos del layout.
-  , gcCards   :: Dynamic t [WidgetConfig]
+  , gcCards    :: Dynamic t [WidgetConfig]
     -- ^ Las tarjetas del layout, con sus grupos.
-  , gcSession :: Dynamic t (Maybe SessionKey)
+  , gcSession  :: Dynamic t (Maybe SessionKey)
     -- ^ La sesión elegida; 'Nothing' es «Ahora».
-  , gcLive    :: Dynamic t (Maybe SessionInfo)
+  , gcLive     :: Dynamic t (Maybe SessionInfo)
     -- ^ La sesión de la que habla el directo, para saber cuál se ve con «Ahora».
-  , gcViewed  :: Dynamic t (Maybe SessionKey)
+  , gcViewed   :: Dynamic t (Maybe SessionKey)
     -- ^ La sesión que se ve, también con «Ahora»; 'Nothing' si no se sabe.
-  , gcRounds  :: Dynamic t [CircuitRound]
+  , gcRounds   :: Dynamic t [CircuitRound]
     -- ^ Los grandes premios de otros años en el circuito que se ve ('Common.Session.sameCircuit').
   , gcShortcut :: Dynamic t [Text]
     -- ^ El atajo para destacar, uno para toda la página ('Common.Highlight').
@@ -98,6 +97,7 @@ rowTitle :: WidgetType -> Maybe Text
 rowTitle = \case
   LiveTiming       -> Just "Live Timing"
   LapComparison    -> Just "Lap Comparison"
+  TelemetryComparison -> Just "Telemetría comparativa"
   TyreStrategy     -> Just "Tyre Strategy"
   HistoricalStats  -> Just "Pilotos"
   ConstructorStats -> Nothing
@@ -213,9 +213,9 @@ rowView title ctx year mine allG ui = case ui of
     chips <- mapM chip mine
     add   <- addButton
     pop   <- case ui of
-      Picking p         -> picker p
-      Editing mg p      -> groupForm title ctx (groupOf =<< mg) p
-      _                 -> pure never
+      Picking p    -> picker p
+      Editing mg p -> groupForm title ctx (groupOf =<< mg) p
+      _            -> pure never
     pure (leftmost (chips <> [add, pop]))
   where
     groupOf g = (\(x, _, _) -> x) <$> find (\(x, _, _) -> groupId x == g) allG

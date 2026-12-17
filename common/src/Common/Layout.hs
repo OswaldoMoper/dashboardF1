@@ -49,10 +49,10 @@ module Common.Layout
   , freshWidgetId
   ) where
 
-import           Common.Types (WidgetConfig (..), WidgetId (..), WidgetType (..),
-                               noParams)
-import           Data.Text    (Text)
+import           Common.Types (WidgetConfig (..), WidgetId (..),
+                               WidgetType (..), noParams)
 import           Data.Maybe   (fromMaybe, listToMaybe)
+import           Data.Text    (Text)
 import qualified Data.Text    as T
 
 -- | Lado del lienzo, en sus propias unidades: __120__, en los dos ejes.
@@ -153,18 +153,20 @@ snapTo divisions v
 -- 'TrackWeather', medido igual el 2026-12-02: las cifras pasan a varias filas y las
 -- gráficas encogen. 'TeamRadioLog', medido igual el 2026-12-08 con la fila más ancha
 -- («Red Bull Racing»). 'Custom' no tiene widget y conserva el número a ojo.
+-- 'TelemetryComparison' lleva el de 'LapComparison', sin medir aparte.
 --
 -- Si un widget cambia de contenido, su número se vuelve a medir.
 minWidthFor :: WidgetType -> Int
-minWidthFor LiveTiming       = 30
-minWidthFor LapComparison    = 25
-minWidthFor HistoricalStats  = 25
-minWidthFor ConstructorStats = 20
-minWidthFor TyreStrategy     = 20
-minWidthFor RaceControlLog   = 25
-minWidthFor TrackWeather     = 20
-minWidthFor TeamRadioLog     = 20
-minWidthFor Custom           = 25
+minWidthFor LiveTiming          = 30
+minWidthFor LapComparison       = 25
+minWidthFor TelemetryComparison = 25
+minWidthFor HistoricalStats     = 25
+minWidthFor ConstructorStats    = 20
+minWidthFor TyreStrategy        = 20
+minWidthFor RaceControlLog      = 25
+minWidthFor TrackWeather        = 20
+minWidthFor TeamRadioLog        = 20
+minWidthFor Custom              = 25
 
 -- | Alto mínimo de un tipo de widget, en unidades de 'canvasSpan': el título, su
 -- control y una fila de datos; en 'LapComparison', la tabla de mando entera y la
@@ -172,21 +174,23 @@ minWidthFor Custom           = 25
 -- 'RaceControlLog', a su ancho mínimo, que parte la fila en líneas; en
 -- 'TrackWeather', a su ancho mínimo, el título con sus menús, las cifras y la primera
 -- gráfica; en 'TeamRadioLog', el título, la cabecera de la tabla y una fila. Medido y
--- redondeado como 'minWidthFor'; 'Custom' lleva el menor de los medidos.
+-- redondeado como 'minWidthFor'; 'Custom' lleva el menor de los medidos, y
+-- 'TelemetryComparison', el de 'LapComparison'.
 --
 -- __No depende de la forma de la tarjeta:__ 'LapComparison' apilada pide 65, y
 -- con este mínimo su leyenda queda bajo el scroll. En el lienzo medido no llega a
 -- apilarse sin bajar de 'minWidthFor'.
 minHeightFor :: WidgetType -> Int
-minHeightFor LiveTiming       = 20
-minHeightFor LapComparison    = 50
-minHeightFor HistoricalStats  = 20
-minHeightFor ConstructorStats = 20
-minHeightFor TyreStrategy     = 20
-minHeightFor RaceControlLog   = 25
-minHeightFor TrackWeather     = 60
-minHeightFor TeamRadioLog     = 20
-minHeightFor Custom           = 20
+minHeightFor LiveTiming          = 20
+minHeightFor LapComparison       = 50
+minHeightFor TelemetryComparison = 50
+minHeightFor HistoricalStats     = 20
+minHeightFor ConstructorStats    = 20
+minHeightFor TyreStrategy        = 20
+minHeightFor RaceControlLog      = 25
+minHeightFor TrackWeather        = 60
+minHeightFor TeamRadioLog        = 20
+minHeightFor Custom              = 20
 
 -- | Sube el ancho y el alto de un widget hasta sus mínimos si vienen por debajo.
 --
@@ -271,20 +275,21 @@ clampSpan = max 0 . min canvasSpan
 -- No incluye 'Custom'.
 catalog :: [WidgetType]
 catalog =
-  [ LiveTiming, LapComparison, HistoricalStats, ConstructorStats
+  [ LiveTiming, LapComparison, TelemetryComparison, HistoricalStats, ConstructorStats
   , TyreStrategy, RaceControlLog, TrackWeather, TeamRadioLog ]
 
 -- | El título de la tarjeta de cada tipo.
 widgetTypeLabel :: WidgetType -> Text
-widgetTypeLabel LiveTiming       = "Live Timing"
-widgetTypeLabel LapComparison    = "Lap Comparison"
-widgetTypeLabel HistoricalStats  = "Pilotos"
-widgetTypeLabel ConstructorStats = "Constructores"
-widgetTypeLabel TyreStrategy     = "Tyre Strategy"
-widgetTypeLabel RaceControlLog   = "Control de carrera"
-widgetTypeLabel TrackWeather     = "Tiempo"
-widgetTypeLabel TeamRadioLog     = "Radio"
-widgetTypeLabel Custom           = "Custom"
+widgetTypeLabel LiveTiming          = "Live Timing"
+widgetTypeLabel LapComparison       = "Lap Comparison"
+widgetTypeLabel TelemetryComparison = "Telemetría comparativa"
+widgetTypeLabel HistoricalStats     = "Pilotos"
+widgetTypeLabel ConstructorStats    = "Constructores"
+widgetTypeLabel TyreStrategy        = "Tyre Strategy"
+widgetTypeLabel RaceControlLog      = "Control de carrera"
+widgetTypeLabel TrackWeather        = "Tiempo"
+widgetTypeLabel TeamRadioLog        = "Radio"
+widgetTypeLabel Custom              = "Custom"
 
 -- | El primer @(x, y)@ en orden de lectura (de arriba abajo y de izquierda a
 -- derecha, en pasos de 5 u) donde cabe una tarjeta del tipo dado con su ancho y

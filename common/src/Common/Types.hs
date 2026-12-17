@@ -1161,6 +1161,7 @@ instance FromJSON HistoricalStat
 data WidgetType
   = LiveTiming
   | LapComparison
+  | TelemetryComparison  -- ^ Lap Comparison con el tipo «Telemetría comparativa» fijo.
   | TyreStrategy
   | HistoricalStats   -- ^ Clasificación de __pilotos__ (puntos y victorias).
   | ConstructorStats  -- ^ Clasificación de __constructores__ (puntos y victorias).

@@ -781,6 +781,43 @@ test.describe('el arrastre', () => {
       await expect(cards).toHaveCount(1);
       await expect(page.getByRole('button', { name: 'Race Overview', exact: true })).toBeVisible();
     });
+
+    test('«+ Widget ▾» → «Telemetría comparativa» mete la tarjeta sin desplegable de tipo y con las trazas, y vuelve así', async ({ page }) => {
+      const entry = (car: string, driver: string, lap: string, sectors: number[]) => ({
+        ceCar: car, ceDriver: driver, ceLap: lap, cePart: null, ceSectors: sectors, ceFrontiers: null, ceTrace: [],
+      });
+      const traced = {
+        lcEntries: [entry('16', 'LEC', '1:35.202', [30.1, 35.0, 30.102]), entry('1', 'NOR', '1:36.282', [30.426, 35.6, 30.256])],
+        lcSamples: 100,
+        lcNotice: '',
+      };
+      await page.route((url) => url.pathname === '/api/comparison', (route) => route.fulfill({ json: traced }));
+      const layer = page.locator('.canvas__layer').first();
+      const cards = layer.locator(':scope > .widget-slot');
+      const c = layer.locator('.widget--comparison');
+      const rows = () =>
+        c.locator('.comparison__traces--row').evaluateAll((es) => es.map((e) => e.getAttribute('data-channel')));
+      await edit(page);
+      // Race Overview llena el lienzo: se saca Lap Comparison para dejar hueco.
+      await c.locator('.widget__close').click();
+      await expect(cards).toHaveCount(3);
+      await expect(c).toHaveCount(0);
+
+      await page.getByRole('button', { name: '+ Widget ▾' }).click();
+      await page.locator('.widget-add__item', { hasText: 'Telemetría comparativa' }).click();
+      await expect(cards).toHaveCount(4);
+      await expect(c.locator('.widget__head > h2')).toHaveText('Telemetría comparativa');
+      await expect(c.locator('select.comparison__type')).toHaveCount(0);
+      await expect.poll(rows).toEqual(['speed', 'throttle', 'brake']);
+
+      await finish(page);
+      expect(await stored(page)).toContain('"savedType":"TelemetryComparison"');
+      await page.reload();
+      await expect(cards).toHaveCount(4);
+      await expect(c.locator('.widget__head > h2')).toHaveText('Telemetría comparativa');
+      await expect(c.locator('select.comparison__type')).toHaveCount(0);
+      await expect.poll(rows).toEqual(['speed', 'throttle', 'brake']);
+    });
   });
 });
 

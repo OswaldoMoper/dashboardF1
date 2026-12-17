@@ -217,16 +217,21 @@ import           Widgets.Live.Helper           (indicatorOf)
 -- @blend@, la que se elige en ☰. De lo que quien la monta le pone dentro
 -- ('Widgets.Card.CardExtras') usa lo que va junto al título y bajo la cabecera, y lo que
 -- devuelve esto último va junto a esos cambios.
+--
+-- Con @fixed@ en 'Nothing' es Lap Comparison: el título «Lap Comparison» y el desplegable
+-- del tipo. Con @'Just' t@ arranca en @t@, sin desplegable y con el nombre del tipo de
+-- título ('Common.Comparison.chartTypeLabel'); lo demás, igual.
 comparisonWidget :: MonadWidget t m
-                 => Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t -> Event t () -> CardControl
-                 -> Event t CardControl -> CardExtras t m a -> m (Event t CardControl, a)
-comparisonWidget blend session live revealed start put extras = mdo
+                 => Maybe ChartType -> Dynamic t Blend -> Dynamic t (Maybe SessionKey) -> LiveView t
+                 -> Event t () -> CardControl -> Event t CardControl -> CardExtras t m a
+                 -> m (Event t CardControl, a)
+comparisonWidget fixed blend session live revealed start put extras = mdo
   (root, (card, (userMode, state, view, side, band, rule, shownCharts, out))) <-
     elClass' "div" "widget widget--comparison" $ elClass' "div" "comparison__card" $ mdo
       (swap, ty, (axis, frontiers, samples, charts), ruleClicks) <- divClass "widget__head" $ do
-        el "h2" $ text "Lap Comparison"
+        el "h2" $ text (maybe "Lap Comparison" chartTypeLabel fixed)
         cardBeside extras
-        t  <- typeSelect
+        t  <- maybe typeSelect (pure . constDyn) fixed
         rc <- ruleButtons buttons marked
         tc <- traceControls t (ccCharts start) (ccCharts <$> put)
         elDynAttr "span" (badgeAttrs <$> (liveFor <$> liveCard <*> t)) $
