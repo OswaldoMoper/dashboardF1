@@ -399,7 +399,7 @@ runMasterWatch path = do
     Right UseRunning -> pure ()
     Right action     -> note (masterLine now action)
 
--- | La relectura de horas de un GP: con las horas de ahora (OpenF1, o el fichero de
+-- | La relectura de horas de un GP: con las horas de ahora (FastF1, o el fichero de
 -- @--calendario@), cancela y programa lo que diga 'replan', escribe las líneas en las
 -- carpetas y guarda las horas nuevas. Tras el último tope del GP para su temporizador.
 runRelectura :: FilePath -> IO ()
@@ -419,7 +419,7 @@ runRelectura path = do
       pure (case answer of
         Calendar es | not (null es) -> Just es
         _                           -> Nothing)
-    Nothing -> openf1Calendar
+    Nothing -> fastf1Calendar
   let moves = slotMoves (gsSlots st) (slotsFromCalendar <$> entries)
   unless (null moves) $ do
     timers <- either (const []) id <$> autoTimers "dashboardF1-auto-*"

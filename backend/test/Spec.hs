@@ -8681,7 +8681,7 @@ main = hspec $ do
     it "en «ver», la nota dice que cada día va una tanda de comprobaciones" $
       let days = Auto.gpPlanFor Auto.Ver Auto.capAfterStart (novUtc 16 18 0) gpSeason
        in drop 5 (Auto.gpSummary Auto.Ver Nothing (novUtc 16 18 0) (zip days ["a", "b", "c"]))
-            `shouldBe` ["  Cada día, al arrancar: una tanda de comprobaciones (página, cuenta, OpenF1)."]
+            `shouldBe` ["  Cada día, al arrancar: una tanda de comprobaciones (página, cuenta, log)."]
 
   describe "Auto: la app de todos (master)" $ do
     it "si alguien contesta se usa; si su unidad está en marcha se espera; si no, se arranca" $
@@ -9084,32 +9084,41 @@ main = hspec $ do
             `shouldBe` ([False, False, True], Auto.KeepRecording)
 
   describe "Auto.vigiaStep" $ do
-    it "para tras el Finalised de la última sesión y CINCO minutos seguidos de 200" $
-      map (Auto.vigiaDone . runVigia)
-          [ finalP2 : replicate 4 quiet200
-          , finalP2 : replicate 5 quiet200
-          ]
-        `shouldBe` [False, True]
-
-    it "un minuto sin 200 vuelve a contar de cero" $
-      Auto.vigiaDone (runVigia (finalP2 : replicate 3 quiet200 ++ [(Nothing, Just 401)] ++ replicate 4 quiet200))
-        `shouldBe` False
-
-    it "los 200 antes del Finalised, o el Finalised de otra sesión, no cuentan" $
+    it "tras el Finalised de la última sesión espera, y para en cuanto /api/live sirve fastf1" $
       map runVigia
-          [ replicate 10 runningP2
-          , (Just (liveOf "Practice 1" SessionFinalised Heard), Just 200) : replicate 10 runningP2
+          [ finalP2 : replicate 5 finalP2
+          , finalP2 : replicate 5 finalP2 ++ [relayP2]
+          ]
+        `shouldBe` [Auto.AwaitingRelay (atUtc 23 22 0), Auto.Relayed]
+
+    it "fastf1 en el mismo minuto del Finalised ya cuenta" $
+      runVigia [relayP2] `shouldBe` Auto.Relayed
+
+    it "sin relevo, se rinde a las 3 h justas del minuto del Finalised" $
+      ( Auto.vigiaRelayCap
+      , map runVigia [finalP2 : replicate 179 finalP2, finalP2 : replicate 180 finalP2]
+      )
+        `shouldBe` (3 * 3600, [Auto.AwaitingRelay (atUtc 23 22 0), Auto.RelayMissed])
+
+    it "fastf1 antes del Finalised, o con el Finalised de otra sesión, no cuenta" $
+      map runVigia
+          [ replicate 10 (fst runningP2, Just FastF1)
+          , (Just (liveOf "Practice 1" SessionFinalised Heard), Just FastF1) : replicate 10 runningP2
           ]
         `shouldBe` [Auto.Watching, Auto.Watching]
 
     it "el Finalised de la última sesión antes de su hora no cuenta" $
-      uncurry (Auto.vigiaStep (atUtc 23 16 0) practice2Slot) quiet200 Auto.Watching
+      uncurry (Auto.vigiaStep (atUtc 23 16 0) practice2Slot) relayP2 Auto.Watching
         `shouldBe` Auto.Watching
 
-  describe "Auto.openf1Verdict" $
-    it "200 OK; 401 (cerrado) y 429 (ritmo) son AVISO; lo demás y sin respuesta, FALLA" $
-      map Auto.openf1Verdict [Just 200, Just 401, Just 429, Just 500, Nothing]
-        `shouldBe` [Auto.Ok, Auto.Aviso, Auto.Aviso, Auto.Falla, Auto.Falla]
+    it "lo que ya acabó no vuelve atrás" $
+      map (uncurry (Auto.vigiaStep (atUtc 23 23 0) practice2Slot) runningP2) [Auto.Relayed, Auto.RelayMissed]
+        `shouldBe` [Auto.Relayed, Auto.RelayMissed]
+
+  describe "Auto.vigiaDone" $
+    it "el relevo para por el relevo; las 3 h, por el tope; lo demás sigue" $
+      map Auto.vigiaDone [Auto.Watching, Auto.AwaitingRelay (atUtc 23 22 0), Auto.Relayed, Auto.RelayMissed]
+        `shouldBe` [Nothing, Nothing, Just Auto.VigiaRelayed, Just Auto.VigiaCapped]
 
   describe "Auto.countLog y logCheck" $ do
     it "los 429 de OpenF1 y los cortes del feed no son errores (líneas de un log de GP)" $
@@ -9170,38 +9179,38 @@ main = hspec $ do
       map Auto.vigiaLine
           [ Auto.VigiaReading (atUtc 23 17 31) (Just "live") (Just "feed") (Just "2026-10-23T17:31:00Z")
               (Just ((liveOf "Practice 1" SessionStarted Heard) {liveRows = [emptyLiveRow, emptyLiveRow]}))
-              0.0042 (Just 401)
-          , Auto.VigiaReading (atUtc 23 17 32) Nothing Nothing Nothing Nothing 60.0 Nothing
+              0.0042
+          , Auto.VigiaReading (atUtc 23 17 32) Nothing Nothing Nothing Nothing 60.0
           ]
-        `shouldBe` [ "17:31:00 live=live/feed fetched=2026-10-23T17:31:00Z sesion=Practice 1 estado=Started vuelta=- filas=2 t=0.004200s openf1=401"
-                   , "17:32:00 live=-/- fetched=- sesion=- estado=- vuelta=- filas=0 t=60.000000s openf1=000"
+        `shouldBe` [ "17:31:00 live=live/feed fetched=2026-10-23T17:31:00Z sesion=Practice 1 estado=Started vuelta=- filas=2 t=0.004200s fuente=feed"
+                   , "17:32:00 live=-/- fetched=- sesion=- estado=- vuelta=- filas=0 t=60.000000s fuente=-"
                    ]
 
-    it "la línea del vigía en palabras, con la línea real del 10 de octubre" $
-      Auto.vigiaWords "09:59:20 live=fresh/feed fetched=- sesion=Sprint estado=Started vuelta=11 filas=22 t=1.859218s openf1=401"
-        `shouldBe` "vigía 03:59 (09:59): Sprint · Started · vuelta 11 · 22 filas · feed (fresh) · OpenF1 401 · 1,9 s"
+    it "la línea del vigía en palabras, con la forma de la línea real del 10 de octubre" $
+      Auto.vigiaWords "09:59:20 live=fresh/feed fetched=- sesion=Sprint estado=Started vuelta=11 filas=22 t=1.859218s fuente=feed"
+        `shouldBe` "vigía 03:59 (09:59): Sprint · Started · vuelta 11 · 22 filas · feed (fresh) · 1,9 s"
 
-    it "lo que falta dice «sin …»; sin instancia, solo eso y OpenF1" $
+    it "lo que falta dice «sin …»; sin instancia, solo eso" $
       map Auto.vigiaWords
-          [ "16:21:00 live=recent/openf1 fetched=2026-10-23T16:20:00Z sesion=Practice 1 estado=- vuelta=- filas=1 t=0.081000s openf1=200"
-          , "17:10:00 live=-/- fetched=- sesion=- estado=- vuelta=- filas=0 t=30.000000s openf1=200"
-          , "03:00:00 live=fresh/feed fetched=- sesion=- estado=- vuelta=- filas=0 t=0.004000s openf1=000"
+          [ "16:21:00 live=recent/fastf1 fetched=2026-10-23T16:20:00Z sesion=Practice 1 estado=- vuelta=- filas=1 t=0.081000s fuente=fastf1"
+          , "17:10:00 live=-/- fetched=- sesion=- estado=- vuelta=- filas=0 t=30.000000s fuente=-"
+          , "03:00:00 live=fresh/- fetched=- sesion=- estado=- vuelta=- filas=0 t=0.004000s fuente=-"
           ]
-        `shouldBe` [ "vigía 10:21 (16:21): Practice 1 · sin estado · sin vuelta · 1 fila · openf1 (recent) · OpenF1 200 · 0,1 s"
-                   , "vigía 11:10 (17:10): no contesta ninguna instancia · OpenF1 200"
-                   , "vigía 21:00 (03:00): sin sesión · sin estado · sin vuelta · 0 filas · feed (fresh) · OpenF1 sin respuesta · 0,0 s"
+        `shouldBe` [ "vigía 10:21 (16:21): Practice 1 · sin estado · sin vuelta · 1 fila · fastf1 (recent) · 0,1 s"
+                   , "vigía 11:10 (17:10): no contesta ninguna instancia"
+                   , "vigía 21:00 (03:00): sin sesión · sin estado · sin vuelta · 0 filas · sin fuente (fresh) · 0,0 s"
                    ]
 
-    it "lo que escribe el vigía se vuelve a leer en palabras; una línea con otra forma sale tal cual" $
-      ( Auto.vigiaWords (Auto.vigiaLine (Auto.vigiaReading (atUtc 23 17 31) 0.0042 (Just practice1Reply) (Just 200)))
-      , Auto.vigiaWords "vigía manual sin la forma"
+    it "lo que escribe el vigía se vuelve a leer en palabras; una línea con otra forma, también la de antes con openf1=, sale tal cual" $
+      ( Auto.vigiaWords (Auto.vigiaLine (Auto.vigiaReading (atUtc 23 17 31) 0.0042 (Just practice1Reply)))
+      , map Auto.vigiaWords ["vigía manual sin la forma", manualLineBefore]
       )
-        `shouldBe` ( "vigía 11:31 (17:31): Practice 1 · Started · sin vuelta · 0 filas · feed (fresh) · OpenF1 200 · 0,0 s"
-                   , "vigía vigía manual sin la forma"
+        `shouldBe` ( "vigía 11:31 (17:31): Practice 1 · Started · sin vuelta · 0 filas · feed (fresh) · 0,0 s"
+                   , ["vigía vigía manual sin la forma", "vigía " <> manualLineBefore]
                    )
 
     it "la lectura del minuto: sin respuesta no hay tabla; un cuerpo que no se entiende, tampoco, pero contestó" $
-      map (\r -> let v = Auto.vigiaReading (atUtc 23 17 31) 1 r Nothing in (Auto.vrOrigin v, isJust (Auto.vrTable v)))
+      map (\r -> let v = Auto.vigiaReading (atUtc 23 17 31) 1 r in (Auto.vrOrigin v, isJust (Auto.vrTable v)))
           [Just practice1Reply, Nothing, Just practice1Reply {Auto.lrBody = "<html>"}]
         `shouldBe` [(Just "fresh", True), (Nothing, False), (Just "fresh", False)]
 
@@ -9209,14 +9218,14 @@ main = hspec $ do
       Auto.vigiaJsonName (addUTCTime 5 (atUtc 23 16 5)) `shouldBe` "160505.json"
 
     it "cómo para el vigía, y lo que arranca o para no cambia lo pendiente" $
-      ( map (Auto.vigiaStopLine (atUtc 23 22 20)) [Auto.VigiaQuiet, Auto.VigiaCapped, Auto.VigiaCancelled]
+      ( map (Auto.vigiaStopLine (atUtc 23 22 20)) [Auto.VigiaRelayed, Auto.VigiaCapped, Auto.VigiaCancelled]
       , Auto.expectedPending
           [ Auto.programLine (atUtc 23 16 0) (Auto.Planned Auto.Vigia (atUtc 23 16 0) Nothing)
           , Auto.startLine (atUtc 23 16 0) "vigía"
-          , Auto.vigiaStopLine (atUtc 23 22 20) Auto.VigiaQuiet
+          , Auto.vigiaStopLine (atUtc 23 22 20) Auto.VigiaRelayed
           ]
       )
-        `shouldBe` ( [ "16:20 (22:20) para     vigía (OpenF1 en 200 cinco min)"
+        `shouldBe` ( [ "16:20 (22:20) para     vigía (/api/live sirve fastf1)"
                      , "16:20 (22:20) para     vigía (tope)"
                      , "16:20 (22:20) para     vigía (cancelado)"
                      ]
@@ -9627,10 +9636,6 @@ main = hspec $ do
       f1tvPath `shouldBe` "/api/f1tv"
 
   describe "Auto: las comprobaciones" $ do
-    it "OpenF1 con su código, o «sin respuesta»" $
-      map Auto.openf1Check [Just 200, Just 401, Nothing]
-        `shouldBe` [(Auto.Ok, "200"), (Auto.Aviso, "401"), (Auto.Falla, "sin respuesta")]
-
     it "del token solo se lee la caducidad; un fichero vacío o que no es un token, nada" $
       map FastF1.tokenExpiry [fakeToken, fakeToken <> "\n", "", "no-es-un-token"]
         `shouldBe` [Just (atUtc 25 18 40), Just (atUtc 25 18 40), Nothing, Nothing]
@@ -10062,7 +10067,7 @@ main = hspec $ do
       let rows = Auto.dayTable (atUtc 23 16 0) Nothing (Auto.dayPlan Auto.capAfterStart (atUtc 23 16 0) austinSlots)
        in map (\needle -> any (needle `T.isInfixOf`) rows)
             [ "comprobaciones de arranque        ahora"
-            , "OpenF1 en 200 cinco min seguidos tras la P2 · tope 21:00 (03:00)"
+            , "/api/live en fastf1 tras la P2 (hasta 3 h) · tope 21:00 (03:00)"
             , "grabación P1, sin cuenta          10:45 (16:45)    estado=Finalised de la P1 · tope 17:30 (23:30)"
             , "grabación P1, con cuenta          10:45 (16:45)    estado=Finalised de la P1 · tope 17:30 (23:30)"
             , "comprobaciones antes de la P2     14:15 (20:15)    —"
@@ -12439,7 +12444,11 @@ storeTools = Auto.Tools storeRecorder storeReader storeMemory storeManualVigia
 
 -- | Una línea del vigía manual, como la escribe su guion.
 manualLine :: T.Text
-manualLine = "20:16:06 live=fresh/feed fetched=- sesion=Qualifying estado=Started vuelta=- filas=22 t=1.774999s openf1=401"
+manualLine = "20:16:06 live=fresh/feed fetched=- sesion=Qualifying estado=Started vuelta=- filas=22 t=1.774999s fuente=feed"
+
+-- | Una línea del vigía con la forma de antes, cuando la última columna era el código de OpenF1.
+manualLineBefore :: T.Text
+manualLineBefore = "20:16:06 live=fresh/feed fetched=- sesion=Qualifying estado=Started vuelta=- filas=22 t=1.774999s openf1=401"
 
 -- | Lo que leyó el lector con `live-99.js` en «vivo» (prueba de la 99).
 vivoReading :: Auto.PageReading
@@ -12519,14 +12528,17 @@ practice1Reply :: Auto.LiveReply
 practice1Reply =
   Auto.LiveReply (Just "fresh") (Just "feed") Nothing (encode (liveOf "Practice 1" SessionStarted Heard))
 
--- | El vigía de un viernes cuya última sesión es la P2, minuto a minuto, ya pasada su hora.
-runVigia :: [(Maybe LiveTable, Maybe Int)] -> Auto.VigiaWatch
-runVigia = foldl (\w (t, c) -> Auto.vigiaStep (atUtc 23 22 0) practice2Slot t c w) Auto.Watching
+-- | El vigía de un viernes cuya última sesión es la P2, un minuto cada lectura desde las
+-- 22:00 UTC, ya pasada su hora.
+runVigia :: [(Maybe LiveTable, Maybe Source)] -> Auto.VigiaWatch
+runVigia = snd . foldl step (atUtc 23 22 0, Auto.Watching)
+  where
+    step (now, w) (t, s) = (addUTCTime 60 now, Auto.vigiaStep now practice2Slot t s w)
 
-runningP2, finalP2, quiet200 :: (Maybe LiveTable, Maybe Int)
-runningP2 = (Just (liveOf "Practice 2" SessionStarted Heard), Just 200)
-finalP2 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just 401)
-quiet200 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just 200)
+runningP2, finalP2, relayP2 :: (Maybe LiveTable, Maybe Source)
+runningP2 = (Just (liveOf "Practice 2" SessionStarted Heard), Just Feed)
+finalP2 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just Feed)
+relayP2 = (Just (liveOf "Practice 2" SessionFinalised Heard), Just FastF1)
 
 -- | Líneas tal cual de los logs de días de GP: un 429 de OpenF1 y dos cortes del feed
 -- (un `Broken pipe` y un `SSLError`, con las tres líneas de cada uno que dicen «error»),

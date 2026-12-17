@@ -41,7 +41,7 @@ module Auto.Helper
   , pastCap
   , sessionFinalised
   , VigiaWatch (..)
-  , openf1QuietMinutes
+  , vigiaRelayCap
   , vigiaStep
   , vigiaDone
   , inPause
@@ -50,13 +50,11 @@ module Auto.Helper
     -- * Lo que se juzga
   , Verdict (..)
   , verdictWord
-  , openf1Verdict
   , LogCount (..)
   , sinceLastStart
   , countLog
   , logCheck
     -- * Las comprobaciones de una tanda
-  , openf1Check
   , tokenNeed
   , tokenCheck
   , isHtml
@@ -215,6 +213,7 @@ module Auto.Helper
   , viewLines
   ) where
 
+import           Common.Origin         (Source (..))
 import           Common.Session        (feedName)
 import           Common.Types          (LapProgress (..), LiveTable (..),
                                         SessionInfo (..), SessionState (..),
@@ -416,10 +415,10 @@ data Move = Move
   }
   deriving (Eq, Show)
 
--- | Lo que cambió de hora entre las sesiones programadas y las que da OpenF1 ahora. De cada
--- programada cuenta la de OpenF1 con su nombre más cercana a menos de 'gpGap' (las de otros
--- GP se llaman igual). __Solo se mueve lo que cambió__: la que OpenF1 no trae conserva su
--- hora, la que trae de más no entra, y sin respuesta ('Nothing', p. ej. un 401) no hay nada.
+-- | Lo que cambió de hora entre las sesiones programadas y las que da el calendario ahora. De
+-- cada programada cuenta la del calendario con su nombre más cercana a menos de 'gpGap' (las
+-- de otros GP se llaman igual). __Solo se mueve lo que cambió__: la que el calendario no trae
+-- conserva su hora, la que trae de más no entra, y sin respuesta ('Nothing') no hay nada.
 slotMoves :: [Slot] -> Maybe [Slot] -> [Move]
 slotMoves old fresh = mapMaybe moveOf old
   where
@@ -533,27 +532,36 @@ sessionFinalised now slot table =
 
 -- | Lo que el vigía lleva visto para saber cuándo parar.
 data VigiaWatch
-  = Watching       -- ^ La última sesión del día aún no ha acabado.
-  | QuietFor Int   -- ^ Ya acabó, y OpenF1 lleva esos minutos seguidos en 200.
+  = Watching               -- ^ La última sesión del día aún no ha acabado.
+  | AwaitingRelay UTCTime  -- ^ Acabó en ese minuto y @\/api\/live@ aún no sirve FastF1.
+  | Relayed                -- ^ Tras acabar, @\/api\/live@ ya sirve FastF1.
+  | RelayMissed            -- ^ Pasó 'vigiaRelayCap' desde que acabó sin que lo sirviera.
   deriving (Eq, Show)
 
-openf1QuietMinutes :: Int
-openf1QuietMinutes = 5
+-- | Lo que el vigía espera al relevo de FastF1 desde el minuto del @Finalised@.
+vigiaRelayCap :: NominalDiffTime
+vigiaRelayCap = 3 * 3600
 
 -- | Un minuto más del vigía: el instante, la última sesión del día, la respuesta de
--- @\/api\/live@ y el código de OpenF1 ('Nothing' si no contestó). Los minutos en 200
--- cuentan __después__ del de @Finalised@, y uno que no sea 200 los vuelve a cero.
-vigiaStep :: UTCTime -> Slot -> Maybe LiveTable -> Maybe Int -> VigiaWatch -> VigiaWatch
-vigiaStep now lastSlot table _ Watching
-  | sessionFinalised now lastSlot table = QuietFor 0
-  | otherwise                           = Watching
-vigiaStep _ _ _ code (QuietFor n)
-  | code == Just 200 = QuietFor (n + 1)
-  | otherwise        = QuietFor 0
+-- @\/api\/live@ y la fuente que la sirve (@X-Data-Source@). La fuente cuenta desde el
+-- minuto del @Finalised@ incluido; antes, ninguna.
+vigiaStep :: UTCTime -> Slot -> Maybe LiveTable -> Maybe Source -> VigiaWatch -> VigiaWatch
+vigiaStep now lastSlot table source Watching
+  | not (sessionFinalised now lastSlot table) = Watching
+  | source == Just FastF1                     = Relayed
+  | otherwise                                 = AwaitingRelay now
+vigiaStep now _ _ source (AwaitingRelay since)
+  | source == Just FastF1                     = Relayed
+  | now >= addUTCTime vigiaRelayCap since     = RelayMissed
+  | otherwise                                 = AwaitingRelay since
+vigiaStep _ _ _ _ done = done
 
-vigiaDone :: VigiaWatch -> Bool
-vigiaDone (QuietFor n) = n >= openf1QuietMinutes
-vigiaDone Watching     = False
+-- | Por qué para el vigía según lo visto; 'Nothing' mientras sigue.
+vigiaDone :: VigiaWatch -> Maybe VigiaEnd
+vigiaDone w = case w of
+  Relayed     -> Just VigiaRelayed
+  RelayMissed -> Just VigiaCapped
+  _           -> Nothing
 
 data Verdict = Ok | Aviso | Falla
   deriving (Eq, Show)
@@ -563,14 +571,6 @@ verdictWord v = case v of
   Ok    -> "OK"
   Aviso -> "AVISO"
   Falla -> "FALLA"
-
--- | 401 es OpenF1 cerrado y 429 su límite de ritmo: esperables en un GP, AVISO.
-openf1Verdict :: Maybe Int -> Verdict
-openf1Verdict code = case code of
-  Just 200 -> Ok
-  Just 401 -> Aviso
-  Just 429 -> Aviso
-  _        -> Falla
 
 -- | Las líneas del log de la instancia que dicen «error», por clase.
 data LogCount = LogCount
@@ -607,10 +607,6 @@ logCheck c = (verdict, T.pack (printf "%d con «error», %d de OpenF1 429, %d de
       | lcErrors c > 0                          = Falla
       | lcRateLimited c > 0 || lcFeedCuts c > 0 = Aviso
       | otherwise                               = Ok
-
--- | OpenF1 con su código, o «sin respuesta».
-openf1Check :: Maybe Int -> (Verdict, Text)
-openf1Check code = (openf1Verdict code, maybe "sin respuesta" (T.pack . show) code)
 
 -- | Hasta cuándo tiene que valer el token, con todo el calendario, ese día y sus sesiones:
 -- el fin de la última sesión de hoy y el de la última de su gran premio (el de hoy si no se
@@ -746,7 +742,6 @@ data VigiaReading = VigiaReading
   , vrFetched :: Maybe Text
   , vrTable   :: Maybe LiveTable  -- ^ 'Nothing' si @\/api\/live@ no contestó.
   , vrSeconds :: Double           -- ^ Lo que tardó @\/api\/live@.
-  , vrOpenF1  :: Maybe Int
   }
 
 -- | La línea de @vigia.txt@, con la forma de la del vigía manual (hora UTC) para que
@@ -761,7 +756,7 @@ vigiaLine r =
     <> " vuelta=" <> dash (T.pack . show . lpCurrent <$> (siLaps =<< session))
     <> " filas=" <> T.pack (show (maybe 0 (length . liveRows) (vrTable r)))
     <> " t=" <> T.pack (printf "%.6f" (vrSeconds r)) <> "s"
-    <> " openf1=" <> maybe "000" (T.pack . show) (vrOpenF1 r)
+    <> " fuente=" <> dash (vrSource r)
   where
     session = liveSession =<< vrTable r
     dash = fromMaybe "-"
@@ -776,10 +771,10 @@ data LiveReply = LiveReply
   }
 
 -- | Lo leído en un minuto: cuándo llegó @\/api\/live@, lo que tardó, lo que contestó
--- ('Nothing' si ninguna instancia) y el código de OpenF1. Un cuerpo que no se entiende
--- cuenta como contestado y sin tabla.
-vigiaReading :: UTCTime -> Double -> Maybe LiveReply -> Maybe Int -> VigiaReading
-vigiaReading at seconds reply code =
+-- ('Nothing' si ninguna instancia). Un cuerpo que no se entiende cuenta como contestado
+-- y sin tabla.
+vigiaReading :: UTCTime -> Double -> Maybe LiveReply -> VigiaReading
+vigiaReading at seconds reply =
   VigiaReading
     { vrAt = at
     , vrOrigin = lrOrigin =<< reply
@@ -787,7 +782,6 @@ vigiaReading at seconds reply code =
     , vrFetched = lrFetched =<< reply
     , vrTable = liveTable =<< reply
     , vrSeconds = seconds
-    , vrOpenF1 = code
     }
 
 -- | La tabla de una respuesta; 'Nothing' si el cuerpo no se entiende.
@@ -799,27 +793,25 @@ vigiaJsonName :: UTCTime -> FilePath
 vigiaJsonName = formatTime defaultTimeLocale "%H%M%S.json"
 
 -- | La línea de @vigia.txt@ en palabras, para la vista: las dos horas y, por
--- orden, sesión, estado, vuelta, filas, fuente, OpenF1 y lo que tardó; lo que falta,
--- «sin …». Sin instancia (@live=-\/-@), solo eso y OpenF1. Una línea que no tiene
--- la forma de 'vigiaLine' sale tal cual.
+-- orden, sesión, estado, vuelta, filas, fuente y lo que tardó; lo que falta, «sin …».
+-- Sin instancia (@live=-\/-@), solo eso. Una línea que no tiene la forma de 'vigiaLine'
+-- sale tal cual.
 vigiaWords :: Text -> Text
 vigiaWords line = fromMaybe ("vigía " <> line) $ do
-  [live, _, sesion, estado, vuelta, filas, secs, openf1] <- vigiaFields rest
+  [live, _, sesion, estado, vuelta, filas, secs, source] <- vigiaFields rest
   clock' <- mexicoClock clock
   seconds <- case reads (T.unpack (T.dropWhileEnd (== 's') secs)) of
     [(s, "")] -> Just (s :: Double)
     _         -> Nothing
-  let (origin, source) = T.breakOn "/" live
-      openf1Words = "OpenF1 " <> (if openf1 == "000" then "sin respuesta" else openf1)
+  let origin = fst (T.breakOn "/" live)
       body
-        | live == "-/-" = ["no contesta ninguna instancia", openf1Words]
+        | live == "-/-" = ["no contesta ninguna instancia"]
         | otherwise =
             [ orNone "sesión" sesion
             , orNone "estado" estado
             , if vuelta == "-" then "sin vuelta" else "vuelta " <> vuelta
             , filas <> if filas == "1" then " fila" else " filas"
-            , orNone "fuente" (T.drop 1 source) <> (if origin == "-" then "" else " (" <> origin <> ")")
-            , openf1Words
+            , orNone "fuente" source <> (if origin == "-" then "" else " (" <> origin <> ")")
             , T.replace "." "," (T.pack (printf "%.1f" seconds)) <> " s"
             ]
   pure ("vigía " <> clock' <> ": " <> T.intercalate " · " body)
@@ -829,7 +821,7 @@ vigiaWords line = fromMaybe ("vigía " <> line) $ do
 
 -- | Los valores de una línea de 'vigiaLine', en su orden; 'Nothing' si no tiene esa forma.
 vigiaFields :: Text -> Maybe [Text]
-vigiaFields = go ["live", "fetched", "sesion", "estado", "vuelta", "filas", "t", "openf1"]
+vigiaFields = go ["live", "fetched", "sesion", "estado", "vuelta", "filas", "t", "fuente"]
   where
     go [] r = if T.null r then Just [] else Nothing
     go (k : ks) r = do
@@ -855,14 +847,14 @@ startLine :: UTCTime -> Text -> Text
 startLine t label = eventLine t "arranca" label
 
 -- | Por qué para el vigía.
-data VigiaEnd = VigiaQuiet | VigiaCapped | VigiaCancelled
+data VigiaEnd = VigiaRelayed | VigiaCapped | VigiaCancelled
   deriving (Eq, Show)
 
 vigiaStopLine :: UTCTime -> VigiaEnd -> Text
 vigiaStopLine t end = eventLine t "para" ("vigía (" <> why <> ")")
   where
     why = case end of
-      VigiaQuiet     -> "OpenF1 en 200 cinco min"
+      VigiaRelayed   -> "/api/live sirve fastf1"
       VigiaCapped    -> "tope"
       VigiaCancelled -> "cancelado"
 
@@ -1488,7 +1480,7 @@ parseLaunch = go bareLaunch
     go l ("--ensayo" : rest) = go l {laEnsayo = True} rest
     go _ ["--horas"] = Left "--horas necesita las horas: p. ej. --horas p1=11:30,p2=15:00"
     go l ("--horas" : spec : rest) = go l {laHoras = Just spec} rest
-    go _ ["--log"] = Left "--log necesita el fichero: p. ej. --log ~/MOPER/dashboardF1-openf1-viernes-2026-10-23.txt"
+    go _ ["--log"] = Left "--log necesita el fichero: p. ej. --log ~/MOPER/dashboardF1-viernes-2026-10-23.txt"
     go l ("--log" : file : rest) = go l {laLog = Just (T.unpack file)} rest
     go _ ["--calendario"] = Left "--calendario necesita el fichero: p. ej. --calendario ~/MOPER/calendario-ensayo.json"
     go l ("--calendario" : file : rest) = go l {laCalendario = Just (T.unpack file)} rest
@@ -1820,12 +1812,13 @@ dayTable now other plan =
       maybe "—" (clockPair "%H:%M" . slotStart) (find ((== s) . slotName) (fromMaybe [] typed))
     stops p = case plPiece p of
       Checks _      -> "—"
-      Vigia         -> "OpenF1 en 200 cinco min seguidos tras la " <> lastLabel <> capText p
+      Vigia         -> "/api/live en fastf1 tras la " <> lastLabel <> " (hasta " <> relayHours <> " h)" <> capText p
       Observer w    -> "cuando para el vigía" <> maybe "" (pauseText . pauseFrom) w <> capText p
       Memory        -> "cuando para el vigía" <> capText p
       ManualVigia   -> "arranca 30 s tras el vigía; para solo con el tope" <> capText p
       Recording _ s -> "estado=Finalised de la " <> sessionLabel s <> capText p
     capText = maybe "" ((" · tope " <>) . clockPair "%H:%M") . plCap
+    relayHours = T.pack (show (round (vigiaRelayCap / 3600) :: Int))
     pauseText (from, to) =
       " · pausa " <> mexicoHour from <> "–" <> mexicoHour to
         <> " (" <> utcClock from <> "–" <> utcClock to <> ")"
@@ -1845,7 +1838,7 @@ gpSummary mode gp now days =
     <> note
   where
     note = case mode of
-      Ver -> ["  Cada día, al arrancar: una tanda de comprobaciones (página, cuenta, OpenF1)."]
+      Ver -> ["  Cada día, al arrancar: una tanda de comprobaciones (página, cuenta, log)."]
       Desarrollo ->
         [ "  Cada día, al arrancar: comprobaciones, vigía, observador, memoria y vigía manual (30 s después); por sesión, a T−45,"
         , "  sus comprobaciones y las dos grabaciones."

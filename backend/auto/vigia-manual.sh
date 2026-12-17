@@ -1,6 +1,6 @@
 # Uso: dashboardF1-vigia-manual <puerto> <fichero> <carpeta>
-# Cada minuto, una línea en <fichero> con lo que contesta /api/live de ese puerto (en hora UTC) y el
-# código de OpenF1, y el cuerpo en <carpeta>/<hhmmss>.json, hasta que se le pare.
+# Cada minuto, una línea en <fichero> con lo que contesta /api/live de ese puerto (en hora UTC) y la
+# fuente que lo sirve, y el cuerpo en <carpeta>/<hhmmss>.json, hasta que se le pare.
 port=$1
 out=$2
 dir=$3
@@ -15,10 +15,9 @@ while true; do
   e=$(grep -o "\"srState\":\"[^\"]*\"" "$b" | cut -d\" -f4)
   v=$(grep -o "\"lpCurrent\":[0-9]*" "$b" | cut -d: -f2)
   r=$(grep -o "\"ltPosition\"" "$b" | wc -l)
-  k=$(curl -s -o /dev/null --max-time 20 -w "%{http_code}" "https://api.openf1.org/v1/sessions?session_key=latest")
   now=$(date -u +%H:%M:%S)
-  printf "%s live=%s/%s fetched=%s sesion=%s estado=%s vuelta=%s filas=%s t=%ss openf1=%s\n" \
-    "$now" "${o:--}" "${s:--}" "${f:--}" "${n:--}" "${e:--}" "${v:--}" "$r" "$t" "$k" >> "$out"
+  printf "%s live=%s/%s fetched=%s sesion=%s estado=%s vuelta=%s filas=%s t=%ss fuente=%s\n" \
+    "$now" "${o:--}" "${s:--}" "${f:--}" "${n:--}" "${e:--}" "${v:--}" "$r" "$t" "${s:--}" >> "$out"
   cp "$b" "$dir/${now//:/}.json"
   rm -f "$h" "$b"; sleep 60
 done
