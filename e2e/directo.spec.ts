@@ -39,6 +39,9 @@ const failedNotice = '[title*="No se pudo recargar"]';
 async function openDeciding(page: Page, decide: (route: Route, nth: number) => Promise<void>): Promise<number[]> {
   const seen: number[] = [];
   await openDashboard(page);
+  // La página de `openDashboard` se cierra antes de contar: un tic suyo que sale al navegar ya
+  // lleva el marco en `?retraso=0`, y se contaría como la primera.
+  await page.goto('about:blank');
   await page.route(live, async (route) => {
     if (!route.request().frame().url().includes('retraso=0')) return route.fallback();
     seen.push(Date.now());
