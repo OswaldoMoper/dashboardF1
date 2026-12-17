@@ -81,7 +81,8 @@ module Handler.Live.Helper
   , handover
   , handoverPhotoPeriod
   , handoverPhotoDue
-  , inheritFinalised
+  , relayServed
+  , carryHeard
   , openf1MinGap
   , stillRecent
   , ClockVerdict (..)
@@ -1473,47 +1474,45 @@ handoverPhotoDue now lastPhoto source
   where
     stale at = let elapsed = diffUTCTime now at in elapsed < 0 || elapsed >= handoverPhotoPeriod
 
--- | La sesión que trae OpenF1, con el «finalizada» que el feed ya dijo de ella.
+-- | Lo guardado entre sesiones listo para servir, a esa hora y con la última vez que el
+-- relevo lo confirmó ('App.envRelaySeen'):
 --
--- Recibe la sesión de lo guardado. Hereda si esa sesión está finalizada __de oídas__
--- y es la misma: el mismo nombre y el mismo gran premio, salvo que uno de los dos
--- venga en blanco. __Gana al estado deducido__ ('derivedState'), porque alguien lo
--- dijo; un estado oído de la propia sesión no se toca.
-inheritFinalised :: Maybe SessionInfo -> SessionInfo -> SessionInfo
-inheritFinalised kept fresh
-  | maybe False carries kept && not heard = fresh { siState = Just finalisedHeard }
-  | otherwise                             = fresh
+-- * __de FastF1__ → 'Recent' siempre: el relevo solo lo guarda entero, y no cambia;
+-- * __confirmado por el relevo después de guardarse__ y hace menos de
+--   'handoverPhotoPeriod' más 'openf1BoxStale' → 'Recent', con el reloj al día;
+-- * si no → lo que diga 'servedFromBox' por la edad de lo guardado.
+relayServed :: UTCTime -> Maybe UTCTime -> (UTCTime, Source, LiveTable) -> (Origin, LiveTable)
+relayServed now seen (fetchedAt, source, table)
+  | source == FastF1     = (Recent, table)
+  | maybe False kept seen =
+      (Recent, table { liveSession = advanceClock (diffUTCTime now fetchedAt) <$> liveSession table })
+  | otherwise            = servedFromBox now fetchedAt table
   where
-    carries k = siState k == Just finalisedHeard && sameSession k
-    sameSession k =
-      siName k == siName fresh && meetingsAgree (siMeeting k) (siMeeting fresh)
-    meetingsAgree a b = T.null a || T.null b || a == b
-    heard = maybe False ((== Heard) . srBasis) (siState fresh)
+    kept at =
+      let age = diffUTCTime now at
+       in at >= fetchedAt && age >= 0 && age < handoverPhotoPeriod + openf1BoxStale
+
+-- | La tabla de FastF1 del relevo con el «finalizada» oído de lo guardado: si la sesión
+-- guardada estaba finalizada de oídas ('finalisedHeard'), la de FastF1 —la misma, porque
+-- 'handover' saca su clave de ella— lo lleva en vez del deducido. Sin nada guardado, o
+-- sin ese estado, la tabla tal cual.
+carryHeard :: Maybe (UTCTime, Source, LiveTable) -> LiveTable -> LiveTable
+carryHeard box table
+  | heard     = table { liveSession = (\s -> s { siState = Just finalisedHeard }) <$> liveSession table }
+  | otherwise = table
+  where
+    heard = ((\(_, _, t) -> siState =<< liveSession t) <$> box) == Just (Just finalisedHeard)
 
 -- | Finalizada, y dicho por la fuente.
 finalisedHeard :: StateReading
 finalisedHeard = StateReading SessionFinalised Heard
 
 -- | Cuánto tiene que haber pasado desde el último __intento__ de llenar la caja
--- vacía para volver a intentarlo.
---
--- __Lo decide el presupuesto de OpenF1, que lo publica él mismo__: su rechazo dice
--- «Max 30 requests/minute» (medido el 2026-09-17). Con la caja vacía y la fuente
--- rechazando, una página pidiendo cada 'Common.Shown.liveRefreshSeconds' —diez—
--- reintenta seis veces por minuto, y cada intento fallido cuesta entre una y cinco
--- peticiones, porque 'Handler.Live.Context.fetchRows' aborta en el primer GET que
--- revienta. Son de 6 a 30 por minuto (medido el 2026-09-22): el presupuesto entero
--- en el peor caso, con una sola pantalla.
---
--- __Frena solo la bajada en frío__ ('Handler.Live.Context.warmUp'), que es la única
--- que sale del endpoint: con la caja llena se sirve lo guardado, y de refrescarla se
--- encarga el reloj a su propio ritmo ('openf1ClockPeriod'). De reintentar tras un
--- rechazo se encarga también él, en su siguiente tic.
---
--- Cualquier valor entre 11 y 20 da lo mismo frente a una página de diez segundos; por
--- debajo de 10 no frena nada.
+-- vacía para volver a intentarlo: cinco minutos. Lo miran 'Handler.Live.Context.warmUp'
+-- y, con la caja vacía, 'Handler.Live.Context.relayTick'. Con la caja llena se sirve lo
+-- guardado, y de refrescarla se encarga el reloj ('handoverPhotoDue').
 openf1MinGap :: NominalDiffTime
-openf1MinGap = 15
+openf1MinGap = 300
 
 -- | Si un intento hecho en un instante es aún lo bastante reciente en otro como para
 -- no repetirlo.
@@ -1527,14 +1526,11 @@ stillRecent now fetchedAt = elapsed >= 0 && elapsed < openf1MinGap
   where
     elapsed = diffUTCTime now fetchedAt
 
--- | Cada cuánto baja a OpenF1 el reloj que refresca el directo.
+-- | Cada cuánto da un tic el reloj del directo ('Handler.Live.Context.liveClock'): con
+-- sesión, la foto del feed si nadie la pidió en este periodo; entre sesiones, el relevo.
 --
--- __No es 'openf1MinGap' aunque cubra el mismo hueco__, y confundirlos gastaría de
--- más: aquél es un mínimo que filtra las preguntas de la página —que llegan cada
--- 'Common.Shown.liveRefreshSeconds'—, así que con 15 la bajada cae cada 20. Éste es
--- el intervalo en sí, así que 15 darían 15. Medido el 2026-09-22: a 20 s el gasto
--- son 18 peticiones por minuto, que es exactamente el de hoy con una pantalla,
--- contra un presupuesto de 30 que OpenF1 publica en su propio rechazo.
+-- __No es 'openf1MinGap'__: aquél es el mínimo entre intentos de llenar la caja vacía;
+-- éste, el ritmo al que el reloj mira si toca algo.
 openf1ClockPeriod :: NominalDiffTime
 openf1ClockPeriod = 20
 

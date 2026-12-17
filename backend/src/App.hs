@@ -210,15 +210,16 @@ data Env = Env
     --
     -- Lo escribe cada petición y lo lee solo el reloj, así que no compite con nadie.
   , envLiveTried       :: TVar (Maybe UTCTime)
-    -- ^ Cuándo se __intentó__ por última vez llenar la caja vacía, salga bien o mal.
+    -- ^ Cuándo se __intentó__ por última vez el relevo entre sesiones —la foto del feed
+    -- y, si toca, FastF1—, salga bien o mal: lo escriben y lo leen la caja vacía
+    -- ('Handler.Live.Context.warmUp') y el reloj ('Handler.Live.Context.relayTick').
     --
-    -- __Va aparte de 'envLiveCache' porque son dos hechos distintos__, y confundirlos
-    -- fue el defecto: aquélla guarda el último __acierto__, así que un rechazo de la
-    -- fuente no la movía, el freno que la consultaba se soltaba, y cada petición
-    -- volvía a salir a la red — justo cuando el presupuesto ya estaba agotado.
-    --
-    -- __Solo la mira la bajada en frío__ ('Handler.Live.Context.warmUp'): con la caja
-    -- llena nadie baja desde el endpoint, y el reloj tiene su propio ritmo.
+    -- __Va aparte de 'envLiveCache' porque son dos hechos distintos__: aquélla guarda
+    -- el último __acierto__, y un freno anclado a ella se soltaría con cada fallo.
+  , envRelaySeen       :: TVar (Maybe UTCTime)
+    -- ^ Cuándo confirmó el relevo por última vez la tabla guardada con una foto del feed
+    -- o la tabla entera de FastF1 ('Handler.Live.Context.relay'). Lo lee el sello de lo
+    -- guardado entre sesiones ('Handler.Live.Helper.relayServed').
   , envLiveGate        :: MVar ()
     -- ^ El cerrojo de la bajada en frío: con la caja vacía, __solo una petición sale
     -- a la red__ y las demás esperan a que la llene.
@@ -274,6 +275,7 @@ mkEnv cfg = do
   driversCache <- newTVarIO Map.empty
   liveAsked <- newTVarIO Nothing
   liveTried <- newTVarIO Nothing
+  relaySeen <- newTVarIO Nothing
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
   sessionEnd <- newTVarIO emptyEndMemory
@@ -294,6 +296,7 @@ mkEnv cfg = do
       , envMeetingNames    = meetingNames
       , envLiveAsked       = liveAsked
       , envLiveTried       = liveTried
+      , envRelaySeen       = relaySeen
       , envLiveGate        = liveGate
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors
