@@ -8364,11 +8364,30 @@ main = hspec $ do
                    \No se pudo recargar: se muestra la tabla anterior"
 
     -- La otra punta del 59: el feed ya dio la sesión por finalizada y lo guardado es
-    -- su última tabla. El feed sí responde; quien todavía no publica es OpenF1.
+    -- su última tabla. El feed sí responde y no se acusa a la fuente.
     it "lo guardado del feed con la sesión finalizada lo dice, y no acusa a la fuente" $
       indicatorTooltip (finalisedFeed False)
-        `shouldBe` "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC). \
-                   \OpenF1 todavía no publica"
+        `shouldBe` "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC)"
+
+    it "la tabla de FastF1 del relevo dice que la sesión terminó y no cambia" $
+      map indicatorTooltip
+          [ offAir (shownFrom FastF1 (Just Recent) (Just fetchedAtIso) False)
+          , offAir (shownFrom OpenF1 (Just Recent) (Just fetchedAtIso) False)
+          ]
+        `shouldBe`
+          [ "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
+          , "OpenF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
+          ]
+
+    it "FastF1 reciente con sesión elegida o en curso conserva el aviso que ya tenía" $
+      map indicatorTooltip
+          [ (offAir (shownFrom FastF1 (Just Recent) (Just fetchedAtIso) False)) {indPast = True}
+          , (shownFrom FastF1 (Just Recent) (Just fetchedAtIso) False) {indRunning = True}
+          ]
+        `shouldBe`
+          [ "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
+          , "FastF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
+          ]
 
     it "finalizada pero de OpenF1, o del feed sin finalizar, sigue con el aviso de siempre" $
       -- Se siembra también el caso que sí cambia, para que la aserción no pase con la
@@ -8381,14 +8400,13 @@ main = hspec $ do
         `shouldBe`
           [ "OpenF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
           , "Feed oficial · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
-          , "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC). \
-            \OpenF1 todavía no publica"
+          , "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC)"
           ]
 
     it "con el refresco caído son dos hechos, y se componen como los demás" $
       indicatorTooltip (finalisedFeed True)
         `shouldBe` "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC). \
-                   \OpenF1 todavía no publica. No se pudo recargar: se muestra la tabla anterior"
+                   \No se pudo recargar: se muestra la tabla anterior"
 
     it "el punto no cambia: sigue siendo el de lo guardado" $
       map (indicatorClass . finalisedFeed) [False, True]
