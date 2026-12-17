@@ -22,7 +22,7 @@ newtype GroupId = GroupId Text
 
 -- | Identificador de un 'Layout'.
 newtype LayoutId = LayoutId Text
-  deriving stock (Eq, Show, Generic)
+  deriving stock (Eq, Ord, Show, Generic)
   deriving newtype (ToJSON, FromJSON)
 
 -- | Estado de un piloto en la clasificación de una sesión.

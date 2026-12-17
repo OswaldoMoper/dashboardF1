@@ -3,12 +3,14 @@
 module Stored
   ( readStored
   , writeStored
+  , removeStored
   ) where
 
 import           Control.Exception           (SomeException, try)
 import           Data.Text                   (Text)
 import qualified GHCJS.DOM                   as DOM (currentWindowUnchecked)
-import qualified GHCJS.DOM.Storage           as Storage (getItem, setItem)
+import qualified GHCJS.DOM.Storage           as Storage (getItem, removeItem,
+                                                         setItem)
 import qualified GHCJS.DOM.Window            as Window (getLocalStorage)
 import           Language.Javascript.JSaddle (JSM)
 
@@ -29,3 +31,12 @@ writeStored key content = either unwritable pure =<< try (do
   where
     unwritable :: SomeException -> JSM ()
     unwritable _ = pure ()
+
+-- | Quita del navegador lo guardado con esa clave. Si no deja, no pasa nada.
+removeStored :: Text -> JSM ()
+removeStored key = either unremovable pure =<< try (do
+  storage <- Window.getLocalStorage =<< DOM.currentWindowUnchecked
+  Storage.removeItem storage key)
+  where
+    unremovable :: SomeException -> JSM ()
+    unremovable _ = pure ()

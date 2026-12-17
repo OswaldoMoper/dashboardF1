@@ -1569,6 +1569,98 @@ body {
   cursor: default;
 }
 
+/* «+ Layout ▾» tras las pestañas, con la lista como la de «+ Widget ▾»: la copia, el
+   rótulo de las plantillas en gris y las plantillas (2026-11-25 (n)). */
+.layout-add {
+  position: relative;
+  display: inline-flex;
+}
+
+.layout-add__btn--open {
+  background: var(--c-surface-3);
+}
+
+.layout-add__list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  min-width: 15rem;
+  padding: var(--sp-1) 0;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.layout-add__item {
+  display: flex;
+  width: 100%;
+  padding: 5px var(--sp-3);
+  font: inherit;
+  color: var(--c-text);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.layout-add__item[hidden] {
+  display: none;
+}
+
+.layout-add__item:hover {
+  background: var(--c-surface-3);
+}
+
+.layout-add__label {
+  display: block;
+  padding: 5px var(--sp-3) 2px;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+
+.layout-add__copy:not([hidden]) + .layout-add__label {
+  margin-top: var(--sp-1);
+  border-top: 1px solid var(--c-border);
+}
+
+/* La ✕ de la pestaña activa y su pregunta, como «Restablecer». */
+.layout-delete {
+  padding: 0 7px;
+}
+
+.confirm--layout-delete .confirm__question,
+.confirm--layout-delete .confirm__yes {
+  border-color: var(--c-warn);
+  color: var(--c-warn);
+}
+
+/* ✎ junto a la ✕ de la pestaña activa, y la caja del nombre en el sitio de la pestaña, de su
+   alto y con el borde de foco, con la pista de las teclas en gris (2026-12-02 (v)). */
+.layout-rename {
+  padding: 0 7px;
+}
+
+.layout-switcher__name {
+  padding: var(--sp-1) var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-bg);
+  border: 1px solid var(--c-text);
+  border-radius: var(--r-sm);
+  box-shadow: 0 0 0 1px var(--c-text);
+  outline: none;
+}
+
+.layout-switcher__hint {
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+}
+
 /* «Restablecer» se pinta de amarillo solo al pasar el ratón. */
 .reset-button:hover {
   border-color: var(--c-warn);
@@ -1615,6 +1707,10 @@ body {
 .layout-switcher__item {
   position: relative;
   display: inline-flex;
+}
+
+.layout-switcher__item[hidden] {
+  display: none;
 }
 
 .switcher__btn--noted {
@@ -3537,4 +3633,57 @@ body {
 
 .group-dot > span {
   flex: 1;
+}
+
+/* El lienzo sin layouts: un bloque centrado con una plantilla por botón. */
+.canvas-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(560px, 90%);
+  transform: translate(-50%, -50%);
+}
+
+.canvas-empty[hidden] {
+  display: none;
+}
+
+.canvas-empty h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-lg);
+  font-weight: 400;
+}
+
+.canvas-empty p {
+  margin: 0 0 var(--sp-3);
+  color: var(--c-muted);
+}
+
+.canvas-empty__templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+}
+
+.canvas-empty__template {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3);
+  font: inherit;
+  color: var(--c-text);
+  text-align: left;
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.canvas-empty__template:hover {
+  background: var(--c-surface-3);
+}
+
+.canvas-empty__cards {
+  font-size: var(--fs-sm);
+  color: var(--c-muted);
 }
