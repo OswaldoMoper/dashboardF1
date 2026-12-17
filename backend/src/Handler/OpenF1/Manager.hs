@@ -24,7 +24,8 @@ import           Data.Text                 (Text)
 import           Data.Text.Encoding        (encodeUtf8)
 import           Data.Time.Clock           (UTCTime, diffUTCTime,
                                             getCurrentTime)
-import           Handler.OpenF1.Helper     (Answer (..), Of1Driver,
+import           Handler.Live.Helper       (Of1Driver)
+import           Handler.OpenF1.Helper     (Answer (..),
                                             alwaysWritten, answerOf, brakeBurst,
                                             brakeWait, requestLine)
 import           Handler.PublicApi.Manager (publicApiConfig, publicApiOptions)

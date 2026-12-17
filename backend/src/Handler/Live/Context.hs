@@ -67,7 +67,9 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               FastF1CalendarSession, FastF1Stints, FeedVerdict (..),
                                               Handover (..), handover,
                                               handoverPhotoDue, relayServed, carryHeard,
+                                              Of1Driver,
                                               Of1Interval,
+                                              assembleStints,
                                               Of1Meeting (..),
                                               assembleRows, calendarEntries,
                                               clockVerdict, closesFeedWindow,
@@ -89,8 +91,6 @@ import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
                                               stillRecent, upNext,
                                               withEndedAgo, withLapSectors)
 import qualified Handler.Live.Manager        as Manager
-import           Handler.OpenF1.Helper       (Of1Driver,
-                                              assembleStints)
 import           Handler.Query.Helper        (sessionKeyParam)
 import           Handler.Season.Context      (getSeasonForKey)
 import           Handler.Season.Helper       (readJolpica)
