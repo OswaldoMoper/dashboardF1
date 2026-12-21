@@ -7,8 +7,8 @@ module Handler.Season where
 import           App                    (Env)
 import           Common.Session         (CircuitRound, SeasonRace)
 import           Control.Monad.IO.Class (liftIO)
-import qualified Handler.Season.Context as Context
 import           Data.Text              (Text)
+import qualified Handler.Season.Context as Context
 import           Servant                (Handler)
 
 seasonHandler :: Env -> Handler [SeasonRace]

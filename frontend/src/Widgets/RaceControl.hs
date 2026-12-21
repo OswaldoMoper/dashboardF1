@@ -16,34 +16,34 @@ module Widgets.RaceControl
   ( raceControlWidget
   ) where
 
-import           Common.Pilots              (highlightEdge, highlightFill)
-import           Common.RaceControl         (RaceControl (..), circuitClock,
-                                             clockAt, kindCounts, kindLabel,
-                                             kindsFromStored, kindsKey,
-                                             messageDriver, messageKind,
-                                             messageKinds, shownMessages,
-                                             storedKinds)
-import           Common.Route               (raceControlPathFor)
-import           Common.Session             (SessionKey)
-import           Common.Shown               (delayWaitLabel)
-import           Common.Types               (SessionInfo (..))
-import           Control.Monad              (forM_)
-import qualified Data.Map                   as Map
-import           Data.Maybe                 (isJust)
-import qualified Data.Set                   as Set
-import           Data.Text                  (Text)
+import           Common.Pilots               (highlightEdge, highlightFill)
+import           Common.RaceControl          (RaceControl (..), circuitClock,
+                                              clockAt, kindCounts, kindLabel,
+                                              kindsFromStored, kindsKey,
+                                              messageDriver, messageKind,
+                                              messageKinds, shownMessages,
+                                              storedKinds)
+import           Common.Route                (raceControlPathFor)
+import           Common.Session              (SessionKey)
+import           Common.Shown                (delayWaitLabel)
+import           Common.Types                (SessionInfo (..))
+import           Control.Monad               (forM_)
+import qualified Data.Map                    as Map
+import           Data.Maybe                  (isJust)
+import qualified Data.Set                    as Set
+import           Data.Text                   (Text)
 import           Language.Javascript.JSaddle (liftJSM)
 import           Reflex.Dom
-import           Stored                     (readStored, writeStored)
-import           Widgets.Card               (CardExtras (..), closeButton)
-import           Widgets.Checks             (checksMenu)
-import           Widgets.Fetched            (browserNow, sessionPoll, zoneOf)
-import           Widgets.Fetched.Helper     (Fetched (..), delayCutoff,
-                                             sessionLabel)
-import           Widgets.Live               (LiveView (..), liveBadge)
-import           Widgets.Live.Helper        (indicatorOf, sessionOf)
-import           Widgets.RaceControl.Helper (RaceControlView (..),
-                                             raceControlViewOf)
+import           Stored                      (readStored, writeStored)
+import           Widgets.Card                (CardExtras (..), closeButton)
+import           Widgets.Checks              (checksMenu)
+import           Widgets.Fetched             (browserNow, sessionPoll, zoneOf)
+import           Widgets.Fetched.Helper      (Fetched (..), delayCutoff,
+                                              sessionLabel)
+import           Widgets.Live                (LiveView (..), liveBadge)
+import           Widgets.Live.Helper         (indicatorOf, sessionOf)
+import           Widgets.RaceControl.Helper  (RaceControlView (..),
+                                              raceControlViewOf)
 
 -- | La tarjeta, con lo que quien la monta le pone dentro ('Widgets.Card.CardExtras'):
 -- junto al título, bajo la cabecera (lo que devuelve es lo que devuelve la tarjeta) y los

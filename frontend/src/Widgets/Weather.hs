@@ -20,58 +20,60 @@ module Widgets.Weather
   , weatherBand
   ) where
 
-import           Common.Format               (formatFixed)
-import           Common.Route                (weatherPathFor)
-import           Common.Session              (SessionKey)
-import           Common.Shown                (delayWaitLabel)
-import           Common.Weather              (Gauge, Plot (..), Weather,
-                                              bandGaugesKey, carouselKey,
-                                              gaugeLabel, gaugeSeries,
-                                              gaugeText, gauges,
-                                              gaugesFromStored, pickedIndex,
-                                              plotLines, plotRange, plots,
-                                              plottedGauges, plottedGaugesKey,
-                                              shownGaugesKey, stepIndex,
-                                              storedGauges)
-import           Control.Monad               (forM_, unless, when)
-import qualified Data.Map                    as Map
-import           Data.Maybe                  (isJust, listToMaybe)
-import           Data.Set                    (Set)
-import qualified Data.Set                    as Set
-import           Data.Text                   (Text)
-import qualified Data.Text                   as T
-import qualified GHCJS.DOM.DOMRectReadOnly   as DOM (getHeight, getWidth)
-import qualified GHCJS.DOM.Element           as DOM (getBoundingClientRect,
-                                                     matches)
-import qualified GHCJS.DOM.EventM            as DOM (event, on, preventDefault,
-                                                     target)
+import           Common.Format                 (formatFixed)
+import           Common.Route                  (weatherPathFor)
+import           Common.Session                (SessionKey)
+import           Common.Shown                  (delayWaitLabel)
+import           Common.Weather                (Gauge, Plot (..), Weather,
+                                                bandGaugesKey, carouselKey,
+                                                gaugeLabel, gaugeSeries,
+                                                gaugeText, gauges,
+                                                gaugesFromStored, pickedIndex,
+                                                plotLines, plotRange, plots,
+                                                plottedGauges, plottedGaugesKey,
+                                                shownGaugesKey, stepIndex,
+                                                storedGauges)
+import           Control.Monad                 (forM_, unless, when)
+import qualified Data.Map                      as Map
+import           Data.Maybe                    (isJust, listToMaybe)
+import           Data.Set                      (Set)
+import qualified Data.Set                      as Set
+import           Data.Text                     (Text)
+import qualified Data.Text                     as T
+import qualified GHCJS.DOM.DOMRectReadOnly     as DOM (getHeight, getWidth)
+import qualified GHCJS.DOM.Element             as DOM (getBoundingClientRect,
+                                                       matches)
+import qualified GHCJS.DOM.EventM              as DOM (event, on,
+                                                       preventDefault, target)
 import qualified GHCJS.DOM.GlobalEventHandlers as DOM (keyDown)
-import qualified GHCJS.DOM.KeyboardEvent     as Key (getKey)
-import qualified GHCJS.DOM.ParentNode        as DOM (querySelector)
-import qualified GHCJS.DOM.Types             as DOM (Element (..), HTMLElement (..),
-                                                     uncheckedCastTo)
-import           Language.Javascript.JSaddle (JSM, liftJSM)
+import qualified GHCJS.DOM.KeyboardEvent       as Key (getKey)
+import qualified GHCJS.DOM.ParentNode          as DOM (querySelector)
+import qualified GHCJS.DOM.Types               as DOM (Element (..),
+                                                       HTMLElement (..),
+                                                       uncheckedCastTo)
+import           Language.Javascript.JSaddle   (JSM, liftJSM)
 import           Reflex.Dom
-import           Stored                      (readStored, writeStored)
-import           Widgets.Card                (closeButton)
-import           Widgets.Checks              (checksMenu)
-import           Widgets.Comparison          (boxChanges, pxSvg, svgEl)
-import           Widgets.Fetched             (browserNow, sessionPoll, zoneOf)
-import           Widgets.Fetched.Helper      (Fetched, delayCutoff,
-                                              sessionLabel)
-import           Widgets.Live                (LiveView (..), liveBadge)
-import           Widgets.Live.Helper         (indicatorOf, sessionOf)
-import           Widgets.Weather.Helper      (WeatherView (..), axisTicks,
-                                              gaugeClass, lineLabel,
-                                              linePoints, newestAt,
-                                              plotHeight, padRight,
-                                              rangeLabel, readingsOf,
-                                              tickAnchor, tickLabel,
-                                              timeSpan, WeatherMode (..),
-                                              columnPlotHeight, hiddenPlots,
-                                              notFitNotice, plotCaption,
-                                              spanLabels, weatherMode,
-                                              weatherViewOf, xAt, yAt)
+import           Stored                        (readStored, writeStored)
+import           Widgets.Card                  (closeButton)
+import           Widgets.Checks                (checksMenu)
+import           Widgets.Comparison            (boxChanges, pxSvg, svgEl)
+import           Widgets.Fetched               (browserNow, sessionPoll, zoneOf)
+import           Widgets.Fetched.Helper        (Fetched, delayCutoff,
+                                                sessionLabel)
+import           Widgets.Live                  (LiveView (..), liveBadge)
+import           Widgets.Live.Helper           (indicatorOf, sessionOf)
+import           Widgets.Weather.Helper        (WeatherMode (..),
+                                                WeatherView (..), axisTicks,
+                                                columnPlotHeight, gaugeClass,
+                                                hiddenPlots, lineLabel,
+                                                linePoints, newestAt,
+                                                notFitNotice, padRight,
+                                                plotCaption, plotHeight,
+                                                rangeLabel, readingsOf,
+                                                spanLabels, tickAnchor,
+                                                tickLabel, timeSpan,
+                                                weatherMode, weatherViewOf, xAt,
+                                                yAt)
 
 -- | Las lecturas de esa sesión ('sessionPoll') y lo que se enseña de ellas hasta el corte
 -- del diferido de @live@ ('weatherViewOf').

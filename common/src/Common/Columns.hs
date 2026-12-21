@@ -33,11 +33,11 @@ module Common.Columns
   , sectorClass
   ) where
 
-import           Data.List (nub)
-import           Data.Set  (Set)
-import qualified Data.Set  as Set
-import           Data.Text (Text)
-import qualified Data.Text as T
+import           Data.List    (nub)
+import           Data.Set     (Set)
+import qualified Data.Set     as Set
+import           Data.Text    (Text)
+import qualified Data.Text    as T
 
 import           Common.Types (SectorMark (..))
 

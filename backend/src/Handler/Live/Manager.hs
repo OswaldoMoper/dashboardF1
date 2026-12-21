@@ -5,17 +5,16 @@
 -- orquestación vive en 'Handler.Live.Context' y el mapeo puro en 'Handler.Live.Helper'.
 module Handler.Live.Manager where
 
-import           Config                      (Config (..))
-import           Data.Aeson                  (FromJSON)
-import           Data.Text                   (Text)
-import qualified Data.Text                   as T
-import           Handler.FastF1.Helper       (sessionTimeout)
-import           Handler.FastF1.Manager      (fastf1OptionsWithin, runFastF1)
-import           Handler.Feed.Helper         (FeedRadio)
-import           Handler.Live.Helper         (FastF1CalendarSession, FastF1Lap,
-                                              FastF1RaceControl,
-                                              FastF1Session, FastF1Stints,
-                                              FastF1Weather, Of1Result)
+import           Config                 (Config (..))
+import           Data.Aeson             (FromJSON)
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import           Handler.FastF1.Helper  (sessionTimeout)
+import           Handler.FastF1.Manager (fastf1OptionsWithin, runFastF1)
+import           Handler.Feed.Helper    (FeedRadio)
+import           Handler.Live.Helper    (FastF1CalendarSession, FastF1Lap,
+                                         FastF1RaceControl, FastF1Session,
+                                         FastF1Stints, FastF1Weather, Of1Result)
 import           Network.HTTP.Req
 
 -- | @/fastf1/stints/{sesión}@ del microservicio, con la clave @AÑO-RONDA-SESIÓN@.

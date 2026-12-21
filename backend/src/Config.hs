@@ -7,11 +7,11 @@
 -- ('Handler.PublicApi.Manager.publicApiRetries').
 module Config where
 
-import           Data.Maybe              (fromMaybe)
-import           Data.Text               (Text)
-import qualified Data.Text               as T
-import           System.Environment      (lookupEnv)
-import           Text.Read               (readMaybe)
+import           Data.Maybe         (fromMaybe)
+import           Data.Text          (Text)
+import qualified Data.Text          as T
+import           System.Environment (lookupEnv)
+import           Text.Read          (readMaybe)
 
 data Config = Config
   { cfgPort             :: Int      -- ^ PORT (default 8080)

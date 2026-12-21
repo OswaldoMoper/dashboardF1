@@ -27,10 +27,9 @@ import           Data.Time.Clock            (NominalDiffTime, UTCTime (..),
                                              diffUTCTime, getCurrentTime)
 import qualified Handler.Historical.Manager as Manager
 import           Handler.Season.Helper      (FastF1Circuit (..), FastF1Event,
-                                             JolpicaRace,
-                                             readJolpica, seasonHasStarted,
-                                             seasonRaces, seasonYear,
-                                             withFastF1Names)
+                                             JolpicaRace, readJolpica,
+                                             seasonHasStarted, seasonRaces,
+                                             seasonYear, withFastF1Names)
 import qualified Handler.Season.Manager     as Season
 import           Provenance                 (isoInstant)
 import           System.IO                  (stderr)

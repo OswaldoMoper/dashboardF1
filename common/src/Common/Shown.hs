@@ -89,16 +89,15 @@ module Common.Shown
   , delayNote
   ) where
 
-import           Common.Format       (ClockForm (..), formatClock,
-                                      formatCountdown)
-import           Common.Origin       (Origin (..), Source (..), Sourced (..),
-                                      originNotice, sourceName)
-import           Common.Route        (queryParamSet, urlParam)
-import           Data.Char           (isDigit)
-import           Data.List           (find)
-import           Data.Maybe          (fromMaybe, isJust, listToMaybe)
-import           Data.Text           (Text)
-import qualified Data.Text           as T
+import           Common.Format (ClockForm (..), formatClock, formatCountdown)
+import           Common.Origin (Origin (..), Source (..), Sourced (..),
+                                originNotice, sourceName)
+import           Common.Route  (queryParamSet, urlParam)
+import           Data.Char     (isDigit)
+import           Data.List     (find)
+import           Data.Maybe    (fromMaybe, isJust, listToMaybe)
+import           Data.Text     (Text)
+import qualified Data.Text     as T
 
 -- | Estado de un dato que se pide periódicamente.
 data Poll a = Poll

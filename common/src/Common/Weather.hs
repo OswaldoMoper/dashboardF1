@@ -30,15 +30,15 @@ module Common.Weather
   , plotRange
   ) where
 
-import           Common.Format    (formatFixed, noData)
-import           Data.Aeson       (FromJSON, ToJSON)
-import           Data.List        (mapAccumL, sortOn)
-import           Data.Maybe       (mapMaybe)
-import           Data.Set         (Set)
-import qualified Data.Set         as Set
-import           Data.Text        (Text)
-import qualified Data.Text        as T
-import           GHC.Generics     (Generic)
+import           Common.Format (formatFixed, noData)
+import           Data.Aeson    (FromJSON, ToJSON)
+import           Data.List     (mapAccumL, sortOn)
+import           Data.Maybe    (mapMaybe)
+import           Data.Set      (Set)
+import qualified Data.Set      as Set
+import           Data.Text     (Text)
+import qualified Data.Text     as T
+import           GHC.Generics  (Generic)
 
 -- | Lo que mide la estación del circuito. Lo que la fuente no trae, o no es un número,
 -- va 'Nothing'.

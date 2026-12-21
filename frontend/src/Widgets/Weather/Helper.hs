@@ -44,9 +44,9 @@ module Widgets.Weather.Helper
 
 import           Common.Format          (formatFixed)
 import           Common.RaceControl     (clockAt)
+import           Common.Shown           (readingsHeldLabel)
 import           Common.Weather         (Gauge (..), Plot (..), Weather (..),
                                          gaugeLabel, shownReadings, stepPoints)
-import           Common.Shown           (readingsHeldLabel)
 import           Data.List              (nub)
 import           Data.Text              (Text)
 import qualified Data.Text              as T

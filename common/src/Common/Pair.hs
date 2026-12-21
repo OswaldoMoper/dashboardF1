@@ -107,8 +107,8 @@ moveJunction ws ps p d = do
 
     before Beside w = w { wcW = wcW w + d }
     before Above  w = w { wcH = wcH w + d }
-    after Beside w  = w { wcX = wcX w + d, wcW = wcW w - d }
-    after Above  w  = w { wcY = wcY w + d, wcH = wcH w - d }
+    after Beside w = w { wcX = wcX w + d, wcW = wcW w - d }
+    after Above  w = w { wcY = wcY w + d, wcH = wcH w - d }
 
 -- | Alinea arriba y abajo con su columna cada tarjeta emparejada por todo su
 -- costado con una columna de dos: la tarjeta toma el borde de arriba de la de
