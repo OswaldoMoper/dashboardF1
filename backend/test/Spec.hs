@@ -345,7 +345,7 @@ import qualified Data.ByteString.Lazy        as LBS
 import           Data.Either                 (isLeft)
 import           Data.IORef                  (atomicModifyIORef', newIORef,
                                               readIORef)
-import           Data.List                   (find, isPrefixOf, isSubsequenceOf,
+import           Data.List                   (find, isInfixOf, isPrefixOf, isSubsequenceOf,
                                               nub)
 import qualified Data.List.NonEmpty          as NE
 import qualified Data.Map.Strict             as Map
@@ -403,7 +403,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               advanceClock,
                                               addedSamples, announcedAt,
                                               assembleRows,
-                                              calendarEntries, chequeredGrace,
+                                              boxStale, calendarEntries, chequeredGrace,
                                               classificationGaps,
                                               classificationTime, clockVerdict,
                                               closesFeedWindow, endMargin,
@@ -2460,6 +2460,39 @@ main = hspec $ do
             , Nothing
             ]
             `shouldBe` [Just finalisedHeard', derived, derived]
+
+  -- La tabla de FastF1 del relevo sale con el sello de 'relayServed' por las tres
+  -- puertas: la ventana cerrada, la caja vacía al arrancar y la ventana abierta sin tabla.
+  describe "el sello de la tabla del relevo" $ do
+    let sealOf r = (pvOrigin r, pvSource r, isJust (pvFetchedAt r))
+    it "la primera respuesta tras arrancar, con la caja vacía y el feed vacío" $
+      fastf1Service $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let yesterday = floor (utcTimeToPOSIXSeconds now) - 86400
+            race = SeasonRace 18 "Spanish Grand Prix" [SeasonSession (SessionKey 2026 18 Race) yesterday]
+        atomically $ writeTVar (envSeasonCache env) (Just (now, True, [race]))
+        result <- LiveContext.warmUp env (Just (FeedLive Nothing [] []))
+        sealOf result `shouldBe` (Recent, Just FastF1, True)
+
+    it "con la ventana abierta, sin tabla del feed y lo guardado más viejo que el tope" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let old = addUTCTime (negate (boxStale + 3600)) now
+        atomically $ writeTVar (envLiveCache env) (Just (old, FastF1, liveTableFixture))
+        result <- LiveContext.fromFeed env (FeedLive Nothing [] [])
+        sealOf result `shouldBe` (Recent, Just FastF1, True)
+        pvBody result `shouldBe` liveTableFixture
+
+    it "con el feed dando una sesión finalizada, lo de FastF1 sigue el sello de su edad" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let old = addUTCTime (negate (boxStale + 3600)) now
+        atomically $ writeTVar (envLiveCache env) (Just (old, FastF1, liveTableFixture))
+        result <- either (\e -> fail e) (LiveContext.fromFeed env) (tryLive feedLiveFinalised)
+        sealOf result `shouldBe` (Cached, Just FastF1, True)
 
   -- La bandera a cuadros, con los avisos REALES de control de carrera de la
   -- clasificación de Malasia (2026-10-03): la foto de las 07:50 aún traía la bandera
@@ -10986,6 +11019,45 @@ silentService act =
       , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 1, cfgPublicApiTimeout = 1
       , cfgWeatherDir = ""
       }
+
+-- | Un microservicio de mentira en un socket Unix abstracto que, para cualquier sesión,
+-- da una carrera de FastF1 entera con un solo coche, y la 'Config' que habla con él.
+fastf1Service :: (Config -> IO a) -> IO a
+fastf1Service act =
+  bracket (Socket.socket Socket.AF_UNIX Socket.Stream Socket.defaultProtocol) Socket.close $ \s -> do
+    let name = "\0dashboardF1-backend-test-fastf1"
+    Socket.bind s (Socket.SockAddrUnix name)
+    Socket.listen s 16
+    let answer = do
+          (c, _) <- Socket.accept s
+          _ <- forkIO $ do
+            request <- readRequest c ""
+            let body = bodyFor (BC.unpack (BC.takeWhile (/= '\r') request))
+            SocketBS.sendAll c $
+              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                <> BC.pack (show (BS.length body)) <> "\r\n\r\n" <> body
+            Socket.close c
+          answer
+    _ <- forkIO (() <$ (try answer :: IO (Either SomeException ())))
+    act Config
+      { cfgPort = 0, cfgStaticDir = "", cfgTelemetryHost = "127.0.0.1", cfgTelemetryPort = 0
+      , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 5, cfgPublicApiTimeout = 1
+      , cfgWeatherDir = ""
+      }
+  where
+    readRequest c acc
+      | "\r\n\r\n" `BS.isInfixOf` acc = pure acc
+      | otherwise = do
+          chunk <- SocketBS.recv c 4096
+          if BS.null chunk then pure acc else readRequest c (acc <> chunk)
+    bodyFor line
+      | has "/fastf1/session/" = "{\"meeting\":\"Spanish Grand Prix\",\"name\":\"Race\",\"finished\":true}"
+      | has "/fastf1/results/" = "[{\"driver_number\":1,\"duration\":5400.5}]"
+      | has "/fastf1/drivers/" = "[{\"deNumber\":\"1\",\"deCode\":\"VER\",\"deTeam\":\"Red Bull Racing\"}]"
+      | has "/fastf1/laps/"    = "[{\"leNumber\":\"1\",\"leLap\":1,\"leTime\":\"1:30.000\"}]"
+      | has "/fastf1/stints/"  = "{\"complete\":true,\"stints\":[]}"
+      | otherwise              = "null"
+      where has p = p `isInfixOf` line
 
 -- | La hora de arranque prevista de la carrera 11369, tal como OpenF1 la publica.
 raceStartsAt :: UTCTime
