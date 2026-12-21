@@ -2776,16 +2776,50 @@ main = hspec $ do
           , (Just (StateReading SessionStarted Heard), Nothing)
           ]
 
-    it "con el topic en Started y la pista en roja, sigue la roja" $
+    it "con el topic en Started y la pista en roja, la sesión está en marcha" $
       siState (servedAt brazil (Just "Started") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionStarted Heard)
+
+    it "con la pista en roja y el topic ausente, sigue la roja" $
+      siState (servedAt brazil Nothing "2026-11-06T15:43:00" (instant 6 15 43 0))
         `shouldBe` Just (StateReading SessionRedFlag Heard)
 
-    it "salvo Aborted, ningún valor del topic cambia lo que dice la pista" $
+    it "con la pista en roja y el topic en Inactive, sigue la roja" $
+      siState (servedAt brazil (Just "Inactive") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionRedFlag Heard)
+
+    it "con la pista en roja y el topic en Aborted, sigue la roja" $
+      siState (servedAt brazil (Just "Aborted") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionRedFlag Heard)
+
+    it "Q1 de Brasil: Aborted, Inactive y Started en tres fotos dan roja, roja y en marcha" $
+      let q1 = brazil
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00"
+                 , fsFlags =
+                     [ FeedFlag "2026-11-07T18:02:23" "RED"   "Track"
+                     , FeedFlag "2026-11-07T18:05:00" "CLEAR" "Track"
+                     , FeedFlag "2026-11-07T19:26:00" "GREEN" "Track"
+                     ]
+                 , fsNotices = []
+                 }
+       in map (\(topic, u, now) -> siState (servedAt q1 (Just topic) u now))
+            [ ("Aborted",  "2026-11-07T18:03:00", instant 7 18 3 0)
+            , ("Inactive", "2026-11-07T19:24:00", instant 7 19 24 0)
+            , ("Started",  "2026-11-07T19:25:59", instant 7 19 25 59)
+            ]
+          `shouldBe`
+            [ Just (StateReading SessionRedFlag Heard)
+            , Just (StateReading SessionRedFlag Heard)
+            , Just (StateReading SessionStarted Heard)
+            ]
+
+    it "salvo Aborted y Started, ningún valor del topic cambia lo que dice la pista" $
       let instants = [ ("2026-11-06T15:35:00", instant 6 15 35 0), ("2026-11-06T15:43:00", instant 6 15 43 0)
                      , ("2026-11-06T15:48:00", instant 6 15 48 0), ("2026-11-06T15:50:00", instant 6 15 50 0) ]
           reading topic = [ siState (servedAt brazil topic u now) | (u, now) <- instants ]
-       in map reading [Just "Inactive", Just "Started", Just "Finished", Just "Finalised", Just "Ends", Just ""]
-            `shouldBe` replicate 6 (reading Nothing)
+       in map reading [Just "Inactive", Just "Finished", Just "Finalised", Just "Ends", Just ""]
+            `shouldBe` replicate 5 (reading Nothing)
 
   -- Los avisos con hora, con los REALES de las grabaciones: la carrera de Malasia
   -- (2026-10-04, 15:00 locales, 07:00 UTC, salida retrasada por lluvia), la

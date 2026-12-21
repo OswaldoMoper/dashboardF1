@@ -713,13 +713,14 @@ trackCondition track =
 -- Lo que diga el campo sale tal cual y como 'Common.Types.Heard', salvo mientras
 -- diga «en marcha». Entonces, si el topic 'fsTopicStatus' dice @Aborted@,
 -- 'SessionRedFlag', oída, diga lo que diga la pista (la roja de una carrera puede
--- llegar sin aviso de pista); ningún otro valor del topic cuenta. Si no, manda el
+-- llegar sin aviso de pista); salvo @Started@ con la roja de pista, ningún otro valor
+-- del topic cuenta. Si no, manda el
 -- último aviso de pista entre la bandera a cuadros, la roja y la verde, __contando
 -- solo los de desde la hora de inicio de la sesión__ (la foto arrastra los de la
 -- anterior):
 --
 -- * la verde, o ninguno: «en marcha»;
--- * la roja: 'SessionRedFlag', oída, hasta la verde;
+-- * la roja: 'SessionRedFlag', oída, hasta la verde, o hasta que el topic diga @Started@;
 -- * la bandera: 'SessionChequered', oída;
 -- * la bandera con 'chequeredGrace' sin otra salida: 'SessionFinalised', y como
 --   nadie lo dijo, 'Common.Types.Derived';
@@ -737,12 +738,14 @@ feedState now fs =
       | partAnnouncedSince at                -> StateReading SessionChequered Heard
       | diffUTCTime now at >= chequeredGrace -> StateReading SessionFinalised Derived
       | otherwise                           -> StateReading SessionChequered Heard
-    (SessionStarted, Just (_, Red))         -> StateReading SessionRedFlag Heard
+    (SessionStarted, Just (_, Red))
+      | not topicStarted                     -> StateReading SessionRedFlag Heard
     _                                       -> StateReading field Heard
   where
     field = sessionStateFrom (fsState fs)
 
     topicAborted = fmap (T.toLower . T.strip) (fsTopicStatus fs) == Just "aborted"
+    topicStarted = fmap (T.toLower . T.strip) (fsTopicStatus fs) == Just "started"
 
     partAnnouncedSince at =
       T.strip (fsType fs) == "Qualifying"
