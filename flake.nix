@@ -619,7 +619,7 @@
             elif ! run hspec dashboardF1-hspec "$@"; then
               result="ROJO en hspec"
               echo "dashboardF1-hspec falló; mientras lo revisas puedes correr dashboardF1-e2e" >&2
-            elif ! run e2e dashboardF1-e2e; then
+            elif ! run e2e dashboardF1-e2e --workers="''${E2E_WORKERS:-3}"; then
               result="ROJO en e2e"
             fi
 
@@ -775,7 +775,8 @@
             echo "  todo    : dashboardF1-dev         # microservicio + backend, STATIC_DIR desde el store"
             echo "  python  : dashboardF1-pytest      # pytest del microservicio (telemetry-service/tests)"
             echo "  pruebas : dashboardF1-hspec       # cabal build all + cabal test all"
-            echo "  todas   : dashboardF1-test        # pytest, hspec y, si pasan, e2e"
+            echo "  todas   : dashboardF1-test        # pytest, hspec y, si pasan, e2e (3 workers)"
+            echo "  un worker: E2E_WORKERS=1 dashboardF1-test"
             echo "  e2e     : dashboardF1-e2e         # tsc + Playwright, con /api/* de e2e/recordings"
             echo "  e2e dat : dashboardF1-e2e-datos   # reescribe e2e/recordings con los datos inventados del guion"
             echo "  servir  : dashboardF1-serve       # el binario de cabal, :8097, STATIC_DIR=result"
