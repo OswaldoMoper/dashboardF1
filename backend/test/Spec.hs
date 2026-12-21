@@ -7155,6 +7155,27 @@ main = hspec $ do
                    , (21, ["1:46.000", "-", "-"], "-", True)
                    , (22, ["-", "-", "-"], "-", True) ]
 
+    it "Q de Las Vegas: los eliminados, sin hueco, intervalo ni última vuelta, como el feed" $
+      -- Las partes de la Q de Las Vegas 2026 en el orden de la clasificación (el 9 es GAS, el
+      -- 10 COL, el 11 LEC); cada coche con una vuelta: la de su última parte con tiempo.
+      let vegas = [ [94.684, 95.086, 93.893], [95.264, 94.394, 94.151], [94.664, 94.617, 94.224]
+                  , [95.109, 94.766, 94.244], [95.413, 95.064, 94.592], [95.456, 94.963, 94.668]
+                  , [95.491, 94.763, 94.899], [95.489, 95.048, 95.090], [95.718, 94.559, 95.105]
+                  , [95.930, 94.982, 95.314], [95.040, 95.197], [95.743, 95.253], [95.710, 95.460]
+                  , [95.588, 95.641], [96.149, 95.993], [95.856, 96.125], [96.220], [97.383]
+                  , [97.400], [97.550], [97.601], [108.005] ] :: [[Double]]
+          parts i = take 3 (map Just (vegas !! (i - 1)) <> repeat Nothing)
+          results = either error id (eitherDecodeStrict (partsResultsJson 22 parts)) :: [Of1Result]
+          drivers = [ Of1Driver (100 + i) (T.pack ("C" <> show i)) "Equipo" | i <- [1 .. 22] ]
+          laps = [ Of1Lap (100 + i) 1 (Just (last (vegas !! (i - 1)))) | i <- [1 .. 22] ]
+          (_, rows) = fastf1Table (SessionKey 2026 21 Qualifying) (FastF1Session "Las Vegas Grand Prix" "Qualifying" True)
+                        drivers results laps
+          blank r = (ltGap r, ltInterval r, ltLastLap r) == ("-", "-", "-")
+      in ( [ ltPosition r | r <- rows, blank r ]
+         , [ (ltPosition r, ltGap r, ltInterval r, ltLastLap r) | r <- rows, ltPosition r `elem` [9, 10] ] )
+           `shouldBe` ( [11 .. 22]
+                      , [(9, "+1.212", "+0.015", "1:35.105"), (10, "+1.421", "+0.061", "1:35.314")] )
+
     it "sprint quali de 20: SQ, entradas 20, 15 y 10, y las rayas de SQ1 y SQ2" $
       let sq i = [ Just (100.0 + fromIntegral i / 10)
                  , if i <= 15 then Just (99.0 + fromIntegral i / 10) else Nothing

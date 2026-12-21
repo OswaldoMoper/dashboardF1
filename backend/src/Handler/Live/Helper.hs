@@ -1844,7 +1844,8 @@ fastf1Table key info drivers results laps =
 -- truncado al milésimo. Por fila, la mejor de cada parte ('ltPartBests', @"-"@ sin
 -- tiempo), la de la última ('ltPartBestLap'), si cayó antes
 -- ('Common.Types.knockedOutIn' por su posición) y si no tiene vuelta de la primera
--- parte dentro del 107 % ('ltCutoff').
+-- parte dentro del 107 % ('ltCutoff'). Quien cayó lleva el hueco, el intervalo y la
+-- última vuelta en @"-"@.
 --
 -- Sin partes en ningún resultado, o con menos de tres, o con 10 coches o menos, la
 -- sesión y las filas salen como entran.
@@ -1865,9 +1866,14 @@ withParts results s rows
       let times = take parts (maybe [] orParts (find ((== ltCar r) . T.pack . show . orNumber) results)
                               <> repeat Nothing)
           shown = map (maybe "-" formatLap) times
-      in r { ltPartBests   = shown
+          out = isJust (knockedOutIn session (ltPosition r))
+          unlessOut field = if out then "-" else field r
+      in r { ltGap         = unlessOut ltGap
+           , ltInterval    = unlessOut ltInterval
+           , ltLastLap     = unlessOut ltLastLap
+           , ltPartBests   = shown
            , ltPartBestLap = last ("-" : shown)
-           , ltKnockedOut  = isJust (knockedOutIn session (ltPosition r))
+           , ltKnockedOut  = out
            , ltCutoff      = case (firstOf times, cutoff) of
                (Just lap, Just limit) -> lap > limit
                _                      -> True }
