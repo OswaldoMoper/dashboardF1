@@ -19,9 +19,12 @@ jobs:
       - run: nix run .#pytest
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
+      - uses: cachix/cachix-action@v17
+        with:
+          name: dashboardf1
       - run: nix build .#frontend --print-build-logs
       - run: nix run .#e2e
