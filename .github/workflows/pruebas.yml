@@ -28,3 +28,9 @@ jobs:
           name: dashboardf1
       - run: nix build .#frontend --print-build-logs
       - run: nix run .#e2e
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trazas-e2e
+          path: e2e/test-results/
+          if-no-files-found: ignore
