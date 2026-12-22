@@ -434,7 +434,7 @@ delaySwitch canDefer initial = mdo
       pure (domEvent Click btn, domEvent Click pen, never)
     delayEditor choice = do
       shown <- sample (current choice)
-      box <- elClass "span" "delay-switch__btn" $ do
+      box <- elClass "span" "delay-switch__btn delay-switch__btn--on" $ do
         text "Diferido "
         inputElement $ def
           & inputElementConfig_initialValue .~ number shown
