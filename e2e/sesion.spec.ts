@@ -181,30 +181,25 @@ test('«Ahora» quita la sesión de la dirección, y Escape cierra la lista', as
   }
 });
 
-// La comparación de ejemplo es la que da el backend a una sesión sin correr: si la tarjeta la
-// enseñara, saldrían sus pilotos y su aviso amarillo.
-test('una sesión elegida sin filas enseña el aviso en Lap Comparison, no la comparación de ejemplo', async ({ page }) => {
+// La comparación vacía es la que da el backend a una sesión sin correr: el aviso de la sesión
+// va en su lugar.
+test('una sesión elegida sin filas enseña «Sesión aún sin correr» en Lap Comparison, no «Sin datos»', async ({ page }) => {
   await openDashboard(page);
   await answerSession(page, { ...feedP3, liveRows: [], liveStints: [] });
-  const entry = (car: string, driver: string, lap: string, sectors: number[]) =>
-    ({ ceCar: car, ceDriver: driver, ceLap: lap, cePart: null, ceSectors: sectors, ceFrontiers: null, ceTrace: [] });
   await page.route(
     (url) => url.pathname === '/api/comparison',
     (route) => route.fulfill({
       contentType: 'application/json;charset=utf-8',
-      headers: { 'X-Data-Origin': 'sample' },
-      body: JSON.stringify({
-        lcEntries: [entry('16', 'LEC', '1:29.512', [29, 31, 29.512]), entry('1', 'NOR', '1:29.345', [29.048, 30.871, 29.426])],
-        lcNotice: '', lcSamples: 0, lcTelemetry: null,
-      }),
+      headers: { 'X-Data-Origin': 'empty' },
+      body: JSON.stringify({ lcEntries: [], lcNotice: '', lcSamples: 0, lcTelemetry: null }),
     }),
   );
   await page.goto('/?retraso=0&sesion=2026-21-R');
   const card = page.locator('.canvas__layer').nth(0).locator('.widget--comparison');
-  await expect(card.locator('.status--empty')).toHaveText('Sesión aún sin correr');
+  await expect(card.locator('.status--empty:visible')).toHaveText('Sesión aún sin correr');
   await expect(card.locator('.comparison__body')).toBeHidden();
   await expect(card.locator('.comparison__legend')).toBeHidden();
-  await expect(card.getByText('Datos de ejemplo')).toBeHidden();
+  await expect(card.getByText('Sin datos de esta sesión todavía')).toBeHidden();
   await expect(card.locator('h2')).toHaveText('Lap Comparison');
 });
 

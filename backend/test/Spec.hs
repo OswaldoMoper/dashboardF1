@@ -1102,7 +1102,7 @@ main = hspec $ do
       FastF1.fastf1Step valid tyreNow "2026-19-Q" Nothing cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) [2]), cache)
 
-    it "nunca sirve lo de otra clave: sin nada en la suya, quien llama pone el ejemplo" $
+    it "nunca sirve lo de otra clave: sin nada en la suya, nada" $
       FastF1.fastf1Step valid tyreNow "2026-18-R" Nothing cache `shouldBe` (Nothing, cache)
 
   -- La escalera de `/api/comparison` (2026-11-24): lo que contesta el servicio sin vuelta de
@@ -1126,7 +1126,7 @@ main = hspec $ do
       Comparison.comparisonStep tyreNow "2026-21-FP1" (Just noCars) cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) good), cache)
 
-    it "un fallo cae a lo guardado, y sin nada guardado, a nada (quien llama pone el ejemplo)" $ do
+    it "un fallo cae a lo guardado, y sin nada guardado, a nada (quien llama responde vacío)" $ do
       Comparison.comparisonStep tyreNow "2026-21-FP1" Nothing cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) good), cache)
       Comparison.comparisonStep tyreNow ("2026-21-FP1" :: T.Text) Nothing Map.empty
@@ -3936,32 +3936,20 @@ main = hspec $ do
       -- el que `formatCountdown` decide no devolver blanco.
       bandNote (Just 0) False `shouldBe` "Sesión de hace 0 s"
 
-  -- La coherencia entre los dos respaldos de FastF1. No es cosmética: los dos
-  -- widgets se miran a la vez, así que un coche que el de comparación pinta y el
-  -- selector no lista sería una contradicción visible con el servicio apagado.
-  describe "los dummies de Drivers y Comparison" $ do
-    it "la parrilla de respaldo contiene los coches que la comparación de respaldo pinta" $ do
-      let numbers = map deNumber Drivers.dummy
-      map ceCar (lcEntries Comparison.dummy) `shouldSatisfy` all (`elem` numbers)
+  describe "la comparación sin elegir y sin datos" $ do
+    it "la parrilla de respaldo contiene los coches que se comparan sin elegir" $
+      T.splitOn "," Comparison.defaultDrivers `shouldSatisfy` all (`elem` map deNumber Drivers.dummy)
 
-    it "y les da el mismo acrónimo que la parrilla, no uno distinto para el mismo coche" $ do
-      -- La mitad que faltaba, y la que se había desincronizado: el dummy de
-      -- comparación decía que el coche 1 era VER desde la Fase 1, y la primera
-      -- parrilla real (2026-08-06) mostró que es NOR. Contener el número no basta
-      -- si las dos áreas lo nombran distinto.
-      [codeOfCar (ceCar e) | e <- lcEntries Comparison.dummy]
-        `shouldBe` [Just (ceDriver e) | e <- lcEntries Comparison.dummy]
+    it "sin datos no lleva ningún coche ni trazas" $
+      (lcEntries Comparison.noComparison, lcSamples Comparison.noComparison) `shouldBe` ([], 0)
 
-    it "los coches de la comparación de respaldo son los del defecto, en su orden" $
-      T.intercalate "," (map ceCar (lcEntries Comparison.dummy)) `shouldBe` Comparison.defaultDrivers
-
-    it "los sectores de la comparación de respaldo suman sus tiempos de vuelta" $
-      -- Lo que el dummy anterior incumplía: NOR más rápido en la cabecera y «por
-      -- detrás» en la curva. Con la Δ calculada desde los sectores, la cabecera y la
-      -- curva solo cuadran si los sectores suman la vuelta.
-      let near a b = abs (a - b) < 1e-9
-       in [fmap (\(a, b, c) -> a + b + c) (ceSectors e) | e <- lcEntries Comparison.dummy]
-            `shouldSatisfy` and . zipWith near [89.512, 89.345] . map (fromMaybe 0)
+    it "con el servicio sin contestar y nada guardado, se sirve vacía, lo dice la procedencia y no se guarda" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        served <- Comparison.getComparison env Nothing Nothing Nothing Nothing
+        served `shouldBe` Served (Provenanced Empty Nothing Nothing Comparison.noComparison)
+        kept <- readTVarIO (envComparisonCache env)
+        Map.null kept `shouldBe` True
 
   -- Lógica del __widget__, probada aquí porque `frontend` no tiene suite
   -- (2026-08-04). Es lo único que impide que un acrónimo
@@ -4218,20 +4206,20 @@ main = hspec $ do
   describe "Common.Comparison: el par" $ do
     let near a b = abs (a - b) < 1e-9
         nearAll xs ys = length xs == length ys && and (zipWith near xs ys)
-        (lec, nor) = case lcEntries Comparison.dummy of
+        (lec, nor) = case lcEntries lecAgainstNor of
           [a, b] -> (a, b)
-          _      -> error "el dummy de la comparación ya no son dos coches"
-        pair es = Comparison.dummy { lcEntries = es }
+          _      -> error "la comparación de prueba ya no son dos coches"
+        pair es = lecAgainstNor { lcEntries = es }
         noLap e = e { ceLap = "", ceSectors = Nothing }
         roles b c = fmap (\p -> (ceDriver (pairBase p), ceDriver (pairOther p))) (pairWith b c)
         delta b c = maybe [] pairDelta (pairWith b c)
     it "contra la referencia: la base es la referencia y la Δ, la del otro" $ do
-      roles AgainstReference Comparison.dummy `shouldBe` Just ("LEC", "NOR")
-      delta AgainstReference Comparison.dummy `shouldSatisfy` nearAll [0.0, 0.048, -0.081, -0.167]
+      roles AgainstReference lecAgainstNor `shouldBe` Just ("LEC", "NOR")
+      delta AgainstReference lecAgainstNor `shouldSatisfy` nearAll [0.0, 0.048, -0.081, -0.167]
 
     it "contra el más rápido: si es el otro, pasa a ser la base y se pinta la referencia" $ do
-      roles AgainstFastest Comparison.dummy `shouldBe` Just ("NOR", "LEC")
-      delta AgainstFastest Comparison.dummy `shouldSatisfy` nearAll [0.0, -0.048, 0.081, 0.167]
+      roles AgainstFastest lecAgainstNor `shouldBe` Just ("NOR", "LEC")
+      delta AgainstFastest lecAgainstNor `shouldSatisfy` nearAll [0.0, -0.048, 0.081, 0.167]
 
     it "contra el más rápido, si lo es la referencia, igual que contra la referencia" $
       map (\b -> roles b (pair [nor, lec])) baselinesInOrder `shouldBe` replicate 2 (Just ("NOR", "LEC"))
@@ -4257,7 +4245,7 @@ main = hspec $ do
       lay AgainstReference (Just "VER") five `shouldBe` [("NOR", Faint), ("PIA", Faint), ("LEC", Behind), ("VER", Front)]
       lay AgainstReference (Just "LEC") five `shouldBe` [("PIA", Faint), ("VER", Faint), ("LEC", Behind), ("NOR", Front)]
       lay AgainstFastest Nothing five `shouldBe` [("NOR", Faint), ("PIA", Faint), ("VER", Behind), ("LEC", Front)]
-      lay AgainstReference Nothing Comparison.dummy `shouldBe` [("LEC", Behind), ("NOR", Front)]
+      lay AgainstReference Nothing lecAgainstNor `shouldBe` [("LEC", Behind), ("NOR", Front)]
       lay AgainstReference Nothing (pair [lec]) `shouldBe` [("LEC", Behind)]
       curvesOf AgainstReference Nothing (pair []) `shouldBe` []
       map cvDelta (filter ((== Front) . cvLayer) (curvesOf AgainstReference (Just "VER") five))
@@ -4277,29 +4265,29 @@ main = hspec $ do
       sequence_
         [ frontSeries b Nothing c `shouldBe` delta b c
         | b <- baselinesInOrder
-        , c <- [Comparison.dummy, pair [nor, lec], pair [noLap lec, nor], pair [lec, noLap nor]] ]
+        , c <- [lecAgainstNor, pair [nor, lec], pair [noLap lec, nor], pair [lec, noLap nor]] ]
 
     it "las vueltas de otras sesiones: detrás y tenues; al frente si se pulsan, y la de la sesión que se ve pasa a tenue" $ do
       let p3  = SessionKey 2026 21 Practice3
           lap = lec { ceSectors = Just (29.0, 31.0, 29.5) }
-          lay f = map (\cv -> (curveKey cv, cvLayer cv)) (curvesWith AgainstReference f Comparison.dummy [(p3, lap)])
+          lay f = map (\cv -> (curveKey cv, cvLayer cv)) (curvesWith AgainstReference f lecAgainstNor [(p3, lap)])
       lay Nothing `shouldBe` [("LEC · 2026-21-FP3", Faint), ("LEC", Behind), ("NOR", Front)]
       lay (Just "LEC · 2026-21-FP3") `shouldBe` [("NOR", Faint), ("LEC", Behind), ("LEC · 2026-21-FP3", Front)]
-      curvesWith AgainstReference Nothing Comparison.dummy [] `shouldBe` curvesOf AgainstReference Nothing Comparison.dummy
-      map cvDelta (filter ((== Just p3) . cvFrom) (curvesWith AgainstReference Nothing Comparison.dummy [(p3, lap)]))
-        `shouldBe` [lapAgainst AgainstReference Comparison.dummy lap]
+      curvesWith AgainstReference Nothing lecAgainstNor [] `shouldBe` curvesOf AgainstReference Nothing lecAgainstNor
+      map cvDelta (filter ((== Just p3) . cvFrom) (curvesWith AgainstReference Nothing lecAgainstNor [(p3, lap)]))
+        `shouldBe` [lapAgainst AgainstReference lecAgainstNor lap]
 
     it "el eje: con todas, salvo que otra sesión lo multiplique por más de axisBlowUp; sin la que se ve, con todas" $ do
       let p3  = SessionKey 2026 21 Practice3
           far = lec { ceSectors = Just (40.0, 45.0, 40.0) }
-          cvs = curvesWith AgainstReference Nothing Comparison.dummy [(p3, far)]
+          cvs = curvesWith AgainstReference Nothing lecAgainstNor [(p3, far)]
           own = [cv | cv <- cvs, cvFrom cv == Nothing]
       axisValues cvs `shouldBe` concatMap cvDelta own
       axisValues cvs `shouldSatisfy` (\vs -> maximum vs < maximum (concatMap cvDelta cvs))
       axisValues [cv | cv <- cvs, cvFrom cv == Just p3] `shouldBe` concatMap cvDelta [cv | cv <- cvs, cvFrom cv == Just p3]
       axisValues [] `shouldBe` []
       let near  = lec { ceSectors = fmap (\(a, b, c') -> (a + 0.05, b + 0.05, c' + 0.05)) (ceSectors lec) }
-          cvs'  = curvesWith AgainstReference Nothing Comparison.dummy [(p3, near)]
+          cvs'  = curvesWith AgainstReference Nothing lecAgainstNor [(p3, near)]
       axisValues cvs' `shouldBe` concatMap cvDelta cvs'
 
     it "el tiempo, o «sin vuelta» si le faltan los sectores aunque traiga texto" $ do
@@ -4311,7 +4299,7 @@ main = hspec $ do
         `shouldBe` Just "LEC no tiene vuelta en esta sesión: elige otra referencia."
       missingReference AgainstFastest (pair [noLap lec, nor]) `shouldBe` Nothing
       missingReference AgainstReference (pair [lec, noLap nor]) `shouldBe` Nothing
-      missingReference AgainstReference Comparison.dummy `shouldBe` Nothing
+      missingReference AgainstReference lecAgainstNor `shouldBe` Nothing
       missingReference AgainstReference (pair []) `shouldBe` Nothing
       missingReference AgainstFastest (pair []) `shouldBe` Nothing
 
@@ -4331,8 +4319,33 @@ main = hspec $ do
     it "el aviso de un coche por su número, solo si aparece sin vuelta" $ do
       noLapFor "1" (pair [lec, noLap nor]) `shouldBe` Just "NOR no tiene vuelta en esta sesión"
       noLapFor "16" (pair [noLap lec, nor]) `shouldBe` Just "LEC no tiene vuelta en esta sesión"
-      noLapFor "1" Comparison.dummy `shouldBe` Nothing
+      noLapFor "1" lecAgainstNor `shouldBe` Nothing
       noLapFor "44" (pair [lec, noLap nor]) `shouldBe` Nothing
+
+    it "sin vuelta en la parte que se pidió, con FastF1 dice lo mismo que en directo" $ do
+      let noPart n e = (noLap e) { cePart = Just n }
+          row        = emptyLiveRow {ltCar = "16", ltDriver = "LEC", ltPartBests = ["1:35.000", ""], ltPartBestSectors = [[], []]}
+          session    = (stateOf SessionStarted) {siName = "Qualifying", siPart = Just 2}
+          asLive     = liveComparison (Just session) [row] [("16", PartLap 2)]
+      map leEntry asLive `shouldBe` [noPart "Q2" lec]
+      map leShown asLive `shouldBe` [lapShown (noPart "Q2" lec)]
+      lapShown (noPart "Q2" lec) `shouldBe` "sin vuelta en Q2"
+      noLapFor "16" (pair [noPart "Q2" lec, nor]) `shouldBe` liveNoLapFor "16" asLive
+      missingReference AgainstReference (pair [noPart "Q2" lec, nor])
+        `shouldBe` liveMissingReference AgainstReference asLive
+      missingReference AgainstFastest (pair [noPart "Q2" lec, nor]) `shouldBe` Nothing
+
+    it "con la vuelta de la parte sin un sector llega sin parte y se lee «sin vuelta» a secas" $ do
+      lapShown (noLap lec) `shouldBe` "sin vuelta"
+      noLapFor "16" (pair [noLap lec, nor]) `shouldBe` Just "LEC no tiene vuelta en esta sesión"
+
+    it "ninguno con vuelta en la parte: no se dice que no la tengan en la sesión" $ do
+      let noPart e = (noLap e) { cePart = Just "Q3" }
+          both     = pair [noPart lec, noPart nor]
+      noneHasLap both `shouldBe` False
+      missingReference AgainstReference both `shouldBe` Just "LEC: sin vuelta en Q3. Elige otra referencia."
+      missingReference AgainstFastest both
+        `shouldBe` Just "LEC: sin vuelta en Q3 · NOR: sin vuelta en Q3. Elige otro piloto."
 
     it "el desplegable «Δ contra»: sus dos bases, en orden, y sus claves de ida y vuelta" $ do
       map baselineLabel baselinesInOrder `shouldBe` ["Referencia", "Más rápido"]
@@ -4354,8 +4367,8 @@ main = hspec $ do
       axisFromKey "otro" `shouldBe` Nothing
 
     it "qué resta la Δ: el otro menos la base, según la base elegida" $ do
-      fmap deltaFormula (pairWith AgainstReference Comparison.dummy) `shouldBe` Just "NOR − LEC"
-      fmap deltaFormula (pairWith AgainstFastest Comparison.dummy) `shouldBe` Just "LEC − NOR"
+      fmap deltaFormula (pairWith AgainstReference lecAgainstNor) `shouldBe` Just "NOR − LEC"
+      fmap deltaFormula (pairWith AgainstFastest lecAgainstNor) `shouldBe` Just "LEC − NOR"
 
     it "la base por posición: el más rápido de los que tienen vuelta" $ do
       baseIndex AgainstFastest [Nothing, ceSectors nor, ceSectors lec] `shouldBe` Just 1
@@ -4569,7 +4582,7 @@ main = hspec $ do
 
     it "la vuelta de otra sesión, contra la base de la que se ve" $ do
       let e d s = MkComparisonEntry d d "" Nothing (Just s) Nothing []
-          c = Comparison.dummy {lcEntries = [e "LEC" (27.203, 32.235, 35.602), e "NOR" (26.783, 31.744, 35.717)]}
+          c = lecAgainstNor {lcEntries = [e "LEC" (27.203, 32.235, 35.602), e "NOR" (26.783, 31.744, 35.717)]}
           p3 = e "LEC" (27.193, 32.492, 35.506)
           near xs ys = length xs == length ys && and (zipWith (\a b -> abs (a - b) < 1e-9) xs ys)
       lapAgainst AgainstReference c p3 `shouldSatisfy` near [0, -0.010, 0.247, 0.151]
@@ -4601,6 +4614,7 @@ main = hspec $ do
     let race   = stateOf SessionStarted
         quali  = race {siName = "Qualifying", siPart = Just 2}
         sprint = quali {siName = "Sprint Qualifying"}
+        archived code = Just (SessionKey 2026 21 code)
     it "cada vuelta se guarda con su clave y se lee de vuelta; lo que no es una vuelta, no" $ do
       map lapChoiceKey [FastestLap, LastLap, PartLap 2] `shouldBe` ["fastest", "last", "part-2"]
       map (lapChoiceFromKey . lapChoiceKey) [FastestLap, LastLap, PartLap 1, PartLap 3]
@@ -4621,30 +4635,37 @@ main = hspec $ do
       lapFor (lapChoicesOffered (Just race)) (PartLap 2) Nothing `shouldBe` FastestLap
 
     it "los botones: con FastF1, «más rápida» y «última», con su tooltip; en directo, los que se ofrecen" $ do
-      lapButtons Nothing
+      lapButtons Nothing Nothing
         `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Just "la última vuelta lanzada")]
-      lapButtons (Just (Just quali))
+      lapButtons (archived Race) Nothing `shouldBe` lapButtons Nothing Nothing
+      [l | (_, l, _) <- lapButtons (archived Qualifying) Nothing] `shouldBe` ["más rápida", "última", "Q1", "Q2", "Q3"]
+      [l | (_, l, _) <- lapButtons (archived SprintQualifying) Nothing] `shouldBe` ["más rápida", "última", "SQ1", "SQ2", "SQ3"]
+      lapButtons (archived Race) (Just (Just quali))
         `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Nothing), (PartLap 1, "Q1", Nothing), (PartLap 2, "Q2", Nothing)]
 
     it "la regla marcada: la que se recuerda si se ofrece; si no, la más rápida" $ do
-      map (markedRule Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` [FastestLap, LastLap, FastestLap]
-      map (markedRule (Just (Just race))) [LastLap, PartLap 2] `shouldBe` [LastLap, FastestLap]
-      markedRule (Just (Just quali)) (PartLap 2) `shouldBe` PartLap 2
+      map (markedRule Nothing Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` [FastestLap, LastLap, FastestLap]
+      map (markedRule (archived Qualifying) Nothing) [LastLap, PartLap 3, PartLap 4] `shouldBe` [LastLap, PartLap 3, FastestLap]
+      map (markedRule Nothing (Just (Just race))) [LastLap, PartLap 2] `shouldBe` [LastLap, FastestLap]
+      markedRule Nothing (Just (Just quali)) (PartLap 2) `shouldBe` PartLap 2
 
-    it "los cortos: la regla y la excepción que difiere, con FastF1 y en directo; con FastF1, sin las partes" $ do
+    it "los cortos: la regla y la excepción que difiere, con FastF1 y en directo; con FastF1, las partes solo en una clasificación" $ do
       let values = map (\p -> (lpValue p, lpDiffers p))
-      values (lapPicks Nothing LastLap [Just FastestLap, Nothing]) `shouldBe` [(FastestLap, True), (LastLap, False)]
-      values (lapPicks Nothing (PartLap 2) [Nothing, Just LastLap]) `shouldBe` [(FastestLap, False), (LastLap, True)]
-      map lpOptions (lapPicks Nothing FastestLap [Nothing]) `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última")]]
-      values (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap])
+      values (lapPicks Nothing Nothing LastLap [Just FastestLap, Nothing]) `shouldBe` [(FastestLap, True), (LastLap, False)]
+      values (lapPicks Nothing Nothing (PartLap 2) [Nothing, Just LastLap]) `shouldBe` [(FastestLap, False), (LastLap, True)]
+      map lpOptions (lapPicks Nothing Nothing FastestLap [Nothing]) `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última")]]
+      values (lapPicks (archived Qualifying) Nothing LastLap [Just (PartLap 2)]) `shouldBe` [(PartLap 2, True)]
+      map (map snd . lpOptions) (lapPicks (archived SprintQualifying) Nothing FastestLap [Nothing])
+        `shouldBe` [["rápida", "última", "SQ1", "SQ2", "SQ3"]]
+      values (lapPicks Nothing (Just (Just race)) LastLap [Nothing, Just FastestLap])
         `shouldBe` [(LastLap, False), (FastestLap, True)]
-      map (\p -> (lpValue p, lpDiffers p)) (lapPicks (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
+      map (\p -> (lpValue p, lpDiffers p)) (lapPicks Nothing (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
         `shouldBe` [(FastestLap, False), (LastLap, True)]
-      map lpOptions (take 1 (lapPicks (Just (Just quali)) FastestLap [Nothing, Nothing]))
+      map lpOptions (take 1 (lapPicks Nothing (Just (Just quali)) FastestLap [Nothing, Nothing]))
         `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última"), (PartLap 1, "Q1"), (PartLap 2, "Q2")]]
-      map lpDiffers (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap, Nothing])
+      map lpDiffers (lapPicks Nothing (Just (Just race)) LastLap [Nothing, Just FastestLap, Nothing])
         `shouldBe` [False, True, False]
-      lapPicks (Just (Just race)) LastLap [] `shouldBe` []
+      lapPicks Nothing (Just (Just race)) LastLap [] `shouldBe` []
 
   -- Las trazas del tipo 3 sobre dos vueltas de juguete: la referencia, 100 s y 4000 m
   -- con S1 y S2 a los 1200 y 2800 m; el otro, 110 s y 4200 m, a los 1300 y 2900 m.
@@ -6728,11 +6749,11 @@ main = hspec $ do
       -- entre las dos porque un dato que nadie quiso repetir es peor que uno recién
       -- traído y mejor que uno servido porque no hubo otra.
       map originLabel [minBound .. maxBound]
-        `shouldBe` ["fresh", "recent", "cached", "sample"]
+        `shouldBe` ["fresh", "recent", "cached", "sample", "empty"]
 
     it "lee el valor tal cual lo emite el backend" $
-      map originFrom ["fresh", "recent", "cached", "sample"]
-        `shouldBe` [Just Fresh, Just Recent, Just Cached, Just Sample]
+      map originFrom ["fresh", "recent", "cached", "sample", "empty"]
+        `shouldBe` [Just Fresh, Just Recent, Just Cached, Just Sample, Just Empty]
 
     it "tolera espacios y mayúsculas de por medio" $
       map originFrom ["  CACHED ", "Sample", "FrEsH", " ReCeNt"]
@@ -6778,7 +6799,7 @@ main = hspec $ do
                    ]
 
     prop "originFrom es inversa de originLabel para todas" originRoundTrips
-    prop "solo Fresh calla; los otros tres avisan siempre" onlyFreshIsSilent
+    prop "solo Fresh calla; los demás avisan siempre" onlyFreshIsSilent
 
   -- El segundo eje del módulo, y va aparte porque es una pregunta distinta: el
   -- peldaño dice qué sirvió el dato y la fuente de dónde salió. Las dos fuentes son
@@ -6841,8 +6862,8 @@ main = hspec $ do
         `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "lo que sale de FastF1 dice que es de FastF1; el ejemplo no lleva fuente" $
-      ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing Comparison.dummy))
-      , headersOf (withProvenance (Provenanced Sample Nothing Nothing Comparison.dummy))
+      ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing lecAgainstNor))
+      , headersOf (withProvenance (Provenanced Sample Nothing Nothing lecAgainstNor))
       )
         `shouldBe` ( (Header "fresh", MissingHeader, Header "fastf1")
                    , (Header "sample", MissingHeader, MissingHeader) )
@@ -9303,13 +9324,13 @@ main = hspec $ do
         expired = F1TVExpired "2026-11-07T23:06:58Z"
         at      = Just "2026-11-07T20:15:00Z"
     it "si la cuenta no vale, su estado y lo que se enseña, con el comando" $
-      [ accountNotice 360 False (Just expired) (Just Sample) Nothing
+      [ accountNotice 360 False (Just expired) (Just Empty) Nothing
       , accountNotice 360 False (Just F1TVMissing) (Just Cached) at
       , accountNotice 360 False (Just F1TVMissing) (Just Cached) Nothing
       , accountNotice 360 False (Just F1TVUnreadable) (Just Fresh) Nothing
       , accountNotice 360 False (Just expired) Nothing Nothing
       ]
-        `shouldBe` [ Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06: las sesiones acabadas salen de ejemplo." True)
+        `shouldBe` [ Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06." True)
                    , Just (Notice "No hay cuenta de F1TV: es lo guardado de las 14:15." True)
                    , Just (Notice "No hay cuenta de F1TV: es lo guardado." True)
                    , Just (Notice "No se entiende el fichero de la cuenta de F1TV." True)
@@ -9387,7 +9408,7 @@ main = hspec $ do
       , cardNotice 360 True (Just valid) (Just Fresh) Nothing (gap 0.0421)
       ]
         `shouldBe` [ Just (Notice "Dato guardado: la fuente no responde ahora mismo (14:15). Telemetría incompleta: cubre el 4 % de las vueltas. Se vuelve a pedir a las 18:40." False)
-                   , Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06: las sesiones acabadas salen de ejemplo." True)
+                   , Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06." True)
                    , Nothing
                    ]
 
@@ -10669,14 +10690,15 @@ decodeResults :: ByteString -> [Of1Result]
 decodeResults raw =
   either (error . ("fixture no decodificable: " <>)) id (eitherDecodeStrict raw)
 
--- | El acrónimo que la parrilla de respaldo le da a un número de coche, o
--- 'Nothing' si ese coche no está en ella. Une los dos dummies de FastF1 sin que
--- ninguno de los dos módulos tenga que conocer al otro.
-codeOfCar :: T.Text -> Maybe T.Text
-codeOfCar number =
-  case filter ((== number) . deNumber) Drivers.dummy of
-    (entry : _) -> Just (deCode entry)
-    []          -> Nothing
+-- | LEC contra NOR, con sectores que suman sus tiempos de vuelta y sin trazas.
+lecAgainstNor :: LapComparison
+lecAgainstNor =
+  Comparison.noComparison
+    { lcEntries =
+        [ MkComparisonEntry "16" "LEC" "1:29.512" Nothing (Just (29.0, 31.0, 29.512)) Nothing []
+        , MkComparisonEntry "1" "NOR" "1:29.345" Nothing (Just (29.048, 30.871, 29.426)) Nothing []
+        ]
+    }
 
 decodeDrivers :: ByteString -> [RawDriver]
 decodeDrivers raw =

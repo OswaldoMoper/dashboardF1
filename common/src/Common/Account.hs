@@ -146,7 +146,6 @@ accountNotice offset False account origin fetchedAt =
   where
     clock = stClock <$> (localStamp offset =<< fetchedAt)
     shownTail = case origin of
-      Just Sample -> ": las sesiones acabadas salen de ejemplo."
       Just Cached -> kept
       Just Recent -> kept
       _           -> "."

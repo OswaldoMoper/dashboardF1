@@ -62,7 +62,7 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         noLapFor, pairWith)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
-import           Common.Origin         (Origin (..), Source, Sourced (..))
+import           Common.Origin         (Source, Sourced (..))
 import           Common.Session        (SessionKey, notRunShown,
                                         renderSessionKey)
 import           Common.Shown          (Fetched (..), Poll (..))
@@ -88,6 +88,8 @@ data CState
   | Failed
   | NotFound
     -- ^ La sesión pedida no existe: un @404@ y nada que conservar.
+  | NoData
+    -- ^ Hay respuesta, sin ningún coche, y nada que conservar.
   | Loaded LapComparison
   deriving (Eq, Show)
 
@@ -100,13 +102,17 @@ data CState
 -- estaba mirando justo cuando se pide el siguiente. Aquí el estado __solo
 -- avanza__: una recarga fallida conserva lo mostrado, y 'Failed' queda para el
 -- único caso en que no hay nada que conservar — que no llegara nunca nada. Un @404@
--- es un fallo más, salvo sin nada que conservar: entonces es 'NotFound'.
+-- es un fallo más, salvo sin nada que conservar: entonces es 'NotFound'. Una respuesta sin
+-- ningún coche, igual: entonces es 'NoData'.
 --
 -- 'CState' no gana un constructor de \"recargando\": el estado de la
 -- __petición__ vive aparte, en 'Refresh', justamente para que no se mezcle con
 -- el de los __datos__. Meterlos en el mismo tipo obligaría a que cada
 -- combinación fuera un constructor.
 step :: Fetched LapComparison -> CState -> CState
+step (Got c)    prev | null (lcEntries c) = case prev of
+  Loaded _ -> prev
+  _        -> NoData
 step (Got c)    _          = Loaded c
 step _          (Loaded c) = Loaded c
 step Absent     _          = NotFound
@@ -133,10 +139,11 @@ data Refresh
   | LastFailed  -- ^ La recarga falló; se conserva lo anterior.
   deriving (Eq, Show)
 
--- | La respuesta traducida a estado de petición: un @404@ es un fallo más.
+-- | La respuesta traducida a estado de petición: un @404@ es un fallo más, y una sin
+-- ningún coche también.
 refreshOf :: Fetched LapComparison -> Refresh
-refreshOf (Got _) = Idle
-refreshOf _       = LastFailed
+refreshOf (Got c) | not (null (lcEntries c)) = Idle
+refreshOf _                                  = LastFailed
 
 -- | La fuente, la sesión y las filas del directo que se enseña, para 'liveCardStep';
 -- 'Nothing' mientras se espera el retraso o antes de la primera respuesta buena.
@@ -190,18 +197,18 @@ setException :: LapChoice -> (Int, LapChoice) -> [Maybe LapChoice] -> [Maybe Lap
 setException rule (i, c) excs =
   take i (excs ++ repeat Nothing) ++ [if c == rule then Nothing else Just c] ++ drop (i + 1) excs
 
--- | Los @drivers@ y los @laps@ que se piden a FastF1, con la regla, los coches elegidos y
--- la excepción de cada uno, lo último pedido y lo pintado. Los coches que suman los grupos
+-- | Los @drivers@ y los @laps@ que se piden a FastF1, con la sesión elegida, la regla, los
+-- coches elegidos y la excepción de cada uno, lo último pedido y lo pintado. Los coches que suman los grupos
 -- llevan la regla. Con la misma vuelta en todos, los @drivers@ son los pedidos y va una sola,
 -- o ninguna si es la más rápida; si no, una por coche, de los pedidos o de los pintados.
-lapsAsked :: LapChoice -> [Text] -> [Maybe LapChoice] -> Maybe Text -> Maybe Text -> (Maybe Text, Maybe Text)
-lapsAsked rule cars excs asked shown
+lapsAsked :: Maybe SessionKey -> LapChoice -> [Text] -> [Maybe LapChoice] -> Maybe Text -> Maybe Text -> (Maybe Text, Maybe Text)
+lapsAsked session rule cars excs asked shown
   | any (/= ruled) picks = (drivers, Just (T.intercalate "," (map lapChoiceKey picks)))
   | ruled == FastestLap  = (asked, Nothing)
   | otherwise            = (asked, Just (lapChoiceKey ruled))
   where
     drivers   = asked <|> shown
-    lapOf     = lapFor archiveLapChoices rule
+    lapOf     = lapFor (archiveLapChoices session) rule
     ruled     = lapOf Nothing
     picks     = maybe [] (map pickOf . T.splitOn ",") drivers
     pickOf c  = lapOf (join (lookup c (zip cars excs)))
@@ -276,9 +283,8 @@ positionOf indexed car =
 -- los dos casos en que mover el selector sería mentir: todavía no hay
 -- comparación, o el coche del que habla __no está en la parrilla__.
 --
--- El segundo caso no es hipotético: con el microservicio apagado la comparación
--- es el dummy (@16@ y @1@) y la parrilla puede ser la real de otra sesión
--- cacheada. Que el selector se quede donde estaba y el @#n@ de 'lapLabel'
+-- El segundo caso no es hipotético: la comparación y la parrilla llegan por separado, y
+-- una puede ser la guardada y la otra no. Que el selector se quede donde estaba y el @#n@ de 'lapLabel'
 -- discrepe es justo la señal de que lo pintado no es lo pedido.
 positionFor
   :: (LapComparison -> Maybe Text)
@@ -363,11 +369,9 @@ frontPair b front c =
     cvs = curvesOf b front c
 
 -- | Lo que se pinta de la petición de la vuelta de unos pilotos, por siglas, en la sesión de
--- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla o si lo que
--- llega es el ejemplo, que no es de esa sesión.
+-- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla.
 groupLaps :: SessionKey -> [Text] -> Fetched (Sourced LapComparison) -> [(SessionKey, ComparisonEntry)]
-groupLaps k codes (Got s)
-  | srcOrigin s /= Just Sample = [(k, e) | e <- lcEntries (srcValue s), ceDriver e `elem` codes]
+groupLaps k codes (Got s) = [(k, e) | e <- lcEntries (srcValue s), ceDriver e `elem` codes]
 groupLaps _ _ _ = []
 
 -- | Una fila de la comparación tal como se enseña: la clave con la que se lleva al frente

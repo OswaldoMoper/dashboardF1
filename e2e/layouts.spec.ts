@@ -1134,7 +1134,7 @@ test.describe('Lap Comparison y la cuenta de F1TV', () => {
   };
 
   // La tarjeta con la cuenta, la procedencia de la comparación y la comparación que se le dan.
-  async function card(page: Page, account: object, origin: Record<string, string>, body: object = comparison): Promise<Locator> {
+  async function card(page: Page, account: object, origin: Record<string, string>, body: { lcEntries: object[] } = comparison): Promise<Locator> {
     await openDashboard(page);
     await page.route('**/api/f1tv', (route) => route.fulfill({ json: account }));
     await page.route(
@@ -1143,15 +1143,18 @@ test.describe('Lap Comparison y la cuenta de F1TV', () => {
     );
     await page.goto('/?retraso=0');
     const c = page.locator('.canvas__layer:not(.canvas__layer--hidden) .widget--comparison');
-    await expect(c.locator('.comparison__lap').first()).toBeVisible();
+    await expect(c.locator(body.lcEntries.length > 0 ? '.comparison__lap' : '.status--empty').first()).toBeVisible();
     return c;
   }
 
-  test('caducada y con el ejemplo: el aviso encima de la gráfica, con el comando y sin la línea del pie', async ({ page }) => {
-    const c = await card(page, { state: 'expired', until }, { 'X-Data-Origin': 'sample' });
-    const notice = c.locator('.comparison__canvas .comparison__notice');
-    await expect(notice).toContainText(
-      'La cuenta de F1TV caducó el sáb 7 a las 17:06: las sesiones acabadas salen de ejemplo.');
+  test('caducada y sin datos: «Sin datos de esta sesión todavía», sin coches ni gráfica, y el aviso con el comando', async ({ page }) => {
+    const c = await card(page, { state: 'expired', until }, { 'X-Data-Origin': 'empty' }, { ...comparison, lcEntries: [] });
+    await expect(c.locator('.status--empty')).toHaveText('Sin datos de esta sesión todavía');
+    await expect(c.locator('.comparison__lap')).toHaveCount(0);
+    await expect(c.locator('.comparison__canvas')).toHaveCount(0);
+    await expect(c.locator('.comparison__legend')).toBeHidden();
+    const notice = c.locator('.comparison__notice');
+    await expect(notice).toContainText('La cuenta de F1TV caducó el sáb 7 a las 17:06.');
     await expect(notice.locator('code')).toHaveText(['dashboardF1-f1tv']);
     await expect(notice).not.toContainText('reinicia');
     await expect(notice.getByRole('button', { name: 'Copiar' })).toBeVisible();
@@ -1322,6 +1325,29 @@ test.describe('Lap Comparison con 3 a 5 pilotos', () => {
     await c.locator('select.car-selector__add').selectOption('3');
     await expect(times).toHaveText(['1:39.999', '1:36.282', '1:39.999']);
     expect(asked).toEqual(['last', 'last,fastest', 'last,fastest,last']);
+  });
+
+  test('en una clasificación, «Q2» de quien no rodó en ella: «sin vuelta en Q2», y contra él no hay gráfica', async ({ page }) => {
+    const { c } = await card(page);
+    const asked: (string | null)[] = [];
+    await page.route((url) => url.pathname === '/api/live', (route) => route.fulfill({ json: feedP3 }));
+    await page.route((url) => url.pathname === '/api/comparison', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const drivers = (query.get('drivers') ?? '16,1').split(',');
+      asked.push(query.get('laps'));
+      return route.fulfill({ json: {
+        lcEntries: drivers.map((d) => (query.get('laps') === 'part-2' && d === '16'
+          ? { ...cars[d], ceLap: '', cePart: 'Q2', ceSectors: null } : cars[d])),
+        lcSamples: 0, lcNotice: '',
+      } });
+    });
+    await page.goto('/?retraso=0&sesion=2026-21-Q');
+    const buttons = c.locator('.comparison__rule-seg button');
+    await expect(buttons).toHaveText(['más rápida', 'última', 'Q1', 'Q2', 'Q3']);
+    await buttons.nth(3).click();
+    await expect(c.locator('.comparison__lap .comparison__time')).toHaveText(['sin vuelta en Q2', '1:36.282']);
+    await expect(c.locator('.status--empty:visible')).toHaveText('LEC: sin vuelta en Q2. Elige otra referencia.');
+    expect(asked.at(-1)).toBe('part-2');
   });
 
   test('los pilotos del grupo entran detrás, tenues y «del grupo», y el que no cabe se avisa al final', async ({ page }) => {

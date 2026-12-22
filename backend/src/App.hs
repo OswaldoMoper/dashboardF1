@@ -166,8 +166,7 @@ data Env = Env
     --
     -- Va con clave y no en una caja única porque el endpoint acepta parámetros: una
     -- caja única serviría la última respuesta buena de unos coches a quien pidió
-    -- otros (2026-08-01). Con clave, una combinación nunca pedida degrada al dummy,
-    -- que es honesto. Es también la única caja
+    -- otros (2026-08-01). Con clave, una combinación nunca pedida sale vacía. Es también la única caja
     -- cuyo valor no es una lista — 'LapComparison' es un objeto, y de ahí que el
     -- criterio de fallo del 'Handler.Comparison.Context' sea «ningún coche con
     -- sectores» y no \"lista vacía\".

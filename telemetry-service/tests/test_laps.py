@@ -57,7 +57,7 @@ def test_los_bordes_de_la_regla(main, vueltas, esperada):
 def pedir(main, monkeypatch):
     """``main.comparison`` sin trazas sobre dos coches con las mismas tres vueltas, en
     desorden: la 1, la más rápida; la 2, la última lanzada; la 3, la entrada a boxes. Da
-    el tiempo de cada coche."""
+    el tiempo de cada coche, o con ``campo`` otro de sus campos."""
     filas = [
         {
             "DriverNumber": coche,
@@ -80,8 +80,10 @@ def pedir(main, monkeypatch):
     monkeypatch.setattr(main, "_driver_label", lambda _s, n: n)
     monkeypatch.setattr(main, "_session_cut", lambda _: None)
 
-    def tiempos(**laps):
-        return [e["ceLap"] for e in main.comparison("2026-17-Q", "1,16", **laps)["lcEntries"]]
+    def tiempos(campo="ceLap", **laps):
+        return [e[campo] for e in main.comparison("2026-17-Q", "1,16", **laps)["lcEntries"]]
+
+    tiempos.sesion = sesion
 
     return tiempos
 
@@ -92,7 +94,64 @@ def test_cada_coche_lleva_la_vuelta_que_se_pide(pedir):
     assert pedir(laps="fastest,last") == ["1:30.000", "1:31.000"]
 
 
-@pytest.mark.parametrize("laps", ["", "q2", "last,last,last", "last,"])
+@pytest.fixture
+def pedir_q(pedir, monkeypatch):
+    """Lo mismo en una clasificación: el 1 tiene tres vueltas en la Q2, la más rápida
+    anulada; el 16, ninguna. La Q3 no se corrió."""
+    q1 = pedir.sesion.laps.assign(Deleted=False)
+    q2 = q1[q1["DriverNumber"] == "1"].copy()
+    q2["IsPersonalBest"] = q2["LapNumber"] == 2
+    q2["Deleted"] = q2["LapNumber"] == 1
+    q2["LapNumber"] += 10
+    pedir.sesion.laps = Laps(pd.concat([q1, q2], ignore_index=True))
+    pedir.sesion.name = "Qualifying"
+    monkeypatch.setattr(Laps, "split_qualifying_sessions", lambda _: [q1, q2, None])
+    return pedir
+
+
+def test_la_mas_rapida_de_una_parte_sin_las_anuladas(pedir_q):
+    assert pedir_q(laps="part-1") == ["1:30.000", "1:30.000"]
+    assert pedir_q(laps="part-2") == ["1:31.000", ""]
+    assert pedir_q(laps="fastest,part-2") == ["1:30.000", ""]
+
+
+def test_sin_vuelta_en_la_parte_la_nombra_y_va_sin_sectores(pedir_q):
+    assert pedir_q("cePart", laps="part-2") == ["Q2", "Q2"]
+    assert pedir_q("ceSectors", laps="part-2") == [[30.0, 30.0, 31.0], None]
+    assert pedir_q("cePart", laps="part-3") == ["Q3", "Q3"]
+    pedir_q.sesion.name = "Sprint Qualifying"
+    assert pedir_q("cePart", laps="part-2") == ["SQ2", "SQ2"]
+
+
+def test_con_vuelta_y_sin_un_sector_en_la_parte_no_la_nombra(pedir_q):
+    pedir_q.sesion.laps.split_qualifying_sessions()[1]["Sector1Time"] = pd.NaT
+    pedir_q.sesion.laps.loc[pedir_q.sesion.laps["LapNumber"] > 10, "Sector1Time"] = pd.NaT
+    assert pedir_q(laps="part-2") == ["", ""]
+    assert pedir_q("ceSectors", laps="part-2") == [None, None]
+    assert pedir_q("cePart", laps="part-2") == [None, "Q2"]
+
+
+def test_repetir_en_la_parte_el_tiempo_de_una_marcada_anterior_vale(main):
+    # (segundos, mejor personal, anulada, de la parte)
+    primera = (78.083, True, False, False)
+    lenta = (79.0, False, False, True)
+    assert main.best_of_part([primera, lenta, (78.083, False, False, True)]) == 2
+    assert main.best_of_part([primera, (78.083, False, True, True)]) is None
+
+
+def test_sin_marcar_y_con_otro_tiempo_no_vale(main):
+    primera = (78.083, True, False, False)
+    assert main.best_of_part([primera, (78.0, False, False, True)]) is None
+    assert main.best_of_part([(78.083, False, False, True), primera]) is None
+    assert main.best_of_part([primera, (None, False, False, True)]) is None
+
+
+def test_fuera_de_una_clasificacion_una_parte_no_tiene_vuelta_ni_nombre(pedir):
+    assert pedir(laps="part-2") == ["", ""]
+    assert pedir("cePart", laps="part-2") == [None, None]
+
+
+@pytest.mark.parametrize("laps", ["", "q2", "part-0", "part-4", "last,last,last", "last,"])
 def test_otra_vuelta_u_otra_cantidad_es_un_400(pedir, laps):
     with pytest.raises(HTTPException) as fallo:
         pedir(laps=laps)

@@ -146,7 +146,7 @@ comparable = any (isJust . ceSectors) . lcEntries
 -- | El peldaño de la escalera de la comparación: el de 'Handler.FastF1.Helper.fastf1Step'
 -- con 'comparable', salvo que lo traído tenga coches y ninguno con vuelta. Eso se sirve
 -- tal cual, fresco y sin guardarlo, para que la página diga «sin vuelta» de cada uno en
--- vez de enseñar lo guardado o el ejemplo como si fueran de esos coches.
+-- vez de enseñar lo guardado como si fuera de esos coches.
 comparisonStep
   :: Ord k
   => UTCTime
@@ -169,9 +169,8 @@ defaultSession = "latest"
 
 -- | Coches que se comparan cuando @\/api\/comparison@ no recibe @?drivers=@:
 -- __números de coche__, no acrónimos, porque es lo que acepta el microservicio
--- (2026-08-01), y __la referencia primero__: @16@ (LEC) contra @1@ (NOR). Son los
--- dos de 'Handler.Comparison.Context.dummy', en el mismo orden, para que la
--- respuesta sin parámetros y el respaldo hablen de los mismos coches.
+-- (2026-08-01), y __la referencia primero__: @16@ (LEC) contra @1@ (NOR). Los dos
+-- están en 'Handler.Drivers.Context.dummy'.
 defaultDrivers :: Text
 defaultDrivers = "16,1"
 

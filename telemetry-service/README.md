@@ -59,7 +59,7 @@ Nota operativa: las sesiones cargadas se memorizan en proceso, así que **`lates
 - **`session_key`**: como arriba.
 - **`drivers`**: **de 1 a 5** números de coche, **la referencia primero**. Obligatorio. `all` o más de cinco son **`400`**.
 - **`samples`**: muestras por coche de la traza, **0** (sin traza, por defecto) o **de 60 a 250 de 5 en 5**; lo demás es **`400`**. El backend ajusta antes lo que pide el usuario (`Handler.Comparison.Helper.adjustSamples`).
-- **`laps`**: la vuelta de cada coche, `fastest` (la más rápida, por defecto) o `last` (la última lanzada: con tiempo y tres sectores, sin empezar ni acabar en boxes y dentro del 107 % de la mejor del coche). Una para todos o una por coche, en el orden de `drivers`; lo demás es **`400`**. Es **la misma** vuelta para los sectores, las fronteras y la traza.
+- **`laps`**: la vuelta de cada coche, `fastest` (la más rápida, por defecto), `last` (la última lanzada: con tiempo y tres sectores, sin empezar ni acabar en boxes y dentro del 107 % de la mejor del coche) o `part-1`, `part-2` y `part-3` (la más rápida de esa parte de la clasificación, sin las anuladas). Una para todos o una por coche, en el orden de `drivers`; lo demás es **`400`**. Es **la misma** vuelta para los sectores, las fronteras y la traza.
 
 Devuelve **un objeto** (no un arreglo) con las claves de `Common.Types.LapComparison`:
 
@@ -77,8 +77,8 @@ curl 'localhost:8000/fastf1/comparison/latest?drivers=16,1'
 
 - **La Δ no viaja**: la calcula `common` desde `ceSectors` (`Common.Comparison.deltasAgainst`), contra la referencia o contra el más rápido. Los sectores son **exactos** porque FastF1 los **publica** en vez de integrarlos (2026-08-11): un delta a lo largo de la vuelta exige un eje que diga «el mismo punto de la pista» en todos los coches, y FastF1 no publica ninguno.
 - **Con `samples` > 0**, cada coche lleva **`ceFrontiers`** —dónde cruzó S1 y S2, en metros, calculado con la vuelta completa— y **`ceTrace`**: `samples` muestras (`ctTime`, `ctDistance`, `ctSpeed`, `ctThrottle` de 0 a 1, `ctBrake` 0 o 1) repartidas por posición, con la primera y la última. Con 0 no se toca la telemetría.
-- **`cePart`**: `Q1`, `Q2` o `Q3` en una clasificación (`split_qualifying_sessions`); `null` en lo demás.
-- **Un coche sin vuelta no es un error**: sale con `ceSectors: null`, `ceLap: ""` y sin fronteras ni traza. Degradar es del backend: `Handler.Comparison.Context` cae a su cache o al dummy solo si **ninguno** tiene vuelta.
+- **`cePart`**: `Q1`, `Q2` o `Q3` en una clasificación (`split_qualifying_sessions`), con `SQ` en la Sprint; `null` en lo demás. Con `laps=part-2`, un coche sin ninguna vuelta que valga en esa parte lleva `cePart` con ella y `ceSectors` a `null`; si la tiene y le falta un sector, `cePart` y `ceSectors` van a `null`.
+- **Un coche sin vuelta no es un error**: sale con `ceSectors: null`, `ceLap: ""` y sin fronteras ni traza. Degradar es del backend: `Handler.Comparison.Context` sirve lo que llega con coches, tengan vuelta o no (sin guardar en su cache lo que no trae ninguna), y solo lo que no llega cae a lo guardado o a la comparación vacía.
 - **El servicio formatea los tiempos** (`M:SS.mmm`), y sanea con el criterio de `NaN` de arriba.
 - **Entra número de coche, sale acrónimo**: `ceCar` devuelve el número tal como entró, que es lo que permite al widget pedir **otra** comparación (2026-08-05).
 

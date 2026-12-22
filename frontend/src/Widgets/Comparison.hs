@@ -46,10 +46,8 @@
 --
 -- __Son dos peticiones con dos degradados independientes__ (parrilla y
 -- comparación), así que con el microservicio apagado el selector muestra los seis
--- coches del dummy de @Handler.Drivers.Context@ y el gráfico la comparación del
--- dummy de @Handler.Comparison.Context@. Que los dos hablen de coches
--- compatibles no es casualidad ni se comprueba aquí: lo fija un caso de
--- @backend-test@ (2026-08-06).
+-- coches del dummy de @Handler.Drivers.Context@ y, en lugar del gráfico, va
+-- 'Common.Comparison.noDataNotice'.
 module Widgets.Comparison where
 
 import           Client                        (fetchJson, fetchJsonSourcedWith,
@@ -93,9 +91,9 @@ import           Common.Comparison             (Axis, Baseline (..),
                                                 liveLapLines,
                                                 liveMissingReference,
                                                 markedRule, maxCars,
-                                                missingReference, noneHasLap,
-                                                pickReference, removeCar,
-                                                withGroups)
+                                                missingReference, noDataNotice,
+                                                noneHasLap, pickReference,
+                                                removeCar, withGroups)
 import           Common.ComparisonCard         (CardControl (..),
                                                 CardLayout (..),
                                                 ChartFirst (..), ChartMode,
@@ -287,7 +285,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
           offline   = isNothing <$> current liveData
           -- Se pide lo que elige el usuario y, cuando cambian los grupos, la parrilla o lo
           -- pintado, lo que falta para que lo pintado sea la tarjeta más sus grupos. Nunca
-          -- otra vez lo último pedido, que corta el bucle cuando la respuesta es el ejemplo,
+          -- otra vez lo último pedido, que corta el bucle cuando la respuesta trae otros coches,
           -- ni sin nada pintado: tras cambiar de sesión manda su petición.
           userAsk   = attachWithMaybe (\(gr, h) cs -> askFor (withGroups gr cs h)) ((,) <$> current grid <*> current groupPicks) userCars
           shownAsk  = (driversListParam . map ceCar . lcEntries =<<) . shownComparison <$> stFast
@@ -306,16 +304,16 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
             , tag ((,) <$> current session <*> current wanted) $
                 leftmost [pb, () <$ carsAsk, () <$ again, () <$ gate offline (updated lapsKey)]
             ]
-          lapsNow    = lapsAsked <$> rule <*> cars <*> excs <*> drivers <*> shownAsk
+          lapsNow    = lapsAsked <$> session <*> rule <*> cars <*> excs <*> drivers <*> shownAsk
           newSession = updated session
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
-          marked       = markedRule <$> shownSession <*> rule
-          picks        = lapPicks <$> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
+          marked       = markedRule <$> session <*> shownSession <*> rule
+          picks        = lapPicks <$> session <*> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       lapsKey     <- holdUniqDyn (snd <$> lapsNow)
-      buttons     <- holdUniqDyn (lapButtons <$> shownSession)
+      buttons     <- holdUniqDyn (lapButtons <$> session <*> shownSession)
       liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
       excs        <- foldDyn ($) [] $ leftmost
@@ -370,8 +368,9 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
     controlState :: MonadWidget t m => Maybe [LiveEntry] -> [LapPick] -> [Item] -> CState -> m (Event t (Int, LapChoice))
     controlState les ps items (Loaded _) = lapHeader les ps items
     controlState _ _ _ _                 = pure never
-    got (Got x) = Just x
-    got _       = Nothing
+    -- Una respuesta sin coches no cambia lo que se ve, y su procedencia tampoco.
+    got (Got x) | not (null (lcEntries (srcValue x))) = Just x
+    got _                                              = Nothing
 
 -- | La vuelta de los pilotos de cada sesión que suman los grupos, una petición por sesión y
 -- por siglas ('Common.Comparison.addedLaps'), en cuanto se monta; da las que llegan
@@ -939,7 +938,7 @@ modeSelect start fits shown = do
 
 -- | Cada coche con su tiempo de vuelta, uno por fila y la referencia primero
 -- (2026-11-21 (ad)). El tiempo llega ya formateado (@M:SS.mmm@) por el microservicio,
--- y un coche sin vuelta dice «sin vuelta» ('Common.Comparison.lapShown'). En directo,
+-- y un coche sin vuelta lo dice ('Common.Comparison.lapShown'). En directo,
 -- el texto de cada coche es el suyo ('Common.Comparison.liveLapLines'). Tras el
 -- tiempo, el desplegable corto de su vuelta ('Common.Comparison.LapPick'); devuelve la
 -- que se elige en cada uno, por su posición (0, la referencia). Entre los dos primeros
@@ -962,9 +961,7 @@ lapHeader les ps items = divClass "comparison__header" $ do
 --
 -- El número de coche no es decoración: es lo que confirma el viaje de vuelta. El
 -- widget pide números y recibe acrónimos, así que sin el @#n@ no hay forma de ver
--- que lo que volvió corresponde a lo que se pidió — y en el caso del respaldo, de
--- ver que __no__ corresponde: el dummy siempre habla de @16@ y @1@, así que pedir
--- @44@ y leer @#16@ es exactamente la señal de que el microservicio no contestó.
+-- que lo que volvió corresponde a lo que se pidió.
 --
 -- El tiempo va en una línea y, si hay, la nota debajo, más pequeña; después, si lo
 -- hay, el desplegable corto de su vuelta. El primer argumento la pinta tenue: lo que añade
@@ -1025,6 +1022,8 @@ plotView _ instead _ _ _ _ _ _ _ Failed =
   never <$ instead False (elClass "p" "status status--error" (text "Error al cargar /api/comparison"))
 plotView _ instead _ _ _ _ _ _ _ NotFound =
   never <$ instead False (elClass "p" "status status--empty" (text notFoundNotice))
+plotView _ instead _ _ _ _ _ _ _ NoData =
+  never <$ instead False (elClass "p" "status status--empty" (text noDataNotice))
 plotView overlay instead rm l axis v les laps b (Loaded c)
   | Just note <- maybe (missingReference (vBase v) c) (liveMissingReference (vBase v)) les =
       never <$ instead (noneHasLap c) (elClass "p" "status status--empty" (text note))
@@ -1052,7 +1051,7 @@ plotView overlay instead rm l axis v les laps b (Loaded c)
 -- Se pintan en el orden de 'Common.Comparison.curvesOf': los tenues ('faintCurve'), la
 -- base y encima el del frente, estos dos enteros con la pareja de su piloto y la mezcla
 -- @b@ ('inkedCurve'), al 'traceOpacity'. Quien no está en la tabla, con su color de
--- siempre: roja la base, blancos los demás. Un coche sin traza —sin vuelta, o el dummy— no
+-- siempre: roja la base, blancos los demás. Un coche sin traza no
 -- se pinta, y sin ninguna quedan los canales vacíos.
 --
 -- El lienzo va en trozos ('Common.Traces.traceLayout'): cada fila es un @\<svg\>@ que

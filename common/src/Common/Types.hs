@@ -998,7 +998,7 @@ data ComparisonEntry = MkComparisonEntry
   { ceCar       :: Text                           -- ^ Número de coche (p. ej. @"16"@).
   , ceDriver    :: Text                           -- ^ Acrónimo (p. ej. @"LEC"@).
   , ceLap       :: Text                           -- ^ Tiempo de vuelta ya formateado, o vacío.
-  , cePart      :: Maybe Text                     -- ^ @"Q1"@, @"Q2"@ o @"Q3"@ en una clasificación.
+  , cePart      :: Maybe Text                     -- ^ @"Q1"@, @"Q2"@ o @"Q3"@ en una clasificación (@"SQ1"@… en la Sprint); sin vuelta en la parte que se pidió, esa parte.
   , ceSectors   :: Maybe (Double, Double, Double) -- ^ Los tres sectores publicados, en segundos.
   , ceFrontiers :: Maybe (Double, Double)         -- ^ Dónde cruzó S1 y S2, en metros; solo con trazas.
   , ceTrace     :: [TracePoint]                   -- ^ 'lcSamples' muestras repartidas por posición.

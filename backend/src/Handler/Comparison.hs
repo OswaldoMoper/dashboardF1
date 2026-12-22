@@ -1,9 +1,8 @@
 -- | Área comparación de vueltas — capa de interfaz (BUSINESS).
 --
 -- Expone @GET \/api\/comparison@ y delega en 'Handler.Comparison.Context', que
--- orquesta el caso de uso: fetch al microservicio FastF1, cache STM con clave y
--- respaldo al dummy. El dummy que vivía aquí desde la Fase 1 se mudó al
--- 'Handler.Comparison.Context', como en las otras cuatro áreas.
+-- orquesta el caso de uso: fetch al microservicio FastF1, cache STM con clave y,
+-- sin nada que servir, la comparación vacía.
 module Handler.Comparison where
 
 import           App                        (Env)

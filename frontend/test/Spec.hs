@@ -341,6 +341,14 @@ comparisonSpec = describe "Widgets.Comparison.Helper" $ do
       C.step Absent C.Loading `shouldBe` C.NotFound
       C.step Absent C.Failed `shouldBe` C.NotFound
 
+    it "una respuesta sin coches es NoData, salvo con una comparación en pantalla, que se conserva" $ do
+      let empty = (comparisonN 0) {lcEntries = []}
+      map (C.step (Got empty)) [C.Loading, C.Failed, C.NotFound, C.NoData] `shouldBe` replicate 4 C.NoData
+      C.step (Got empty) (C.Loaded (comparisonN 1)) `shouldBe` C.Loaded (comparisonN 1)
+      C.step (Got (comparisonN 2)) C.NoData `shouldBe` C.Loaded (comparisonN 2)
+      C.shownComparison C.NoData `shouldBe` Nothing
+      map C.refreshOf [Got empty, Got (comparisonN 1)] `shouldBe` [C.LastFailed, C.Idle]
+
     it "tras cualquier serie de respuestas se enseña la última buena" $
       property stepsFrom
 
@@ -399,13 +407,12 @@ canvasSpec = do
       formula (C.frontPair AgainstReference (Just "RUS") (comparisonN 0)) `shouldBe` Nothing
 
   describe "groupLaps" $
-    it "las vueltas de los pilotos pedidos, en su orden; nada del ejemplo ni de un fallo" $ do
+    it "las vueltas de los pilotos pedidos, en su orden; nada de un fallo" $ do
       let p3 = SessionKey 2026 21 Practice3
           e d = MkComparisonEntry d d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           got o = Got (Sourced o Nothing Nothing ((comparisonN 0) {lcEntries = [e "LEC", e "NOR"]}))
       C.groupLaps p3 ["LEC"] (got (Just Fresh)) `shouldBe` [(p3, e "LEC")]
       C.groupLaps p3 ["LEC", "NOR"] (got Nothing) `shouldBe` [(p3, e "LEC"), (p3, e "NOR")]
-      C.groupLaps p3 ["LEC"] (got (Just Sample)) `shouldBe` []
       C.groupLaps p3 ["LEC"] NotFetched `shouldBe` []
 
   describe "addedSource" $
@@ -505,7 +512,7 @@ canvasSpec = do
       [ isJust (C.canvasDrawn (view t AgainstFastest) (C.Loaded refNoLap)) | t <- traced ] `shouldSatisfy` and
 
     it "sin comparación, nunca" $
-      [ C.canvasDrawn (view t b) s | t <- chartTypesInOrder, b <- [AgainstReference, AgainstFastest], s <- [C.Loading, C.Failed, C.NotFound] ]
+      [ C.canvasDrawn (view t b) s | t <- chartTypesInOrder, b <- [AgainstReference, AgainstFastest], s <- [C.Loading, C.Failed, C.NotFound, C.NoData] ]
         `shouldSatisfy` all (== Nothing)
 
 -- | La parrilla de los selectores: por posición, en el orden en que llega.
@@ -629,23 +636,26 @@ cardSpec = do
 
   describe "lapsAsked" $ do
     it "con la misma vuelta en todos, los coches pedidos y una sola; la más rápida no se dice" $ do
-      C.lapsAsked FastestLap ["16", "1"] [] Nothing (Just "16,1") `shouldBe` (Nothing, Nothing)
-      C.lapsAsked LastLap ["16", "1"] [Nothing, Nothing] Nothing (Just "16,1") `shouldBe` (Nothing, Just "last")
-      C.lapsAsked LastLap ["16", "1"] [] (Just "16,1,3") Nothing `shouldBe` (Just "16,1,3", Just "last")
+      C.lapsAsked Nothing FastestLap ["16", "1"] [] Nothing (Just "16,1") `shouldBe` (Nothing, Nothing)
+      C.lapsAsked Nothing LastLap ["16", "1"] [Nothing, Nothing] Nothing (Just "16,1") `shouldBe` (Nothing, Just "last")
+      C.lapsAsked Nothing LastLap ["16", "1"] [] (Just "16,1,3") Nothing `shouldBe` (Just "16,1,3", Just "last")
 
     it "con una excepción, una por coche: la de cada uno por su número y los de los grupos, la regla" $ do
-      C.lapsAsked FastestLap ["16", "1"] [Nothing, Just LastLap] (Just "16,1,3") Nothing
+      C.lapsAsked Nothing FastestLap ["16", "1"] [Nothing, Just LastLap] (Just "16,1,3") Nothing
         `shouldBe` (Just "16,1,3", Just "fastest,last,fastest")
-      C.lapsAsked LastLap ["16", "1"] [Just FastestLap] (Just "1,16") Nothing
+      C.lapsAsked Nothing LastLap ["16", "1"] [Just FastestLap] (Just "1,16") Nothing
         `shouldBe` (Just "1,16", Just "last,fastest")
 
     it "sin coches pedidos, la excepción nombra los pintados" $
-      C.lapsAsked FastestLap ["16", "1"] [Just LastLap] Nothing (Just "16,1")
+      C.lapsAsked Nothing FastestLap ["16", "1"] [Just LastLap] Nothing (Just "16,1")
         `shouldBe` (Just "16,1", Just "last,fastest")
 
-    it "una parte de la clasificación no está con FastF1: la más rápida, o la regla si es la excepción" $ do
-      C.lapsAsked (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Nothing)
-      C.lapsAsked LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "last")
+    it "una parte, solo en una clasificación: en otra, la más rápida, o la regla si es la excepción" $ do
+      C.lapsAsked Nothing (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Nothing)
+      C.lapsAsked Nothing LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "last")
+      let quali = Just (SessionKey 2026 21 Qualifying)
+      C.lapsAsked quali (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Just "part-2")
+      C.lapsAsked quali LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "part-2,last")
 
   describe "shownState" $ do
     it "con la comparación del directo, esa, sin muestras ni avisos" $
@@ -1126,10 +1136,10 @@ liveSpec = describe "Widgets.Live.Helper" $ do
       , liveAside chosen (liveWith baseSession)
       ] `shouldBe` replicate 5 Nothing
 
--- | Comparaciones distintas entre sí, por el número de muestras.
+-- | Comparaciones de un coche distintas entre sí, por el número de muestras.
 comparisonN :: Int -> LapComparison
 comparisonN n =
-  MkLapComparison {lcEntries = [], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+  MkLapComparison {lcEntries = [MkComparisonEntry "16" "LEC" "1:35.000" Nothing (Just (27, 32, 36)) Nothing []], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
 
 -- | Lo que 'C.step' tiene que dejar tras la serie: la última buena; 'C.Failed' si hubo
 -- respuestas y ninguna buena; 'C.Loading' si no hubo ninguna.
