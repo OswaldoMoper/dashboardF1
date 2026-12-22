@@ -1291,6 +1291,39 @@ test.describe('Lap Comparison con 3 a 5 pilotos', () => {
     await expect(c.locator('select.car-selector__add')).toHaveCount(0);
   });
 
+  test('«última» pide la última lanzada de todos, y el desplegable de un piloto, solo la suya', async ({ page }) => {
+    const { c } = await card(page);
+    const asked: (string | null)[] = [];
+    await page.route((url) => url.pathname === '/api/comparison', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const drivers = (query.get('drivers') ?? '16,1').split(',');
+      const laps = (query.get('laps') ?? 'fastest').split(',');
+      asked.push(query.get('laps'));
+      return route.fulfill({ json: {
+        lcEntries: drivers.map((d, i) => ((laps[i] ?? laps[0]) === 'last' ? { ...cars[d], ceLap: '1:39.999' } : cars[d])),
+        lcSamples: 0, lcNotice: '',
+      } });
+    });
+    const times = c.locator('.comparison__lap .comparison__time');
+    const picks = c.locator('select.comparison__pick');
+    const last = c.locator('.comparison__rule-seg button', { hasText: 'última' });
+    await expect(last).toBeEnabled();
+    await expect(last).toHaveAttribute('title', 'la última vuelta lanzada');
+
+    await last.click();
+    await expect(times).toHaveText(['1:39.999', '1:39.999']);
+    await expect(last).toHaveClass(/comparison__rule-btn--on/);
+    await expect(picks.nth(0)).toHaveValue('last');
+
+    await picks.nth(1).selectOption('fastest');
+    await expect(times).toHaveText(['1:39.999', '1:36.282']);
+    await expect(c.locator('.comparison__pick--differs')).toHaveCount(1);
+
+    await c.locator('select.car-selector__add').selectOption('3');
+    await expect(times).toHaveText(['1:39.999', '1:36.282', '1:39.999']);
+    expect(asked).toEqual(['last', 'last,fastest', 'last,fastest,last']);
+  });
+
   test('los pilotos del grupo entran detrás, tenues y «del grupo», y el que no cabe se avisa al final', async ({ page }) => {
     const seeded = JSON.stringify({
       savedCards: [

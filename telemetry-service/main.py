@@ -701,6 +701,67 @@ def _fastest_lap(session: Any, number: str) -> Any:
     return lap
 
 
+# Hasta cuánto de la mejor vuelta del coche cuenta una vuelta como lanzada.
+_FLYING_LIMIT = 1.07
+
+
+def last_flying(laps: List[Tuple[Optional[float], bool, bool]]) -> Optional[int]:
+    """La posición de la última vuelta lanzada entre las de un coche, en su orden, o
+    ``None`` si no hay ninguna.
+
+    Cada vuelta es ``(segundos, si tiene los tres sectores, si empieza o acaba en
+    boxes)``. Lanzada es la que tiene tiempo y tres sectores, no pasa por boxes y queda
+    dentro del 107 % de la mejor de todas las del coche, esas incluidas.
+    """
+    times = [time for time, _, _ in laps if time is not None]
+    if not times:
+        return None
+    limit = min(times) * _FLYING_LIMIT
+    for i in range(len(laps) - 1, -1, -1):
+        time, sectors, pits = laps[i]
+        if time is not None and sectors and not pits and time <= limit:
+            return i
+    return None
+
+
+def _last_lap_flying(session: Any, number: str) -> Any:
+    """La última vuelta lanzada de un coche (``last_flying``), o ``None`` si no tiene."""
+    try:
+        laps = session.laps.pick_drivers([number]).sort_values("LapNumber")
+        found = last_flying(
+            [
+                (
+                    _seconds(row["LapTime"]),
+                    _lap_sectors(row) is not None,
+                    _seconds(row["PitInTime"]) is not None
+                    or _seconds(row["PitOutTime"]) is not None,
+                )
+                for _, row in laps.iterrows()
+            ]
+        )
+    except Exception:
+        return None
+    return None if found is None else laps.iloc[found]
+
+
+# Las vueltas que se piden con ``laps`` y cómo se busca cada una.
+_LAP_PICKS = {"fastest": _fastest_lap, "last": _last_lap_flying}
+
+
+def _resolve_laps(spec: str, cars: int) -> List[str]:
+    """La vuelta de cada coche: una para todos o una por coche, en su orden. Un nombre
+    que no está en ``_LAP_PICKS`` u otra cantidad es un **400**."""
+    picks = spec.split(",")
+    if len(picks) == 1:
+        picks = picks * cars
+    if len(picks) != cars or any(p not in _LAP_PICKS for p in picks):
+        raise HTTPException(
+            status_code=400,
+            detail="laps debe ser 'fastest' o 'last', una para todos o una por coche",
+        )
+    return picks
+
+
 def _lap_sectors(lap: Any) -> Optional[Tuple[str, List[float]]]:
     """``(tiempo de vuelta, [s1, s2, s3])`` de una vuelta.
 
@@ -813,9 +874,9 @@ def _part_of(parts: List[Any], lap: Any) -> Optional[str]:
 
 
 def _comparison_entry(
-    session: Any, number: str, samples: int, parts: List[Any]
+    session: Any, number: str, samples: int, parts: List[Any], pick: str
 ) -> Dict[str, Any]:
-    """Un coche de la comparación. Sin vuelta comparable sale con ``ceSectors`` a
+    """Un coche de la comparación, con su vuelta ``pick`` (``_LAP_PICKS``). Sin vuelta comparable sale con ``ceSectors`` a
     ``null``, ``ceLap`` vacío y sin fronteras ni traza: decidir qué hacer con eso es
     del backend y de la página."""
     entry: Dict[str, Any] = {
@@ -827,7 +888,7 @@ def _comparison_entry(
         "ceFrontiers": None,
         "ceTrace": [],
     }
-    lap = _fastest_lap(session, number)
+    lap = _LAP_PICKS[pick](session, number)
     if lap is None:
         return entry
     timed = _lap_sectors(lap)
@@ -843,9 +904,13 @@ def _comparison_entry(
 
 
 @app.get("/fastf1/comparison/{session_key}")
-def comparison(session_key: str, drivers: str, samples: int = 0) -> Dict[str, Any]:
-    """La vuelta rápida de **1 a 5** coches, en el orden pedido: el primero es la
-    referencia.
+def comparison(
+    session_key: str, drivers: str, samples: int = 0, laps: str = "fastest"
+) -> Dict[str, Any]:
+    """Una vuelta de **1 a 5** coches, en el orden pedido: el primero es la referencia.
+
+    ``laps`` dice cuál: ``fastest``, la más rápida, o ``last``, la última lanzada
+    (``last_flying``); una para todos o una por coche, en el orden de ``drivers``.
 
     Devuelve **un objeto**: ``lcSamples`` y ``lcEntries``, un coche por número
     pedido. La Δ no viaja: la calcula ``common`` desde ``ceSectors``
@@ -880,10 +945,14 @@ def comparison(session_key: str, drivers: str, samples: int = 0) -> Dict[str, An
             status_code=400,
             detail="samples debe ser 0 o de 60 a 250 de 5 en 5",
         )
+    picks = _resolve_laps(laps, len(numbers))
     parts = _qualifying_parts(session)
     reply: Dict[str, Any] = {
         "lcSamples": samples,
-        "lcEntries": [_comparison_entry(session, n, samples, parts) for n in numbers],
+        "lcEntries": [
+            _comparison_entry(session, n, samples, parts, pick)
+            for n, pick in zip(numbers, picks)
+        ],
     }
     gap = _incomplete.get(id(session))
     if samples and gap is not None:

@@ -18,7 +18,7 @@ import           Servant                    (Handler)
 -- | La respuesta de @\/api\/comparison@: la comparación, más las tres cabeceras.
 type ComparisonResponse = WithProvenance LapComparison
 
--- | Los tres 'Maybe' vienen de los @QueryParam@ opcionales de 'Server.Api' y bajan
+-- | Los cuatro 'Maybe' vienen de los @QueryParam@ opcionales de 'Server.Api' y bajan
 -- sin interpretar: quien decide qué significa su ausencia es
 -- 'Handler.Comparison.Helper.resolveParams'.
 --
@@ -29,6 +29,6 @@ type ComparisonResponse = WithProvenance LapComparison
 -- conoce el contrato del microservicio es el @Context@ que lo llamó. Mismo reparto
 -- que ya existía con @resolveParams@.
 comparisonHandler
-  :: Env -> Maybe Text -> Maybe Text -> Maybe Int -> Handler ComparisonResponse
-comparisonHandler env session drivers samples =
-  withProvenance <$> (liftIO (Context.getComparison env session drivers samples) >>= serve)
+  :: Env -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Int -> Handler ComparisonResponse
+comparisonHandler env session drivers laps samples =
+  withProvenance <$> (liftIO (Context.getComparison env session drivers laps samples) >>= serve)

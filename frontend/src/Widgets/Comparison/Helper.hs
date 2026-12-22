@@ -17,7 +17,7 @@ module Widgets.Comparison.Helper
   , liveEntriesFor
   , keepExceptions
   , setException
-  , markedRule
+  , lapsAsked
   , shownState
   , shownGap
   , dueGap
@@ -54,8 +54,9 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         LapChoice (..), Layer (..),
                                         LiveCard (..), LiveEntry (..),
                                         Pair (..), WithGroups (..), addedCars,
-                                        axisValues, chartTypeTraces, curvesOf,
-                                        frontSeries, lapChoicesOffered, lapFor,
+                                        archiveLapChoices, axisValues,
+                                        chartTypeTraces, curvesOf, frontSeries,
+                                        lapChoiceKey, lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
                                         liveNoLapFor, maxCars, missingReference,
                                         noLapFor, pairWith)
@@ -71,7 +72,8 @@ import           Common.Types          (ComparisonEntry (..), DriverEntry (..),
                                         LapComparison (..), LiveTable (..),
                                         LiveTimingRow, SessionInfo,
                                         TelemetryGap (..))
-import           Control.Monad         (guard)
+import           Control.Applicative   ((<|>))
+import           Control.Monad         (guard, join)
 import           Data.List             (find)
 import           Data.Map              (Map)
 import qualified Data.Map              as Map
@@ -188,11 +190,21 @@ setException :: LapChoice -> (Int, LapChoice) -> [Maybe LapChoice] -> [Maybe Lap
 setException rule (i, c) excs =
   take i (excs ++ repeat Nothing) ++ [if c == rule then Nothing else Just c] ++ drop (i + 1) excs
 
--- | La regla marcada en la cabecera: con FastF1, la más rápida; en directo, la regla si
--- se ofrece ('Common.Comparison.lapFor').
-markedRule :: Maybe (Maybe SessionInfo) -> LapChoice -> LapChoice
-markedRule Nothing _     = FastestLap
-markedRule (Just s) rule = lapFor (lapChoicesOffered s) rule Nothing
+-- | Los @drivers@ y los @laps@ que se piden a FastF1, con la regla, los coches elegidos y
+-- la excepción de cada uno, lo último pedido y lo pintado. Los coches que suman los grupos
+-- llevan la regla. Con la misma vuelta en todos, los @drivers@ son los pedidos y va una sola,
+-- o ninguna si es la más rápida; si no, una por coche, de los pedidos o de los pintados.
+lapsAsked :: LapChoice -> [Text] -> [Maybe LapChoice] -> Maybe Text -> Maybe Text -> (Maybe Text, Maybe Text)
+lapsAsked rule cars excs asked shown
+  | any (/= ruled) picks = (drivers, Just (T.intercalate "," (map lapChoiceKey picks)))
+  | ruled == FastestLap  = (asked, Nothing)
+  | otherwise            = (asked, Just (lapChoiceKey ruled))
+  where
+    drivers   = asked <|> shown
+    lapOf     = lapFor archiveLapChoices rule
+    ruled     = lapOf Nothing
+    picks     = maybe [] (map pickOf . T.splitOn ",") drivers
+    pickOf c  = lapOf (join (lookup c (zip cars excs)))
 
 -- | Lo que se pinta: la comparación del directo si la hay, o lo último de FastF1.
 shownState :: Maybe [LiveEntry] -> CState -> CState

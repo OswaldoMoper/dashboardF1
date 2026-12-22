@@ -26,7 +26,7 @@ import qualified Handler.Comparison.Manager as Manager
 import           Outcome                    (Outcome (..), classify)
 import           Provenance                 (Provenanced (..))
 
--- | La comparación de la vuelta rápida de 1 a 5 coches, con su procedencia, por tres
+-- | La comparación de una vuelta de 1 a 5 coches, la más rápida o la última lanzada, con su procedencia, por tres
 -- ramas y en este orden:
 --
 -- * el fetch trae algún coche con vuelta ('comparable') → se guarda en la cache con
@@ -45,13 +45,14 @@ import           Provenance                 (Provenanced (..))
 -- Un parámetro escrito pero vacío se rechaza antes de salir a la red y sin tocar
 -- la cache.
 getComparison
-  :: Env -> Maybe Text -> Maybe Text -> Maybe Int -> IO (Outcome (Provenanced LapComparison))
-getComparison env session drivers samples =
-  case resolveParams session drivers samples of
+  :: Env -> Maybe Text -> Maybe Text -> Maybe Text -> Maybe Int
+  -> IO (Outcome (Provenanced LapComparison))
+getComparison env session drivers laps samples =
+  case resolveParams session drivers laps samples of
     Left rejection -> pure (Refused rejection)
-    Right (key@(sessionKey, driversKey, n), notice) -> do
+    Right (key@(sessionKey, driversKey, lapsKey, n), notice) -> do
       result <-
-        try (fetchLapComparison (envConfig env) sessionKey driversKey n)
+        try (fetchLapComparison (envConfig env) sessionKey driversKey lapsKey n)
           :: IO (Either SomeException LapComparison)
       case result of
         Left e | Just rejection <- classify e -> pure (Refused rejection)
@@ -69,9 +70,9 @@ getComparison env session drivers samples =
 -- del llamador solo por legibilidad: cualquier excepción que lance —servicio
 -- apagado, timeout, JSON con otra forma, o un @400@ porque @drivers@ no son de 1
 -- a 5 números de coche— la atrapa 'getComparison'.
-fetchLapComparison :: Config -> Text -> Text -> Int -> IO LapComparison
-fetchLapComparison cfg sessionKey driversKey n =
-  assembleComparison <$> Manager.fetchComparison cfg sessionKey driversKey n
+fetchLapComparison :: Config -> Text -> Text -> Text -> Int -> IO LapComparison
+fetchLapComparison cfg sessionKey driversKey lapsKey n =
+  assembleComparison <$> Manager.fetchComparison cfg sessionKey driversKey lapsKey n
 
 -- | Comparación dummy (respaldo cuando el microservicio nunca dio datos). Misma
 -- forma que emite 'Handler.Comparison.Helper.assembleComparison', para que el

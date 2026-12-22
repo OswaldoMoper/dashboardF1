@@ -24,6 +24,7 @@ module Handler.Comparison.Helper
     -- * Parámetros de la petición
   , defaultSession
   , defaultDrivers
+  , defaultLaps
   , adjustSamples
   , resolveParams
   ) where
@@ -174,6 +175,10 @@ defaultSession = "latest"
 defaultDrivers :: Text
 defaultDrivers = "16,1"
 
+-- | La vuelta de cada coche cuando @\/api\/comparison@ no recibe @?laps=@: la más rápida.
+defaultLaps :: Text
+defaultLaps = "fastest"
+
 -- | Las muestras por coche que se piden al microservicio, y el aviso si no son
 -- las pedidas: 0 (sin trazas) o de 60 a 250 de 5 en 5. Un negativo pasa a 0, de 1
 -- a 59 a 60, por encima de 250 a 250, y lo demás al múltiplo de 5 más cercano.
@@ -195,16 +200,18 @@ adjustSamples n = (used, notice)
     tshow = T.pack . show
 
 -- | Aplica los defaults a los @QueryParam@ opcionales de 'Server.Api' y devuelve
--- la __clave de cache__ —sesión, coches y muestras ya ajustadas, resuelta una sola
+-- la __clave de cache__ —sesión, coches, vueltas y muestras ya ajustadas, resuelta una sola
 -- vez para que @?session=latest@ y la ausencia del parámetro no ocupen dos
 -- entradas— junto con el aviso de 'adjustSamples'. Sin @?samples=@, 0 y sin aviso.
 --
 -- Un parámetro de texto escrito pero vacío se rechaza
 -- ('Handler.Query.Helper.queryParam').
 resolveParams
-  :: Maybe Text -> Maybe Text -> Maybe Int -> Either Rejection ((Text, Text, Int), Text)
-resolveParams session drivers samples = do
+  :: Maybe Text -> Maybe Text -> Maybe Text -> Maybe Int
+  -> Either Rejection ((Text, Text, Text, Int), Text)
+resolveParams session drivers laps samples = do
   s <- sessionParam defaultSession session
   d <- queryParam "drivers" "comparar los coches por defecto" defaultDrivers drivers
+  l <- queryParam "laps" "comparar la más rápida de cada coche" defaultLaps laps
   let (n, notice) = maybe (0, "") adjustSamples samples
-  pure ((s, d, n), notice)
+  pure ((s, d, l, n), notice)

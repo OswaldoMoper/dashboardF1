@@ -38,6 +38,7 @@ module Common.Comparison
     -- * La vuelta del directo
   , LapChoice (..)
   , lapChoicesOffered
+  , archiveLapChoices
   , LiveEntry (..)
   , liveComparison
   , liveDrivers
@@ -70,6 +71,7 @@ module Common.Comparison
   , lapChoiceShort
   , lapFor
   , lapButtons
+  , markedRule
   , LapPick (..)
   , lapPicks
     -- * El tipo de gráfica
@@ -398,6 +400,10 @@ lapChoicesOffered :: Maybe SessionInfo -> [LapChoice]
 lapChoicesOffered session =
   FastestLap : LastLap : maybe [] (\n -> map PartLap [1 .. n]) (siPart =<< session)
 
+-- | Las vueltas que se ofrecen con FastF1: la más rápida y la última lanzada.
+archiveLapChoices :: [LapChoice]
+archiveLapChoices = [FastestLap, LastLap]
+
 -- | Un coche de la comparación en directo y su tiempo como se pinta, que solo en directo
 -- dice por qué no hay barras: @«1:33.100 · sin sectores»@ o @«sin vuelta en Q2»@.
 data LiveEntry = LiveEntry
@@ -679,34 +685,41 @@ lapFor offered rule exception =
     c : _ -> c
     []    -> FastestLap
 
--- | Los botones de la regla, con su nombre y si se pueden pulsar: en directo
--- ('Just' con su sesión), los que se ofrecen; con FastF1 ('Nothing'), «más rápida» y
--- «última» apagada.
-lapButtons :: Maybe (Maybe SessionInfo) -> [(LapChoice, Text, Bool)]
-lapButtons Nothing  = [(FastestLap, lapChoiceLabel Nothing FastestLap, True), (LastLap, lapChoiceLabel Nothing LastLap, False)]
-lapButtons (Just s) = [(c, lapChoiceLabel s c, True) | c <- lapChoicesOffered s]
+-- | Los botones de la regla, con su nombre y su tooltip si lo llevan: en directo
+-- ('Just' con su sesión), los que se ofrecen; con FastF1 ('Nothing'),
+-- 'archiveLapChoices', y «última» dice que es la última lanzada.
+lapButtons :: Maybe (Maybe SessionInfo) -> [(LapChoice, Text, Maybe Text)]
+lapButtons live = [(c, lapChoiceLabel (join live) c, tooltip c) | c <- offeredWith live]
+  where
+    tooltip LastLap | isNothing live = Just "la última vuelta lanzada"
+    tooltip _       = Nothing
 
--- | El desplegable corto de un piloto: sus opciones con su nombre, la vuelta que lleva,
--- si difiere de la regla y si se puede tocar (con FastF1, no).
+-- | Las vueltas que se ofrecen en directo ('Just' con su sesión) o con FastF1 ('Nothing').
+offeredWith :: Maybe (Maybe SessionInfo) -> [LapChoice]
+offeredWith = maybe archiveLapChoices lapChoicesOffered
+
+-- | La regla marcada en la cabecera, en directo o con FastF1 ('Nothing'): la que se
+-- recuerda si se ofrece; si no, la más rápida ('lapFor').
+markedRule :: Maybe (Maybe SessionInfo) -> LapChoice -> LapChoice
+markedRule live rule = lapFor (offeredWith live) rule Nothing
+
+-- | El desplegable corto de un piloto: sus opciones con su nombre, la vuelta que lleva y
+-- si difiere de la regla.
 data LapPick = LapPick
   { lpOptions :: [(LapChoice, Text)]
   , lpValue   :: LapChoice
   , lpDiffers :: Bool
-  , lpEnabled :: Bool
   }
   deriving stock (Eq, Show)
 
 -- | Los desplegables cortos de los pilotos, con la regla y la excepción de cada uno
--- ('lapFor'): en directo, uno por excepción dada, en su orden; con FastF1 ('Nothing'),
--- 'maxCars', todos en «rápida» y apagados.
+-- ('lapFor'), en directo o con FastF1 ('Nothing'): uno por excepción dada, en su orden.
 lapPicks :: Maybe (Maybe SessionInfo) -> LapChoice -> [Maybe LapChoice] -> [LapPick]
-lapPicks Nothing _ _ = replicate maxCars (LapPick [(c, lapChoiceShort Nothing c) | c <- [FastestLap, LastLap]] FastestLap False False)
-lapPicks (Just s) rule excs = map pick excs
+lapPicks live rule excs = map pick excs
   where
-    offered  = lapChoicesOffered s
-    options  = [(c, lapChoiceShort s c) | c <- offered]
-    shown    = lapFor offered rule Nothing
-    pick exc = let v = lapFor offered rule exc in LapPick options v (v /= shown) True
+    offered  = offeredWith live
+    options  = [(c, lapChoiceShort (join live) c) | c <- offered]
+    pick exc = let v = lapFor offered rule exc in LapPick options v (v /= markedRule live rule)
 
 -- | El tipo de gráfica de Lap Comparison, elegido en el título.
 data ChartType = SectorDelta | TelemetryTraces | LapDeltaBars

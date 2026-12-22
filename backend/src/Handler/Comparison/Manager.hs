@@ -25,7 +25,7 @@ import           Network.HTTP.Req
 comparisonBase :: Text -> Url 'Http
 comparisonBase host = http host /: "fastf1" /: "comparison"
 
--- | @GET \/fastf1\/comparison\/{session_key}?drivers=…&samples=…@, decodificado al tipo
+-- | @GET \/fastf1\/comparison\/{session_key}?drivers=…&laps=…&samples=…@, decodificado al tipo
 -- crudo 'RawComparison'. Sin lógica de negocio: el mapeo a
 -- 'Common.Types.LapComparison' es de 'Handler.Comparison.Helper' y la
 -- orquestación (cache, degradado) del 'Handler.Comparison.Context'.
@@ -38,15 +38,15 @@ comparisonBase host = http host /: "fastf1" /: "comparison"
 -- @samples@ llega ya ajustado ('Handler.Comparison.Helper.adjustSamples').
 --
 -- Lanza si el servicio está apagado, si @drivers@ no son de 1 a 5 números de
--- coche o @samples@ está fuera de rango (400 del servicio) o si la respuesta trae
+-- coche, @laps@ no nombra sus vueltas o @samples@ está fuera de rango (400 del servicio) o si la respuesta trae
 -- otra forma; es el @try@ del 'Context' quien decide qué hacer con eso.
-fetchComparison :: Config -> Text -> Text -> Int -> IO RawComparison
-fetchComparison cfg sessionKey drivers samples = runFastF1 cfg $ do
+fetchComparison :: Config -> Text -> Text -> Text -> Int -> IO RawComparison
+fetchComparison cfg sessionKey drivers laps samples = runFastF1 cfg $ do
   res <-
     req
       GET
       (comparisonBase (cfgTelemetryHost cfg) /: sessionKey)
       NoReqBody
       jsonResponse
-      (fastf1Options cfg sessionKey <> "drivers" =: drivers <> "samples" =: samples)
+      (fastf1Options cfg sessionKey <> "drivers" =: drivers <> "laps" =: laps <> "samples" =: samples)
   pure (responseBody res)

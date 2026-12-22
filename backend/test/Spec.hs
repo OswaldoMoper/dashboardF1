@@ -115,8 +115,9 @@ import           Common.Comparison          (Added (..), Axis (..),
                                              liveCardStep, liveComparison,
                                              liveDrivers, liveLapLines,
                                              liveMissingReference, liveNoLapFor,
-                                             maxCars, missingReference,
-                                             noLapFor, noneHasLap, pairWith,
+                                             markedRule, maxCars,
+                                             missingReference, noLapFor,
+                                             noneHasLap, pairWith,
                                              pickReference, removeCar,
                                              withGroups)
 import           Common.ComparisonCard      (CardControl (..), CardLayout (..),
@@ -635,23 +636,25 @@ main = hspec $ do
 
   describe "Comparison.resolveParams" $ do
     it "sin parámetros compara los dos coches del dummy, la referencia primero y sin trazas" $
-      Comparison.resolveParams Nothing Nothing Nothing `shouldBe` Right (("latest", "16,1", 0), "")
+      Comparison.resolveParams Nothing Nothing Nothing Nothing `shouldBe` Right (("latest", "16,1", "fastest", 0), "")
 
     it "respeta el parámetro presente y deja el ausente en su defecto" $ do
-      Comparison.resolveParams (Just "2026-13-Q") Nothing Nothing
-        `shouldBe` Right (("2026-13-Q", "16,1", 0), "")
-      Comparison.resolveParams Nothing (Just "44,63") (Just 100)
-        `shouldBe` Right (("latest", "44,63", 100), "")
+      Comparison.resolveParams (Just "2026-13-Q") Nothing Nothing Nothing
+        `shouldBe` Right (("2026-13-Q", "16,1", "fastest", 0), "")
+      Comparison.resolveParams Nothing (Just "44,63") (Just "last,fastest") (Just 100)
+        `shouldBe` Right (("latest", "44,63", "last,fastest", 100), "")
 
     it "ajusta las muestras en la clave y devuelve el aviso aparte" $
-      Comparison.resolveParams Nothing Nothing (Just 30)
-        `shouldBe` Right (("latest", "16,1", 60), "samples=30 fuera de 60–250 de 5 en 5: se usó 60")
+      Comparison.resolveParams Nothing Nothing Nothing (Just 30)
+        `shouldBe` Right (("latest", "16,1", "fastest", 60), "samples=30 fuera de 60–250 de 5 en 5: se usó 60")
 
     it "rechaza un parámetro escrito pero vacío con su motivo, aunque el otro sea bueno" $ do
-      Comparison.resolveParams (Just "") (Just "44,63") Nothing
+      Comparison.resolveParams (Just "") (Just "44,63") Nothing Nothing
         `shouldBe` Left (BadRequest "session está vacío: omítelo para usar la sesión por defecto")
-      Comparison.resolveParams Nothing (Just "") Nothing
+      Comparison.resolveParams Nothing (Just "") Nothing Nothing
         `shouldBe` Left (BadRequest "drivers está vacío: omítelo para comparar los coches por defecto")
+      Comparison.resolveParams Nothing Nothing (Just "") Nothing
+        `shouldBe` Left (BadRequest "laps está vacío: omítelo para comparar la más rápida de cada coche")
 
   describe "Sync.joinFlight" $ do
     -- La acción cuenta sus ejecuciones y espera a que se la suelte. La segunda llamada se
@@ -3986,7 +3989,7 @@ main = hspec $ do
     -- es decir, la comparación por defecto presentada como la que se pidió. El
     -- widget tiene que quedarse en el `Maybe` de fuera y no disparar nada.
     it "compone con comparisonPathFor, que es su único uso" $
-      fmap (\d -> comparisonPathFor Nothing (Just d) 0) (driversParam "44" "63")
+      fmap (\d -> comparisonPathFor Nothing (Just d) Nothing 0) (driversParam "44" "63")
         `shouldBe` Just "/api/comparison?drivers=44,63"
 
     it "una lista de 1 a 5 números, la referencia primero; otra cantidad o un acrónimo, nada" $ do
@@ -4005,10 +4008,14 @@ main = hspec $ do
        in forAll ((,) <$> raw <*> raw) $ \(a, b) ->
             driversListParam [a, b] === driversParam a b
 
+    it "las vueltas van tras los coches; sin ellas, no van" $
+      comparisonPathFor Nothing (Just "16,1") (Just "fastest,last") 0
+        `shouldBe` "/api/comparison?drivers=16,1&laps=fastest,last"
+
     it "las muestras van en el query solo si son positivas" $ do
-      comparisonPathFor Nothing (Just "16,1") 100 `shouldBe` "/api/comparison?drivers=16,1&samples=100"
-      comparisonPathFor Nothing Nothing 0 `shouldBe` "/api/comparison"
-      comparisonPathFor (Just "2026-13-Q") Nothing (-5) `shouldBe` "/api/comparison?session=2026-13-Q"
+      comparisonPathFor Nothing (Just "16,1") Nothing 100 `shouldBe` "/api/comparison?drivers=16,1&samples=100"
+      comparisonPathFor Nothing Nothing Nothing 0 `shouldBe` "/api/comparison"
+      comparisonPathFor (Just "2026-13-Q") Nothing Nothing (-5) `shouldBe` "/api/comparison?session=2026-13-Q"
 
   -- El escalado del gráfico vive en `common` y no en `Widgets.Comparison`
   -- justamente para llegar hasta aquí: el paquete `frontend` no tiene suite
@@ -4613,16 +4620,24 @@ main = hspec $ do
       lapFor offered LastLap (Just (PartLap 3)) `shouldBe` LastLap
       lapFor (lapChoicesOffered (Just race)) (PartLap 2) Nothing `shouldBe` FastestLap
 
-    it "los botones: con FastF1, «más rápida» y «última» apagada; en directo, los que se ofrecen" $ do
-      lapButtons Nothing `shouldBe` [(FastestLap, "más rápida", True), (LastLap, "última", False)]
+    it "los botones: con FastF1, «más rápida» y «última», con su tooltip; en directo, los que se ofrecen" $ do
+      lapButtons Nothing
+        `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Just "la última vuelta lanzada")]
       lapButtons (Just (Just quali))
-        `shouldBe` [(FastestLap, "más rápida", True), (LastLap, "última", True), (PartLap 1, "Q1", True), (PartLap 2, "Q2", True)]
+        `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Nothing), (PartLap 1, "Q1", Nothing), (PartLap 2, "Q2", Nothing)]
 
-    it "los cortos: con FastF1, apagados en «rápida»; en directo, la regla y la excepción que difiere" $ do
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks Nothing LastLap [Just LastLap, Nothing])
-        `shouldBe` replicate maxCars (FastestLap, False, False)
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap])
-        `shouldBe` [(LastLap, False, True), (FastestLap, True, True)]
+    it "la regla marcada: la que se recuerda si se ofrece; si no, la más rápida" $ do
+      map (markedRule Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` [FastestLap, LastLap, FastestLap]
+      map (markedRule (Just (Just race))) [LastLap, PartLap 2] `shouldBe` [LastLap, FastestLap]
+      markedRule (Just (Just quali)) (PartLap 2) `shouldBe` PartLap 2
+
+    it "los cortos: la regla y la excepción que difiere, con FastF1 y en directo; con FastF1, sin las partes" $ do
+      let values = map (\p -> (lpValue p, lpDiffers p))
+      values (lapPicks Nothing LastLap [Just FastestLap, Nothing]) `shouldBe` [(FastestLap, True), (LastLap, False)]
+      values (lapPicks Nothing (PartLap 2) [Nothing, Just LastLap]) `shouldBe` [(FastestLap, False), (LastLap, True)]
+      map lpOptions (lapPicks Nothing FastestLap [Nothing]) `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última")]]
+      values (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap])
+        `shouldBe` [(LastLap, False), (FastestLap, True)]
       map (\p -> (lpValue p, lpDiffers p)) (lapPicks (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
         `shouldBe` [(FastestLap, False), (LastLap, True)]
       map lpOptions (take 1 (lapPicks (Just (Just quali)) FastestLap [Nothing, Nothing]))

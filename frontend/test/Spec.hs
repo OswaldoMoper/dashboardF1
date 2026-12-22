@@ -627,16 +627,25 @@ cardSpec = do
     it "la que coincide con la regla marcada no es excepción" $
       C.setException FastestLap (0, FastestLap) [Just LastLap] `shouldBe` [Nothing]
 
-  describe "markedRule" $ do
-    it "con FastF1, la más rápida, sea cual sea la regla" $
-      map (C.markedRule Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` replicate 3 FastestLap
+  describe "lapsAsked" $ do
+    it "con la misma vuelta en todos, los coches pedidos y una sola; la más rápida no se dice" $ do
+      C.lapsAsked FastestLap ["16", "1"] [] Nothing (Just "16,1") `shouldBe` (Nothing, Nothing)
+      C.lapsAsked LastLap ["16", "1"] [Nothing, Nothing] Nothing (Just "16,1") `shouldBe` (Nothing, Just "last")
+      C.lapsAsked LastLap ["16", "1"] [] (Just "16,1,3") Nothing `shouldBe` (Just "16,1,3", Just "last")
 
-    it "en directo, la regla si se ofrece; una parte que la sesión no tiene, la más rápida" $
-      [ C.markedRule (Just (Just baseSession)) LastLap
-      , C.markedRule (Just (Just baseSession)) (PartLap 2)
-      , C.markedRule (Just (Just baseSession {siPart = Just 2})) (PartLap 2)
-      ]
-        `shouldBe` [LastLap, FastestLap, PartLap 2]
+    it "con una excepción, una por coche: la de cada uno por su número y los de los grupos, la regla" $ do
+      C.lapsAsked FastestLap ["16", "1"] [Nothing, Just LastLap] (Just "16,1,3") Nothing
+        `shouldBe` (Just "16,1,3", Just "fastest,last,fastest")
+      C.lapsAsked LastLap ["16", "1"] [Just FastestLap] (Just "1,16") Nothing
+        `shouldBe` (Just "1,16", Just "last,fastest")
+
+    it "sin coches pedidos, la excepción nombra los pintados" $
+      C.lapsAsked FastestLap ["16", "1"] [Just LastLap] Nothing (Just "16,1")
+        `shouldBe` (Just "16,1", Just "last,fastest")
+
+    it "una parte de la clasificación no está con FastF1: la más rápida, o la regla si es la excepción" $ do
+      C.lapsAsked (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Nothing)
+      C.lapsAsked LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "last")
 
   describe "shownState" $ do
     it "con la comparación del directo, esa, sin muestras ni avisos" $

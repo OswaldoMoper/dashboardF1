@@ -91,7 +91,8 @@ import           Common.Comparison             (Axis, Baseline (..),
                                                 lapPicks, lapShown, leadingPair,
                                                 liveCardRows, liveCardStep,
                                                 liveLapLines,
-                                                liveMissingReference, maxCars,
+                                                liveMissingReference,
+                                                markedRule, maxCars,
                                                 missingReference, noneHasLap,
                                                 pickReference, removeCar,
                                                 withGroups)
@@ -168,15 +169,14 @@ import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 canvasDrawn, carAt, driverLabel,
                                                 dueGap, edgeNotes, frontPair,
                                                 gridFor, groupLaps, indexedGrid,
-                                                keepExceptions, leftOutNotice,
-                                                liveEntriesFor, liveFor,
-                                                liveInput, markedRule,
-                                                noLapNote, notRunOf, positionOf,
-                                                refreshOf, rowHeightNow,
-                                                rowItems, seriesOf,
-                                                setException, shownComparison,
-                                                shownGap, shownItemsOf,
-                                                shownState, step)
+                                                keepExceptions, lapsAsked,
+                                                leftOutNotice, liveEntriesFor,
+                                                liveFor, liveInput, noLapNote,
+                                                notRunOf, positionOf, refreshOf,
+                                                rowHeightNow, rowItems,
+                                                seriesOf, setException,
+                                                shownComparison, shownGap,
+                                                shownItemsOf, shownState, step)
 import           Widgets.Live                  (LiveView (..), liveBadge)
 import           Widgets.Live.Helper           (indicatorOf)
 
@@ -298,15 +298,15 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
                           (current drivers) regrouped
           carsAsk   = leftmost [userAsk, syncAsk]
           v       = View <$> ty <*> b <*> axis <*> frontiers <*> front <*> charts
-          -- Cada petición va con la sesión para la que sale: la de otra se tira al volver.
-          request = leftmost
-            [ attachWith (\n s -> (s, pathFor s Nothing n)) (current wanted) newSession
-            , (\(s, n) -> (s, pathFor s Nothing n)) <$> tag ((,) <$> current session <*> current wanted) pb
-            , attachWith (\(s, n) d -> (s, pathFor s (Just d) n)) ((,) <$> current session <*> current wanted) carsAsk
-            , attachWith (\(s, d) n -> (s, pathFor s d n)) ((,) <$> current session <*> current drivers) (ffilter (> 0) (updated wanted))
-            , attachWith (\(s, d, n) _ -> (s, pathFor s d n)) ((,,) <$> current session <*> current drivers <*> current wanted) again
+          -- Cada petición va con la sesión y las vueltas para las que sale: la de otras se tira
+          -- al volver. Los coches y las vueltas son los que deja lo que la provoca.
+          request = attachPromptlyDynWith (\(d, l) (s, n) -> ((s, l), comparisonPathFor (sessionQuery s) d l n)) lapsNow $ leftmost
+            [ attachWith (flip (,)) (current wanted) newSession
+            , attachWith (,) (current session) (ffilter (> 0) (updated wanted))
+            , tag ((,) <$> current session <*> current wanted) $
+                leftmost [pb, () <$ carsAsk, () <$ again, () <$ gate offline (updated lapsKey)]
             ]
-          pathFor s  = comparisonPathFor (sessionQuery s)
+          lapsNow    = lapsAsked <$> rule <*> cars <*> excs <*> drivers <*> shownAsk
           newSession = updated session
           liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
           shownSession = fmap fst <$> liveData
@@ -314,6 +314,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
           picks        = lapPicks <$> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
+      lapsKey     <- holdUniqDyn (snd <$> lapsNow)
       buttons     <- holdUniqDyn (lapButtons <$> shownSession)
       liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
@@ -322,7 +323,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
                        , attachWith keepExceptions (current cars) (updated cars)
                        , attachWith setException (current marked) pickE
                        ]
-      resp    <- stillFor (current session) <$> fetchJsonSourcedWith request
+      resp    <- stillFor (current ((,) <$> session <*> lapsKey)) <$> fetchJsonSourcedWith request
       let fast = fmap srcValue <$> resp
       refresh <- holdDyn InFlight (leftmost [InFlight <$ request, refreshOf <$> fast])
       stFast  <- foldDyn ($) Loading (leftmost [const Loading <$ newSession, step <$> fast])
@@ -381,7 +382,7 @@ fetchLaps ls = do
   got <- forM ls $ \(k, codes) -> case driverCodesParam codes of
     Nothing -> pure (constDyn [])
     Just d  -> do
-      r <- fetchJsonSourcedWith (((), comparisonPathFor (sessionQuery (Just k)) (Just d) 0) <$ pb)
+      r <- fetchJsonSourcedWith (((), comparisonPathFor (sessionQuery (Just k)) (Just d) Nothing 0) <$ pb)
       holdDyn [] (groupLaps k codes . snd <$> r)
   pure (concat <$> sequence got)
 
@@ -417,20 +418,20 @@ badgeAttrs (Ended _ _) = "class" =: "comparison__live" <> "style" =: "visibility
 badgeAttrs _           = "class" =: "comparison__live"
 
 -- | «Vuelta [más rápida | última | Q1…]»: un botón por vuelta ('Common.Comparison.lapButtons'),
--- marcado el de @marked@; los apagados dicen «solo en directo». Devuelve la pulsada.
-ruleButtons :: MonadWidget t m => Dynamic t [(LapChoice, Text, Bool)] -> Dynamic t LapChoice -> m (Event t LapChoice)
+-- marcado el de @marked@, cada uno con su tooltip si lo lleva. Devuelve la pulsada.
+ruleButtons :: MonadWidget t m => Dynamic t [(LapChoice, Text, Maybe Text)] -> Dynamic t LapChoice -> m (Event t LapChoice)
 ruleButtons buttons marked = divClass "comparison__rule" $ do
   text "Vuelta"
   clicks <- elClass "span" "comparison__rule-seg" $ dyn $ ffor buttons $ \bs ->
-    fmap leftmost $ forM bs $ \(c, label, enabled) -> do
-      (e, _) <- elDynAttr' "button" (attrs c enabled <$> marked) $ text label
+    fmap leftmost $ forM bs $ \(c, label, tooltip) -> do
+      (e, _) <- elDynAttr' "button" (attrs c tooltip <$> marked) $ text label
       pure (c <$ domEvent Click e)
   switchHold never clicks
   where
-    attrs c enabled m =
+    attrs c tooltip m =
       ("type" =: "button")
         <> ("class" =: ("switcher__btn" <> if c == m then " comparison__rule-btn--on" else ""))
-        <> (if enabled then mempty else "disabled" =: "disabled" <> "title" =: "solo en directo")
+        <> foldMap ("title" =:) tooltip
 
 -- | El minuto (desde 1970, UTC) de un tic, el que lee 'Widgets.Comparison.Helper.dueGap'.
 tickMinute :: TickInfo -> Int
@@ -978,8 +979,8 @@ lapLabel faint name car (time, note) pick = divClass ("comparison__lap" <> if fa
     forM_ note $ \n -> el "br" blank >> elClass "span" "comparison__time-note" (text n)
   maybe (pure never) lapPickSelect pick
 
--- | El desplegable corto de la vuelta de un piloto: en verde si difiere de la regla;
--- apagado, con «solo en directo», con FastF1. Devuelve lo que elige el usuario.
+-- | El desplegable corto de la vuelta de un piloto: en verde si difiere de la regla.
+-- Devuelve lo que elige el usuario.
 lapPickSelect :: MonadWidget t m => LapPick -> m (Event t LapChoice)
 lapPickSelect p = do
   -- Las opciones reciben su @value@ después de montarse: escrito antes, no casa con
@@ -993,9 +994,7 @@ lapPickSelect p = do
     elAttr "option" ("value" =: lapChoiceKey c) $ text label
   pure (fmapMaybe lapChoiceFromKey (_selectElement_change sel))
   where
-    attrs =
-      ("class" =: ("car-selector__select comparison__pick" <> if lpDiffers p then " comparison__pick--differs" else ""))
-        <> (if lpEnabled p then mempty else "disabled" =: "disabled" <> "title" =: "solo en directo")
+    attrs = "class" =: ("car-selector__select comparison__pick" <> if lpDiffers p then " comparison__pick--differs" else "")
 
 -- | Lo que la fila de fronteras necesita para turnarse con la banda de sectores: el
 -- modo elegido, que decide qué lleva la banda; el que se ve, que decide la fila y su

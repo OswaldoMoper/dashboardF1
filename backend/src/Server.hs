@@ -57,7 +57,7 @@ instance ToJSON Home
 -- 'Common.Route.circuitSeasonsPathFor'.
 --
 -- El parámetro de comparación es @drivers@: la comparación es de __1 a 5__ coches
--- y el microservicio responde 400 a cualquier otra cantidad. @samples@ es un 'Int': lo que no es número lo rechaza Servant con 400, y lo que está
+-- y el microservicio responde 400 a cualquier otra cantidad. @laps@ es la vuelta de cada uno, @fastest@ o @last@. @samples@ es un 'Int': lo que no es número lo rechaza Servant con 400, y lo que está
 -- fuera de rango lo ajusta 'Handler.Comparison.Helper.adjustSamples'.
 --
 -- @/api/live@, @/api/comparison@ y @/api/drivers@
@@ -85,6 +85,7 @@ type Api =
   :<|> "api" :> "comparison"
          :> QueryParam "session" Text
          :> QueryParam "drivers" Text
+         :> QueryParam "laps" Text
          :> QueryParam "samples" Int
          :> Get '[JSON] Comparison.ComparisonResponse
   :<|> "api" :> "drivers"
