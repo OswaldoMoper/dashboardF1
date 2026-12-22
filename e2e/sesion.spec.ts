@@ -307,3 +307,75 @@ test('con el directo rodando, Lap Comparison admite un tercer piloto y la vuelta
   await expect(card.locator('.comparison__pick--differs')).toHaveCount(1);
   await expect(picks.nth(0)).toHaveValue('fastest');
   await expect(picks.nth(1)).toHaveValue('fastest');});
+
+// La Q de Las Vegas en directo desde el feed, que acaba cuando lo dice `finished`; FastF1 la
+// tiene cuando lo dice `archived`: hasta entonces contesta los coches sin vuelta.
+test('acabada la sesión, Lap Comparison pasa sola a FastF1 con los mismos coches y la Q2 marcada', async ({ page }) => {
+  test.setTimeout(240_000);
+  await openDashboard(page);
+  await answerSeason(page);
+  let finished = false;
+  let archived = false;
+  const asked: string[] = [];
+  const headers = { 'X-Data-Source': 'feed', 'X-Data-Origin': 'live', 'X-Data-Fetched-At': new Date().toISOString() };
+  const rows = feedP3.liveRows.map((r) => ({
+    ...r,
+    ltPartBests: ['1:34.000', '1:33.000', '1:32.000'],
+    ltPartBestSectors: [['26.000', '38.000', '30.000'], ['25.000', '38.000', '30.000'], ['24.000', '38.000', '30.000']],
+  }));
+  await page.route((url) => url.pathname === '/api/live', (route) => route.fulfill({
+    headers,
+    json: {
+      ...feedP3,
+      liveRows: rows,
+      liveSession: {
+        ...feedP3.liveSession, siType: 'Qualifying', siName: 'Qualifying', siPart: 3,
+        siState: { srBasis: 'Heard', srState: finished ? 'Finalised' : 'Started' },
+      },
+    },
+  }));
+  await page.route((url) => url.searchParams.get('session') === '2026-21-Q', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/drivers') {
+      return route.fulfill({ json: rows.map((r) => ({ deNumber: r.ltCar, deCode: r.ltDriver, deTeam: r.ltTeam })) });
+    }
+    if (url.pathname !== '/api/comparison') return route.fulfill({ json: [] });
+    asked.push(url.search);
+    const entry = (car: string, i: number) => ({
+      ceCar: car, ceDriver: rows.find((r) => r.ltCar === car)?.ltDriver ?? car,
+      ceLap: archived ? `1:33.50${i}` : '', cePart: archived ? 'Q2' : null,
+      ceSectors: archived ? [25.5, 38, 30 + i / 1000] : null, ceFrontiers: null, ceTrace: [],
+    });
+    return route.fulfill({
+      headers: { 'X-Data-Source': 'fastf1', 'X-Data-Origin': 'live', 'X-Data-Fetched-At': new Date().toISOString() },
+      json: {
+        lcSession: '2026-21-Q', lcSamples: 0, lcNotice: '',
+        lcEntries: (url.searchParams.get('drivers') ?? '').split(',').map(entry),
+      },
+    });
+  });
+  await page.goto('/?retraso=0');
+  const card = page.locator('.canvas__layer').nth(0).locator('.widget--comparison');
+  const times = card.locator('.comparison__time');
+  const names = card.locator('.comparison__driver');
+  const ended = card.getByText('Sesión acabada: lo último del directo');
+  await card.locator('.comparison__rule-seg').getByRole('button', { name: 'Q2' }).click();
+  await expect(times).toHaveText(['1:33.000', '1:33.000']);
+  await card.locator('select.car-selector__add').selectOption({ index: 5 });
+  await expect(times).toHaveCount(3);
+  const cars = await names.allTextContents();
+  expect(asked).toEqual([]);
+
+  finished = true;
+  await expect(ended).toBeVisible({ timeout: 25_000 });
+  await expect.poll(() => asked.length, { timeout: 70_000 }).toBeGreaterThan(0);
+  await expect(times).toHaveText(['1:33.000', '1:33.000', '1:33.000']);
+
+  archived = true;
+  await expect(times).toHaveText(['1:33.500', '1:33.501', '1:33.502'], { timeout: 70_000 });
+  await expect(ended).toHaveCount(0);
+  await expect(names).toHaveText(cars);
+  await expect(card.locator('.comparison__rule-btn--on')).toHaveText('Q2');
+  for (const search of asked) expect(search).toContain('laps=part-2');
+  await expect(card.getByText('Actualizando…')).toHaveCount(0);
+});

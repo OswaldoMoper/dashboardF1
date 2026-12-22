@@ -114,7 +114,8 @@ import           Common.Pilots                 (Inks (..), inksOr)
 import           Common.Route                  (comparisonPathFor,
                                                 driverCodesParam,
                                                 driversListParam,
-                                                driversPathFor, f1tvPath)
+                                                driversPathFor, f1tvPath,
+                                                seasonPath)
 import           Common.Session                (SessionKey, notFoundNotice,
                                                 notRunNotice, sessionQuery)
 import           Common.Shown                  (Fetched (..))
@@ -136,6 +137,7 @@ import           Common.Types                  (ComparisonEntry (..),
                                                 DriverEntry (..),
                                                 LapComparison (..),
                                                 TelemetryGap (..))
+import           Control.Applicative           ((<|>))
 import           Control.Monad                 (forM, forM_, join, unless, when)
 import           Control.Monad.IO.Class        (liftIO)
 import           Data.List                     (find)
@@ -145,6 +147,7 @@ import           Data.Maybe                    (fromMaybe, isJust, isNothing,
                                                 listToMaybe)
 import           Data.Text                     (Text)
 import qualified Data.Text                     as T
+import           Data.Time.Clock               (getCurrentTime)
 import           Data.Time.Clock.POSIX         (utcTimeToPOSIXSeconds)
 import           Data.Unique                   (hashUnique, newUnique)
 import qualified GHCJS.DOM                     as DOM (currentWindowUnchecked)
@@ -165,8 +168,9 @@ import           Widgets.Card                  (CardExtras (..), closeButton)
 import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 Refresh (..), View (..),
                                                 canvasDrawn, carAt, driverLabel,
-                                                dueGap, edgeNotes, frontPair,
-                                                gridFor, groupLaps, indexedGrid,
+                                                dueGap, edgeNotes, endedKey,
+                                                endedSince, frontPair, gridFor,
+                                                groupLaps, indexedGrid,
                                                 keepExceptions, lapsAsked,
                                                 leftOutNotice, liveEntriesFor,
                                                 liveFor, liveInput, noLapNote,
@@ -174,7 +178,8 @@ import           Widgets.Comparison.Helper     (CState (..), Item (..),
                                                 rowHeightNow, rowItems,
                                                 seriesOf, setException,
                                                 shownComparison, shownGap,
-                                                shownItemsOf, shownState, step)
+                                                shownItemsOf, shownState, step,
+                                                takeover)
 import           Widgets.Live                  (LiveView (..), liveBadge)
 import           Widgets.Live.Helper           (indicatorOf)
 
@@ -201,7 +206,9 @@ import           Widgets.Live.Helper           (indicatorOf)
 -- __En directo__ ('Common.Comparison.LiveCard') el tipo 1 se arma en la página con el
 -- directo retrasado que llega por @live@: los pilotos del directo, la más rápida de
 -- cada uno, el «Live» y, al acabar la sesión, lo último con su aviso. Los demás tipos
--- siguen con FastF1.
+-- siguen con FastF1. Acabada, el tipo 1 pregunta por esa sesión a FastF1 cada minuto, y
+-- con la primera respuesta suya que traiga vueltas ('takeover') pasa a ella con los mismos
+-- coches y la misma vuelta; sin sesión elegida, desde ahí lo que pide es de esa sesión.
 --
 -- La cuenta de F1TV se pide a @\/api\/f1tv@ con cada comparación y cada minuto; con la
 -- procedencia de la comparación da la línea del pie y el aviso de encima de la gráfica
@@ -224,7 +231,7 @@ comparisonWidget :: MonadWidget t m
                  -> Event t () -> CardControl -> Event t CardControl -> CardExtras t m a
                  -> m (Event t CardControl, a)
 comparisonWidget fixed blend session live revealed start put extras = mdo
-  (root, (card, (userMode, state, view, side, band, rule, shownCharts, out))) <-
+  (root, (card, (userMode, state, view, side, band, rule, shownCharts, taken, out))) <-
     elClass' "div" "widget widget--comparison" $ elClass' "div" "comparison__card" $ mdo
       (swap, ty, (axis, frontiers, samples, charts), ruleClicks) <- divClass "widget__head" $ do
         el "h2" $ text (maybe "Lap Comparison" chartTypeLabel fixed)
@@ -240,8 +247,10 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
       underOut <- cardUnder extras
       side    <- foldDyn ($) (ccSide start) (leftmost [const . ccSide <$> put, otherSide <$ swap])
       pb      <- getPostBuild
-      gridRsp <- fetchJsonWith ((\s -> (s, driversPathFor (sessionQuery s))) <$> leftmost [newSession, tag (current session) pb])
-      fastGrid <- holdDyn [] (leftmost [[] <$ newSession, fromMaybe [] <$> stillFor (current session) gridRsp])
+      gridRsp <- fetchJsonWith ((\s -> (s, driversPathFor (sessionQuery s))) <$> leftmost [newSession, Just . toKey <$> passed, tag (current session) pb])
+      -- Al pasar a FastF1, los pilotos del directo hasta que llega su parrilla.
+      fastGrid <- holdDyn [] (leftmost
+                    [[] <$ newSession, toGrid <$> passed, ffilter (not . null) (fromMaybe [] <$> stillFor (current asking) gridRsp)])
       grid    <- holdUniqDyn (gridFor <$> liveData <*> fastGrid)
       (((((userCars, livePicked), chosenCars, chosenE), pickE), rowClicks), (b, frontPick)) <-
         elDynAttr "div" (mainAttrs <$> chartFirst <*> chosenCars <*> lapRows) $ do
@@ -273,7 +282,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
       fastLaps <- fmap join . holdDyn (constDyn []) =<< dyn (fetchLaps <$> lapsWanted)
       dyn_ (footView <$> foot)
       wanted  <- holdUniqDyn ((\t n -> if chartTypeTraces t then n else 0) <$> ty <*> samples)
-      drivers <- holdDyn Nothing (leftmost [Nothing <$ newSession, Just <$> leftmost [carsAsk, livePicked]])
+      drivers <- holdDyn Nothing (leftmost [Nothing <$ newSession, toDrivers <$> passed, Just <$> leftmost [carsAsk, livePicked]])
       let groupsNow = withGroups <$> grid <*> chosenCars <*> groupPicks
           -- Las vueltas de otras sesiones, solo con FastF1.
           otherLaps = (\l ls -> if isJust l then [] else ls) <$> liveEntries <*> fastLaps
@@ -300,20 +309,24 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
           -- al volver. Los coches y las vueltas son los que deja lo que la provoca.
           request = attachPromptlyDynWith (\(d, l) (s, n) -> ((s, l), comparisonPathFor (sessionQuery s) d l n)) lapsNow $ leftmost
             [ attachWith (flip (,)) (current wanted) newSession
-            , attachWith (,) (current session) (ffilter (> 0) (updated wanted))
-            , tag ((,) <$> current session <*> current wanted) $
-                leftmost [pb, () <$ carsAsk, () <$ again, () <$ gate offline (updated lapsKey)]
+            , attachPromptlyDyn asking (ffilter (> 0) (updated wanted))
+            , attachPromptlyDyn asking . tag (current wanted) $
+                leftmost [pb, () <$ carsAsk, () <$ again, () <$ difference (gate offline (updated lapsKey)) passed]
             ]
-          lapsNow    = lapsAsked <$> session <*> rule <*> cars <*> excs <*> drivers <*> shownAsk
+          lapsNow    = lapsAsked <$> asking <*> rule <*> cars <*> excs <*> drivers <*> shownAsk
           newSession = updated session
-          liveData     = liveCardRows <$> (liveFor <$> liveCard <*> ty)
+          -- La sesión de FastF1: la elegida o, sin elegir, la última a la que pasó la
+          -- tarjeta; sin ninguna, la que da por defecto.
+          asking     = (<|>) <$> session <*> archived
+          typeCard     = liveFor <$> liveCard <*> ty
+          liveData     = liveCardRows <$> typeCard
           shownSession = fmap fst <$> liveData
-          marked       = markedRule <$> session <*> shownSession <*> rule
-          picks        = lapPicks <$> session <*> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
+          marked       = markedRule <$> asking <*> shownSession <*> rule
+          picks        = lapPicks <$> asking <*> shownSession <*> rule <*> (onePerCar <$> cars <*> excs)
           st           = shownState <$> liveEntries <*> stFast
       notRun      <- holdUniqDyn (notRunOf . isJust <$> session <*> lvWait live <*> lvPoll live)
       lapsKey     <- holdUniqDyn (snd <$> lapsNow)
-      buttons     <- holdUniqDyn (lapButtons <$> session <*> shownSession)
+      buttons     <- holdUniqDyn (lapButtons <$> asking <*> shownSession)
       liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
       excs        <- foldDyn ($) [] $ leftmost
@@ -321,13 +334,29 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
                        , attachWith keepExceptions (current cars) (updated cars)
                        , attachWith setException (current marked) pickE
                        ]
-      resp    <- stillFor (current ((,) <$> session <*> lapsKey)) <$> fetchJsonSourcedWith request
+      resp    <- stillFor (current ((,) <$> asking <*> lapsKey)) <$> fetchJsonSourcedWith request
       let fast = fmap srcValue <$> resp
-      refresh <- holdDyn InFlight (leftmost [InFlight <$ request, refreshOf <$> fast])
-      stFast  <- foldDyn ($) Loading (leftmost [const Loading <$ newSession, step <$> fast])
+      refresh <- holdDyn InFlight (leftmost [InFlight <$ request, Idle <$ passed, refreshOf <$> fast])
+      stFast  <- foldDyn ($) Loading (leftmost [const Loading <$ newSession, const . Loaded . srcValue . toShown <$> passed, step <$> fast])
       shownAt <- holdDyn (Nothing, Nothing) $
-                   leftmost [(Nothing, Nothing) <$ newSession, (\s -> (srcOrigin s, srcFetchedAt s)) <$> fmapMaybe got resp]
+                   leftmost [(Nothing, Nothing) <$ newSession, (\s -> (srcOrigin s, srcFetchedAt s)) <$> leftmost [toShown <$> passed, fmapMaybe got resp]]
       minute  <- tickLossyFromPostBuildTime 60
+      endedAt  <- foldDyn (uncurry endedSince) Nothing
+                    =<< performEvent (ffor (updated liveCard) $ \c -> (\t -> (seconds t, c)) <$> liftIO getCurrentTime)
+      -- La temporada solo hace falta para saber qué sesión acabó, si no hay una elegida.
+      seasonDue <- holdUniqDyn ((\s c ss -> isNothing s && isEnded c && null ss) <$> session <*> typeCard <*> season)
+      calendar <- fetchJson (seasonPath <$ leftmost [() <$ ffilter id (updated seasonDue), () <$ gate (current seasonDue) minute])
+      season   <- holdDyn [] (fmapMaybe id calendar)
+      ended    <- holdUniqDyn (endedKey <$> session <*> endedAt <*> season <*> typeCard)
+      archived <- holdDyn Nothing (leftmost [Nothing <$ newSession, Just . toKey <$> passed])
+      -- Lo que se pregunta por la sesión acabada: lo mismo que se pedirá al pasar a ella.
+      let probe = (\k d r cs es n -> (\k' d' -> (k', lapsAsked k r cs es (Just d') Nothing, n)) <$> k <*> d)
+                    <$> ended <*> (askFor <$> groupsNow) <*> rule <*> cars <*> excs <*> wanted
+      probed  <- fetchJsonSourcedWith $
+                   (\p@(k, (d, l), n) -> (Just p, comparisonPathFor (sessionQuery (Just k)) d l n))
+                     <$> fmapMaybe id (tag (current probe) minute)
+      let passed = attachWithMaybe takeOver ((,,) <$> current ended <*> current liveCard <*> current probe)
+                    (stillFor (current probe) probed)
       asked   <- fetchJson (f1tvPath <$ leftmost [() <$ request, () <$ minute])
       account <- holdDyn Nothing asked
       zone    <- browserZone
@@ -339,12 +368,12 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
           notice = (\l a (o, at) g -> cardNotice zone l a o at g) <$> onLive <*> account <*> shownAt <*> gap
           noLaps = noLapsNotice zone <$> onLive <*> account
           cut    = cutNotice <$> onLive <*> ((lcCut =<<) . shownComparison <$> stFast)
-      pure (chosenE, st, v, side, band, rule, charts, underOut)
+      pure (chosenE, st, v, side, band, rule, charts, passed, underOut)
   liveIn   <- holdUniqDyn (liveInput <$> lvWait live <*> lvPoll live)
   first    <- sample (current liveIn)
   liveCard <- holdUniqDyn
                 =<< foldDyn ($) (maybe Offline (\(src, s, r) -> liveCardStep src s r Offline) first)
-                      (leftmost [ const Offline <$ updated session
+                      (leftmost [ const Offline <$ leftmost [() <$ updated session, () <$ taken]
                                 , (\(src, s, r) -> liveCardStep src s r) <$> fmapMaybe id (updated liveIn) ])
   size    <- cardSize root card (current ((,) <$> rowNow <*> drawn)) changed
   stacked <- holdUniqDyn (clStacked <$> layout)
@@ -362,6 +391,13 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
                    , () <$ updated stacked, revealed ]
   pure (updated (control <$> side <*> band <*> chosen <*> rule <*> shownCharts), out)
   where
+    seconds = floor . utcTimeToPOSIXSeconds
+    isEnded (Ended _ _) = True
+    isEnded _           = False
+    takeOver (ended, card, asked) (Got s) =
+      (\(k, grid) -> Taken {toKey = k, toGrid = grid, toDrivers = (\(_, (d, _), _) -> d) =<< asked, toShown = s})
+        <$> takeover ended card (srcValue s)
+    takeOver _ _ = Nothing
     control s b m l cs = CardControl {ccSide = s, ccBand = b, ccMode = m, ccLap = l, ccCharts = cs}
     -- Una excepción por coche elegido: las que faltan, la regla.
     onePerCar cs es = take (length cs) (es ++ repeat Nothing)
@@ -371,6 +407,15 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
     -- Una respuesta sin coches no cambia lo que se ve, y su procedencia tampoco.
     got (Got x) | not (null (lcEntries (srcValue x))) = Just x
     got _                                              = Nothing
+
+-- | El paso de lo último del directo a FastF1: la sesión, los pilotos hasta que llega su
+-- parrilla, los @drivers@ con los que se pidió y la respuesta, que es lo que se pinta.
+data Taken = Taken
+  { toKey     :: SessionKey
+  , toGrid    :: [DriverEntry]
+  , toDrivers :: Maybe Text
+  , toShown   :: Sourced LapComparison
+  }
 
 -- | La vuelta de los pilotos de cada sesión que suman los grupos, una petición por sesión y
 -- por siglas ('Common.Comparison.addedLaps'), en cuanto se monta; da las que llegan

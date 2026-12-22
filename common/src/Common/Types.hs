@@ -938,12 +938,15 @@ data LapComparison = MkLapComparison
   , lcCut       :: Maybe ArchiveCut
     -- ^ Si el archivo de F1 de la sesión está cortado, dónde acaba; 'Nothing' si llegó
     -- entera.
+  , lcSession   :: Maybe Text
+    -- ^ La clave de la sesión de la que es ('Common.Session.renderSessionKey'); 'Nothing'
+    -- si no se sabe.
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON LapComparison
 
--- | Sin @lcTelemetry@ o @lcCut@, o con @null@, es 'Nothing': lo grabado antes de que
+-- | Sin @lcTelemetry@, @lcCut@ o @lcSession@, o con @null@, es 'Nothing': lo grabado antes de que
 -- existieran se sigue leyendo.
 instance FromJSON LapComparison where
   parseJSON = withObject "LapComparison" $ \o ->
@@ -953,6 +956,7 @@ instance FromJSON LapComparison where
       <*> o .:  "lcNotice"
       <*> o .:? "lcTelemetry"
       <*> o .:? "lcCut"
+      <*> o .:? "lcSession"
 
 -- | Dónde acaba el archivo de F1 de una sesión que no llegó entera: su última vuelta y,
 -- si su resultado trae más, cuántas tuvo ('Nothing' si no se sabe, como en una Q). En

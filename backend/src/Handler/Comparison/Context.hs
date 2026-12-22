@@ -82,4 +82,5 @@ noComparison =
     , lcNotice    = ""
     , lcTelemetry = Nothing
     , lcCut       = Nothing
+    , lcSession   = Nothing
     }

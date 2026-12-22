@@ -68,13 +68,14 @@ curl 'localhost:8000/fastf1/comparison/latest?drivers=16,1'
 ```
 
 ```json
-{"lcSamples":0,"lcEntries":[
+{"lcSession":"2026-22-R","lcSamples":0,"lcEntries":[
   {"ceCar":"16","ceDriver":"LEC","ceLap":"1:22.000","cePart":null,
    "ceSectors":[27.1,30.4,24.5],"ceFrontiers":null,"ceTrace":[]},
   {"ceCar":"1","ceDriver":"NOR","ceLap":"1:22.491","cePart":null,
    "ceSectors":[27.151,30.833,24.507],"ceFrontiers":null,"ceTrace":[]}]}
 ```
 
+- **`lcSession`**: de qué sesión es la respuesta, `AÑO-RONDA-SESIÓN`; con `latest`, la de la carrera que se cargó.
 - **La Δ no viaja**: la calcula `common` desde `ceSectors` (`Common.Comparison.deltasAgainst`), contra la referencia o contra el más rápido. Los sectores son **exactos** porque FastF1 los **publica** en vez de integrarlos (2026-08-11): un delta a lo largo de la vuelta exige un eje que diga «el mismo punto de la pista» en todos los coches, y FastF1 no publica ninguno.
 - **Con `samples` > 0**, cada coche lleva **`ceFrontiers`** —dónde cruzó S1 y S2, en metros, calculado con la vuelta completa— y **`ceTrace`**: `samples` muestras (`ctTime`, `ctDistance`, `ctSpeed`, `ctThrottle` de 0 a 1, `ctBrake` 0 o 1) repartidas por posición, con la primera y la última. Con 0 no se toca la telemetría.
 - **`cePart`**: `Q1`, `Q2` o `Q3` en una clasificación (`split_qualifying_sessions`), con `SQ` en la Sprint; `null` en lo demás. Con `laps=part-2`, un coche sin ninguna vuelta que valga en esa parte lleva `cePart` con ella y `ceSectors` a `null`; si la tiene y le falta un sector, `cePart` y `ceSectors` van a `null`.

@@ -18,6 +18,9 @@ module Widgets.Comparison.Helper
   , keepExceptions
   , setException
   , lapsAsked
+  , endedSince
+  , endedKey
+  , takeover
   , shownState
   , shownGap
   , dueGap
@@ -59,12 +62,13 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         lapChoiceKey, lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
                                         liveNoLapFor, maxCars, missingReference,
-                                        noLapFor, pairWith)
+                                        noLapFor, noneHasLap, pairWith)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
 import           Common.Origin         (Source, Sourced (..))
-import           Common.Session        (SessionKey, notRunShown,
-                                        renderSessionKey)
+import           Common.Session        (SeasonRace, SessionKey,
+                                        latestStartedKey, notRunShown,
+                                        readSessionKey, renderSessionKey)
 import           Common.Shown          (Fetched (..), Poll (..))
 import           Common.Traces         (Channel, TraceRows (..), traceChannels,
                                         tracesHeight)
@@ -213,11 +217,37 @@ lapsAsked session rule cars excs asked shown
     picks     = maybe [] (map pickOf . T.splitOn ",") drivers
     pickOf c  = lapOf (join (lookup c (zip cars excs)))
 
+-- | Cuándo acabó la tarjeta, en segundos desde 1970, con la hora de ahora, la tarjeta y lo
+-- que daba antes: la primera hora a la que se la vio acabada ('Ended'), que ya no cambia
+-- mientras siga así. 'Nothing' si no ha acabado.
+endedSince :: Int -> LiveCard -> Maybe Int -> Maybe Int
+endedSince now (Ended _ _) since = since <|> Just now
+endedSince _ _ _                 = Nothing
+
+-- | La sesión que acabó en el directo de la tarjeta ('Ended'): la elegida o, sin elegir, la
+-- de la temporada a la hora en que acabó ('endedSince', 'Common.Session.latestStartedKey').
+-- 'Nothing' si no ha acabado o no se sabe cuál es.
+endedKey :: Maybe SessionKey -> Maybe Int -> [SeasonRace] -> LiveCard -> Maybe SessionKey
+endedKey chosen since races (Ended s _) = chosen <|> ((\at -> latestStartedKey at races s) =<< since)
+endedKey _ _ _ _                        = Nothing
+
+-- | La sesión de FastF1 a la que pasa la tarjeta con una respuesta suya, y los pilotos con
+-- los que pasa: la que acabó ('endedKey'), si la respuesta es de ella y trae la vuelta de
+-- algún coche, o dice que le falta en una parte. 'Nothing' es seguir como está: con lo
+-- último del directo si acabó, y siempre si sigue, se congeló o nunca lo vio.
+takeover :: Maybe SessionKey -> LiveCard -> LapComparison -> Maybe (SessionKey, [DriverEntry])
+takeover ended (Ended _ rows) c = do
+  k <- ended
+  guard ((readSessionKey =<< lcSession c) == Just k)
+  guard (not (null (lcEntries c)) && not (noneHasLap c))
+  pure (k, liveDrivers rows)
+takeover _ _ _ = Nothing
+
 -- | Lo que se pinta: la comparación del directo si la hay, o lo último de FastF1.
 shownState :: Maybe [LiveEntry] -> CState -> CState
 shownState (Just es) _ =
   Loaded MkLapComparison
-    {lcEntries = map leEntry es, lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+    {lcEntries = map leEntry es, lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
 shownState Nothing s   = s
 
 -- | Lo que falta de la telemetría de lo que se enseña de FastF1, solo en los modos con

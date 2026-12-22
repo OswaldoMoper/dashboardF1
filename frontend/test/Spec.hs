@@ -9,7 +9,7 @@ import           Common.Comparison           (Added (..), Baseline (..),
                                               LiveCard (..), LiveEntry (..),
                                               WithGroups (..), chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
-                                              deltaFormula)
+                                              deltaFormula, markedRule)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race, raceOverview,
@@ -24,7 +24,9 @@ import           Common.RaceControl          (MessageKind (..),
 import           Common.Radio                (RadioMessage (..))
 import           Common.Saved                (Shown (..), factoryShown,
                                               sameShown)
-import           Common.Session              (SessionCode (..), SessionKey (..),
+import           Common.Session              (SeasonRace (..),
+                                              SeasonSession (..),
+                                              SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
                                               Poll (..), noticesHeldLabel,
@@ -657,6 +659,61 @@ cardSpec = do
       C.lapsAsked quali (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Just "part-2")
       C.lapsAsked quali LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "part-2,last")
 
+  describe "endedKey" $ do
+    it "acabada, la elegida; sin elegir, la última del calendario que empezó, si es del mismo tipo" $ do
+      C.endedKey (Just sprint) (Just 5000) season (Ended quali rows) `shouldBe` Just sprint
+      C.endedKey Nothing (Just 5000) season (Ended quali rows) `shouldBe` Just q22
+      C.endedKey Nothing (Just 9000) season (Ended quali rows) `shouldBe` Nothing
+
+    it "sin calendario no se sabe cuál es; y sin acabar, ninguna" $ do
+      C.endedKey Nothing (Just 5000) [] (Ended quali rows) `shouldBe` Nothing
+      [ C.endedKey c (Just 5000) season card | c <- [Nothing, Just q22], card <- [Offline, Following quali rows, Frozen quali rows] ]
+        `shouldBe` replicate 6 Nothing
+
+    it "la sesión queda fija al acabar: ni la hora de después ni el calendario que llega tarde la cambian" $ do
+      let race21 = Ended (Just baseSession {siName = "Race"}) rows
+          since = foldl (\at (now, card) -> C.endedSince now card at) Nothing
+          later = since [(1500, Following Nothing rows), (2000, race21), (9500, race21)]
+      later `shouldBe` Just 2000
+      C.endedKey Nothing later [] race21 `shouldBe` Nothing
+      C.endedKey Nothing later season race21 `shouldBe` Just (SessionKey 2026 21 Race)
+      since [(2000, race21), (8000, Following Nothing rows), (9500, race21)] `shouldBe` Just 9500
+      since [(2000, race21), (3000, Offline)] `shouldBe` Nothing
+
+    it "solo la tarjeta que enseña lo último del directo: los demás tipos no tienen sesión acabada" $
+      [ t | t <- chartTypesInOrder, isJust (C.endedKey (Just q22) (Just 5000) season (C.liveFor (Ended quali rows) t)) ]
+        `shouldBe` [SectorDelta]
+
+  describe "takeover" $ do
+    let ended = Ended quali rows
+        from s = (comparisonN 0) {lcSession = s}
+        bare part = (from (Just "2026-22-Q")) {lcEntries = [MkComparisonEntry "16" "LEC" "" part Nothing Nothing []]}
+    it "acabada, pasa a FastF1 con la respuesta de esa sesión, con los pilotos del directo por número" $
+      C.takeover (Just q22) ended (from (Just "2026-22-Q"))
+        `shouldBe` Just (q22, C.gridFor (Just (quali, rows)) [])
+
+    it "una respuesta de otra sesión, o que no dice de cuál es, no la mueve" $
+      map (C.takeover (Just q22) ended . from) [Just "2026-21-R", Just "2026-22-R", Nothing]
+        `shouldBe` replicate 3 Nothing
+
+    it "de esa sesión y sin ninguna vuelta todavía, sigue con lo último del directo" $ do
+      C.takeover (Just q22) ended (bare Nothing) `shouldBe` Nothing
+      C.takeover (Just q22) ended (from (Just "2026-22-Q")) {lcEntries = []} `shouldBe` Nothing
+
+    it "si a los elegidos solo les falta la de una parte, FastF1 ya la tiene: pasa" $
+      fmap fst (C.takeover (Just q22) ended (bare (Just "Q3"))) `shouldBe` Just q22
+
+    it "en vivo, congelada o sin directo no pasa; ni sin saber qué sesión acabó" $ do
+      [ C.takeover (Just q22) card (from (Just "2026-22-Q")) | card <- [Offline, Following quali rows, Frozen quali rows] ]
+        `shouldBe` replicate 3 Nothing
+      C.takeover Nothing ended (from (Just "2026-22-Q")) `shouldBe` Nothing
+
+    it "la Q2 marcada en el directo sigue marcada y es la que se pide a FastF1 al pasar" $ do
+      let live = (\s -> s {siPart = Just 3}) <$> quali
+      map (\(k, l) -> markedRule k l (PartLap 2)) [(Nothing, Just live), (Just q22, Nothing)]
+        `shouldBe` [PartLap 2, PartLap 2]
+      C.lapsAsked (Just q22) (PartLap 2) ["16", "1"] [] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "part-2")
+
   describe "shownState" $ do
     it "con la comparación del directo, esa, sin muestras ni avisos" $
       C.shownState (Just [entryOf "16" True]) (C.Loaded (comparisonN 100))
@@ -695,6 +752,13 @@ cardSpec = do
       C.noLapNote Nothing C.Loading "16" `shouldBe` Nothing
   where
     following = Following Nothing (liveRows raceTable)
+    rows = liveRows raceTable
+    quali = Just baseSession {siName = "Qualifying"}
+    q22 = SessionKey 2026 22 Qualifying
+    sprint = SessionKey 2026 22 Sprint
+    season =
+      [ SeasonRace 21 "Las Vegas Grand Prix" [SeasonSession (SessionKey 2026 21 Race) 1000]
+      , SeasonRace 22 "Qatar Grand Prix" [SeasonSession q22 4000, SeasonSession (SessionKey 2026 22 Race) 9000] ]
     fastGrid = [MkDriverEntry "1" "VER" "Red Bull Racing", MkDriverEntry "16" "LEC" "Ferrari"]
     gap = MkTelemetryGap 0.04 "2026-11-07T00:40:05Z"
     states = [C.Loading, C.Failed, C.NotFound, C.Loaded (comparisonN 3)]
@@ -1139,7 +1203,7 @@ liveSpec = describe "Widgets.Live.Helper" $ do
 -- | Comparaciones de un coche distintas entre sí, por el número de muestras.
 comparisonN :: Int -> LapComparison
 comparisonN n =
-  MkLapComparison {lcEntries = [MkComparisonEntry "16" "LEC" "1:35.000" Nothing (Just (27, 32, 36)) Nothing []], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+  MkLapComparison {lcEntries = [MkComparisonEntry "16" "LEC" "1:35.000" Nothing (Just (27, 32, 36)) Nothing []], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
 
 -- | Lo que 'C.step' tiene que dejar tras la serie: la última buena; 'C.Failed' si hubo
 -- respuestas y ninguna buena; 'C.Loading' si no hubo ninguna.

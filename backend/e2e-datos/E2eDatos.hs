@@ -269,6 +269,7 @@ comparison = MkLapComparison
   , lcNotice    = ""
   , lcTelemetry = Nothing
   , lcCut       = Nothing
+  , lcSession   = Just "2026-21-R"
   }
   where
     entry car code lap s1 s2 = MkComparisonEntry

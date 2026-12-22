@@ -574,6 +574,7 @@ main = hspec $ do
             , lcNotice = ""
             , lcTelemetry = Nothing
             , lcCut = Nothing
+            , lcSession = Nothing
             }
 
     it "pasa tal cual lo que falta de la telemetría, si el microservicio lo manda" $
@@ -583,6 +584,9 @@ main = hspec $ do
     it "pasa tal cual dónde acaba el archivo cortado; sin saber cuántas tuvo, sin ellas" $
       map (lcCut . comparisonOf) [comparisonCut, comparisonCutUnknown, comparisonWithGap]
         `shouldBe` [Just (MkArchiveCut 56 (Just 71)), Just (MkArchiveCut 23 Nothing), Nothing]
+
+    it "pasa tal cual de qué sesión es, si el microservicio lo dice" $
+      map (lcSession . comparisonOf) [comparisonCut, comparisonCutUnknown] `shouldBe` [Just "2026-20-R", Nothing]
 
     it "decodifica un coche sin vuelta en vez de tumbar el objeto" $ do
       -- El caso medido en Monza (el 16) y Zandvoort (el 87 y el 3): el servicio
@@ -596,7 +600,7 @@ main = hspec $ do
       comparable (comparisonOf comparisonWithoutLaps) `shouldBe` False
 
   describe "LapComparison en JSON" $ do
-    let bare = MkLapComparison {lcEntries = [], lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+    let bare = MkLapComparison {lcEntries = [], lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
     it "sin lcTelemetry o con null se lee como Nothing, como lo grabado de antes" $ do
       eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0,\"lcNotice\":\"\"}" `shouldBe` Right bare
       eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0,\"lcNotice\":\"\",\"lcTelemetry\":null}"
@@ -611,6 +615,10 @@ main = hspec $ do
     it "dónde acaba el archivo cortado va y vuelve igual, sepa o no cuántas tuvo" $
       [ eitherDecode (encode c) | k <- [Just 71, Nothing], let c = bare {lcCut = Just (MkArchiveCut 56 k)} ]
         `shouldBe` [ Right (bare {lcCut = Just (MkArchiveCut 56 k)}) | k <- [Just 71, Nothing] ]
+
+    it "de qué sesión es va y vuelve igual" $ do
+      let c = bare {lcSession = Just "2026-22-Q"}
+      eitherDecode (encode c) `shouldBe` Right c
 
     it "sin lcNotice no se lee: lo de antes sigue siendo obligatorio" $
       (eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0}" :: Either String LapComparison)
@@ -10838,7 +10846,7 @@ comparisonWithGap =
 -- | México 2026 (@2026-19-R@), con el archivo de F1 cortado: el microservicio añade
 -- @lcCut@ con la vuelta en que acaba y las de su resultado (medido en la sesión 160).
 comparisonCut :: ByteString
-comparisonCut = "{\"lcSamples\":0,\"lcEntries\":[],\"lcCut\":{\"lastLap\":56,\"laps\":71}}"
+comparisonCut = "{\"lcSession\":\"2026-20-R\",\"lcSamples\":0,\"lcEntries\":[],\"lcCut\":{\"lastLap\":56,\"laps\":71}}"
 
 -- | Cortada sin saber cuántas tuvo: @laps@ nulo.
 comparisonCutUnknown :: ByteString

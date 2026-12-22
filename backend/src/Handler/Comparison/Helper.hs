@@ -51,6 +51,7 @@ data RawComparison = RawComparison
   , rcSamples   :: Int
   , rcTelemetry :: Maybe RawGap
   , rcCut       :: Maybe RawCut
+  , rcSession   :: Maybe Text
   }
   deriving (Eq, Show)
 
@@ -61,6 +62,7 @@ instance FromJSON RawComparison where
       <*> o .:? "lcSamples" .!= 0
       <*> o .:? "lcTelemetry"
       <*> o .:? "lcCut"
+      <*> o .:? "lcSession"
 
 -- | Dónde acaba el archivo de F1, tal como lo emite el microservicio si la sesión no
 -- llegó entera; @laps@ nulo o ausente si no se sabe cuántas tuvo.
@@ -123,6 +125,7 @@ assembleComparison raw =
     , lcNotice    = ""
     , lcTelemetry = gap <$> rcTelemetry raw
     , lcCut       = cut <$> rcCut raw
+    , lcSession   = rcSession raw
     }
   where
     gap g = MkTelemetryGap {tgCoverage = rgCoverage g, tgRetryAt = rgRetryAt g}

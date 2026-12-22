@@ -180,7 +180,7 @@ def _warm(attempt: str) -> bool:
     except Exception as exc:
         _say(f"la última carrera no se pudo cargar ({attempt}): {_why(exc)}")
         return False
-    key = f"{session.event.year}-{int(session.event['RoundNumber'])}-R"
+    key = _session_name("latest", session)
     if _is_empty(session):
         _say(
             f"última carrera vacía ({key}): sin datos del archivo; se vuelve a pedir "
@@ -189,6 +189,14 @@ def _warm(attempt: str) -> bool:
     else:
         _say(f"última carrera en memoria ({key}, {time.monotonic() - started:.1f} s)")
     return True
+
+
+def _session_name(session_key: str, session: Any) -> str:
+    """La clave ``AÑO-RONDA-SESIÓN`` de la sesión que se pidió como ``session_key``:
+    la misma, o con ``latest`` la de la carrera cargada."""
+    if session_key != "latest":
+        return session_key
+    return f"{session.event.year}-{int(session.event['RoundNumber'])}-R"
 
 
 def _why(exc: Exception) -> str:
@@ -987,8 +995,8 @@ def comparison(
     (``last_flying``), o ``part-1`` a ``part-3``, la más rápida de esa parte de la
     clasificación; una para todos o una por coche, en el orden de ``drivers``.
 
-    Devuelve **un objeto**: ``lcSamples`` y ``lcEntries``, un coche por número
-    pedido. La Δ no viaja: la calcula ``common`` desde ``ceSectors``
+    Devuelve **un objeto**: ``lcSession``, la clave de la sesión (``_session_name``);
+    ``lcSamples``, y ``lcEntries``, un coche por número pedido. La Δ no viaja: la calcula ``common`` desde ``ceSectors``
     (``Common.Comparison.deltasAgainst``), contra la referencia o contra el más
     rápido. Con ``samples`` > 0, cada coche lleva además dónde cruzó S1 y S2
     (``ceFrontiers``) y su traza (``ceTrace``); con 0 no se toca la telemetría. Si
@@ -1023,6 +1031,7 @@ def comparison(
     picks = _resolve_laps(laps, len(numbers))
     parts = _qualifying_parts(session)
     reply: Dict[str, Any] = {
+        "lcSession": _session_name(session_key, session),
         "lcSamples": samples,
         "lcEntries": [
             _comparison_entry(session, n, samples, parts, pick)
