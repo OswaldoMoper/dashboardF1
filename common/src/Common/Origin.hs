@@ -2,10 +2,8 @@
 --
 -- La escalera @try@ → cache → dummy (2026-07-22) tiene __tres
 -- salidas buenas__ y hasta hoy las tres se servían iguales: un @200@ indistinguible.
--- Con la fuente de OpenF1 devolviendo @401@ durante las sesiones en vivo
--- (2026-09-06 b) eso dejó de ser un detalle — la página enseña
--- el dummy como si fuera la carrera—, así que la procedencia pasa a viajar con la
--- respuesta.
+-- Con una fuente que no contesta la página enseñaría el dummy como si fuera la
+-- carrera, así que la procedencia viaja con la respuesta.
 --
 -- __Es ortogonal a "Outcome" y por eso no es un constructor suyo.__ Aquél responde
 -- «¿merece respuesta esta petición?» y solo lo usan las tres áreas que hablan con el
@@ -20,7 +18,7 @@
 --
 -- __El módulo responde dos preguntas, y son independientes.__ 'Origin' dice __qué
 -- peldaño__ de la escalera sirvió el dato; 'Source' dice __de qué fuente__ salió.
--- Un dato fresco puede venir del feed o de OpenF1, y uno guardado conserva la
+-- Un dato fresco puede venir del feed o de FastF1, y uno guardado conserva la
 -- fuente que tenía cuando se guardó. Cruzarlas en un solo tipo daría seis valores
 -- de los que dos no existen —el respaldo estático no tiene fuente— y obligaría a
 -- cada lector a casar contra casos que no le llegan.
@@ -61,10 +59,8 @@ data Origin
   | -- | Lo guardado, servido __porque aún vale__ y no porque nadie contestara: el
     -- backend decidió no volver a preguntar tan pronto.
     --
-    -- __Existe para que 'Cached' siga significando una sola cosa.__ Desde que el
-    -- backend se frena a sí mismo para caber en el presupuesto de la fuente
-    -- (2026-09-17: OpenF1 acepta 30 peticiones por minuto), la mayoría de las
-    -- respuestas salen de lo guardado sin que nada haya fallado. Servirlas como
+    -- __Existe para que 'Cached' siga significando una sola cosa.__ Entre sesiones
+    -- las respuestas salen de lo guardado sin que nada haya fallado. Servirlas como
     -- 'Cached' haría que su aviso —«la fuente no responde ahora mismo»— fuese falso
     -- la mayor parte del tiempo, y con él la única señal de fallo que tiene la
     -- página.
@@ -160,18 +156,16 @@ withInstant at base = maybe base (\t -> base <> " (" <> t <> ")") (nonBlank =<< 
 
 -- | De qué fuente salió el dato.
 --
--- El feed y OpenF1 son __complementarios y no redundantes__ (2026-09-12 (h)): el feed
--- publica mientras la sesión rueda y calla después; OpenF1 cierra con @401@ mientras
--- rueda y abre después. Por eso ninguna sustituye a la otra y la respuesta tiene que
--- decir cuál contestó. FastF1 da las vueltas y la telemetría de las sesiones acabadas.
+-- El feed y FastF1 son __complementarios y no redundantes__: el feed publica mientras
+-- la sesión rueda y se vacía después; FastF1 da la tabla, las vueltas y la telemetría
+-- de las sesiones acabadas. Por eso ninguna sustituye a la otra y la respuesta tiene
+-- que decir cuál contestó.
 --
 -- No hay constructor para el respaldo estático: no salió de ninguna fuente, y por eso
 -- la cabecera __falta__ en ese caso en vez de llevar un valor inventado.
 data Source
   = -- | El feed oficial de cronometraje, a través del microservicio.
     Feed
-  | -- | La API pública de OpenF1.
-    OpenF1
   | -- | El archivo de F1 leído con FastF1, a través del microservicio.
     FastF1
   deriving stock (Eq, Show, Enum, Bounded)
@@ -187,7 +181,6 @@ sourceHeader = "X-Data-Source"
 -- 'originLabel': es un valor de protocolo, no un texto para leer.
 sourceLabel :: Source -> Text
 sourceLabel Feed   = "feed"
-sourceLabel OpenF1 = "openf1"
 sourceLabel FastF1 = "fastf1"
 
 -- | La fuente a partir del valor de la cabecera, con el criterio de 'originFrom':
@@ -196,7 +189,6 @@ sourceFrom :: Text -> Maybe Source
 sourceFrom raw =
   case T.toLower (T.strip raw) of
     "feed"   -> Just Feed
-    "openf1" -> Just OpenF1
     "fastf1" -> Just FastF1
     _        -> Nothing
 
@@ -206,7 +198,6 @@ sourceFrom raw =
 -- fundirlos ataría el texto de la pantalla al valor del protocolo.
 sourceName :: Source -> Text
 sourceName Feed   = "Feed oficial"
-sourceName OpenF1 = "OpenF1"
 sourceName FastF1 = "FastF1"
 
 -- | El texto si dice algo, 'Nothing' si está en blanco. Una cabecera presente pero

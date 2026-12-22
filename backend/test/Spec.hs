@@ -2329,7 +2329,7 @@ main = hspec $ do
       (freezeClock . freezeClock) raceSessionFixture
         `shouldBe` freezeClock raceSessionFixture
 
-  -- La otra punta del 59: entre el «finalizada» del feed y la vuelta de OpenF1 se sirve
+  -- La otra punta del 59: entre el «finalizada» del feed y el relevo de FastF1 se sirve
   -- lo guardado, que era la última tabla del feed con «en marcha».
   describe "finaliseBox" $ do
     it "lo guardado del feed pasa a finalizada de oídas, con su instante y sus filas" $
@@ -2342,9 +2342,9 @@ main = hspec $ do
               { liveSession = Just raceSessionFixture { siState = Just finalisedHeard' } }
           )
 
-    it "lo que salió de OpenF1 no se toca, porque el feed no habla de esa tabla" $
-      finaliseBox finalisedHeard' (raceStartsAt, OpenF1, liveTableFixture)
-        `shouldBe` (raceStartsAt, OpenF1, liveTableFixture)
+    it "lo que salió de FastF1 no se toca, porque el feed no habla de esa tabla" $
+      finaliseBox finalisedHeard' (raceStartsAt, FastF1, liveTableFixture)
+        `shouldBe` (raceStartsAt, FastF1, liveTableFixture)
 
     it "sin sesión no hay a quién ponérselo, y la tabla sigue igual" $
       let bare = liveTableFixture { liveSession = Nothing }
@@ -4358,7 +4358,7 @@ main = hspec $ do
       map (comparisonIsLive (Just Feed) . Just . stateOf) [SessionInactive, SessionFinalised] `shouldBe` [False, False]
       comparisonIsLive (Just Feed) (Just (stateless "Singapore Grand Prix")) `shouldBe` True
       comparisonIsLive (Just Feed) Nothing `shouldBe` True
-      comparisonIsLive (Just OpenF1) (Just (stateOf SessionStarted)) `shouldBe` False
+      comparisonIsLive (Just FastF1) (Just (stateOf SessionStarted)) `shouldBe` False
       comparisonIsLive Nothing (Just (stateOf SessionStarted)) `shouldBe` False
 
     it "un sector que no se lee, o que falta, deja la vuelta sin barras" $ do
@@ -4375,7 +4375,7 @@ main = hspec $ do
         step s  = liveCardStep (Just Feed) (Just (stateOf s))
         entry c d t secs = LiveEntry (MkComparisonEntry c d t Nothing secs Nothing []) ""
     it "sin haber visto el directo, nada que no esté en vivo la saca de FastF1" $ do
-      liveCardStep (Just OpenF1) started rowsA Offline `shouldBe` Offline
+      liveCardStep (Just FastF1) started rowsA Offline `shouldBe` Offline
       step SessionFinalised rowsA Offline `shouldBe` Offline
       step SessionInactive rowsA Offline `shouldBe` Offline
 
@@ -4384,7 +4384,7 @@ main = hspec $ do
       liveCardStep (Just Feed) started rowsB (Following started rowsA) `shouldBe` Following started rowsB
 
     it "si deja de venir del feed a media sesión, se congela con lo último" $ do
-      liveCardStep (Just OpenF1) started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
+      liveCardStep (Just FastF1) started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
       liveCardStep Nothing started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
       liveCardStep (Just Feed) started rowsB (Frozen started rowsA) `shouldBe` Following started rowsB
 
@@ -4392,7 +4392,7 @@ main = hspec $ do
       step SessionFinalised rowsB (Following started rowsA) `shouldBe` Ended started rowsA
       step SessionInactive rowsB (Following started rowsA) `shouldBe` Ended started rowsA
       step SessionFinalised rowsB (Frozen started rowsA) `shouldBe` Ended started rowsA
-      liveCardStep (Just OpenF1) started rowsB (Ended started rowsA) `shouldBe` Ended started rowsA
+      liveCardStep (Just FastF1) started rowsB (Ended started rowsA) `shouldBe` Ended started rowsA
       liveCardStep (Just Feed) started rowsB (Ended started rowsA) `shouldBe` Following started rowsB
 
     it "las filas que se pintan: las de cada estado, ninguna sin directo" $ do
@@ -6675,26 +6675,26 @@ main = hspec $ do
 
   -- El segundo eje del módulo, y va aparte porque es una pregunta distinta: el
   -- peldaño dice qué sirvió el dato y la fuente de dónde salió. Las dos fuentes son
-  -- complementarias —el feed publica mientras la sesión rueda y OpenF1 después—, así
+  -- complementarias —el feed publica mientras la sesión rueda y FastF1 después—, así
   -- que ningún valor de un eje implica uno del otro.
   describe "Common.Origin — la fuente" $ do
     it "cada fuente tiene su valor de cabecera, y son distintos entre sí" $
-      map sourceLabel [minBound .. maxBound] `shouldBe` ["feed", "openf1", "fastf1"]
+      map sourceLabel [minBound .. maxBound] `shouldBe` ["feed", "fastf1"]
 
     it "lee el valor tal cual lo emite el backend" $
-      map sourceFrom ["feed", "openf1", "fastf1"] `shouldBe` [Just Feed, Just OpenF1, Just FastF1]
+      map sourceFrom ["feed", "fastf1"] `shouldBe` [Just Feed, Just FastF1]
 
     it "tolera espacios y mayúsculas, como la procedencia" $
-      map sourceFrom ["  FEED ", "OpenF1"] `shouldBe` [Just Feed, Just OpenF1]
+      map sourceFrom ["  FEED ", "FastF1"] `shouldBe` [Just Feed, Just FastF1]
 
     it "no adivina: lo que no reconoce es Nothing" $
-      map sourceFrom ["", "   ", "open f1", "fast f1", "sample"]
+      map sourceFrom ["", "   ", "openf1", "fast f1", "sample"]
         `shouldBe` [Nothing, Nothing, Nothing, Nothing, Nothing]
 
     -- Uno lo lee una máquina y el otro una persona; si coincidieran, el texto de la
     -- pantalla quedaría atado al valor del protocolo.
     it "el nombre que se lee no es el valor que viaja" $
-      map sourceName [minBound .. maxBound] `shouldBe` ["Feed oficial", "OpenF1", "FastF1"]
+      map sourceName [minBound .. maxBound] `shouldBe` ["Feed oficial", "FastF1"]
 
     -- Los tres nombres los leen los dos extremos, así que clavarlos aquí es lo que
     -- impide renombrar uno de un lado y dejar al otro buscando el viejo.
@@ -6719,19 +6719,19 @@ main = hspec $ do
       headersOf (withProvenance (Provenanced Fresh (Just Feed) Nothing liveTableFixture))
         `shouldBe` (Header "fresh", MissingHeader, Header "feed")
 
-    it "el dato fresco de OpenF1 dice que es de OpenF1, con la misma procedencia" $
+    it "el dato fresco de FastF1 dice que es de FastF1, con la misma procedencia" $
       -- La mitad que hace falta la cabecera: los dos peldaños son `fresh` y sin
       -- ella la página no puede distinguir la sesión en marcha de la terminada.
       headersOf
-        (withProvenance (Provenanced Fresh (Just OpenF1) Nothing namelessTableFixture))
-        `shouldBe` (Header "fresh", MissingHeader, Header "openf1")
+        (withProvenance (Provenanced Fresh (Just FastF1) Nothing namelessTableFixture))
+        `shouldBe` (Header "fresh", MissingHeader, Header "fastf1")
 
     it "el dato guardado lleva la procedencia, el instante y la fuente que tenía" $
       -- La fuente sale de la caja de la cache, no se adivina: lo guardado conserva
       -- de dónde salió, o el tooltip afirmaría una fuente que no es.
       headersOf
-        (withProvenance (Provenanced Cached (Just OpenF1) (Just fetchInstant) liveTableFixture))
-        `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "openf1")
+        (withProvenance (Provenanced Cached (Just FastF1) (Just fetchInstant) liveTableFixture))
+        `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "lo que sale de FastF1 dice que es de FastF1; el ejemplo no lleva fuente" $
       ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing Comparison.dummy))
@@ -6751,8 +6751,8 @@ main = hspec $ do
       -- Lo que el cuarto sello cambia en el cable es solo la primera cabecera: el
       -- instante y la fuente son los de lo guardado, porque es lo guardado.
       headersOf
-        (withProvenance (Provenanced Recent (Just OpenF1) (Just fetchInstant) liveTableFixture))
-        `shouldBe` (Header "recent", Header "2026-09-11T14:03:22Z", Header "openf1")
+        (withProvenance (Provenanced Recent (Just FastF1) (Just fetchInstant) liveTableFixture))
+        `shouldBe` (Header "recent", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "el dato de ejemplo no lleva instante ni fuente, porque no tuvo ninguno" $
       headersOf (withProvenance (Provenanced Sample Nothing Nothing namelessTableFixture))
@@ -7029,16 +7029,16 @@ main = hspec $ do
 
   describe "Common.TyreStrategy.carriesStints" $ do
     it "sin sesión elegida y sin stints, solo la tabla del feed" $
-      map (\s -> carriesStints False s []) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` [True, False, False, False]
+      map (\s -> carriesStints False s []) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` [True, False, False]
 
     it "sin sesión elegida, una tabla que trae stints, venga de donde venga" $
-      map (\s -> carriesStints False s [carStint "16" "HARD" 1 5]) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` replicate 4 True
+      map (\s -> carriesStints False s [carStint "16" "HARD" 1 5]) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` replicate 3 True
 
     it "con una sesión elegida, venga de donde venga" $
-      map (\s -> carriesStints True s []) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` replicate 4 True
+      map (\s -> carriesStints True s []) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` replicate 3 True
 
   describe "Common.Session.notRunYet" $ do
     it "con una sesión elegida, sin filas es que aún no se ha corrido" $
@@ -7919,8 +7919,8 @@ main = hspec $ do
   describe "Common.Shown (indicador)" $ do
     it "recoge la procedencia, la fuente, el instante y el fallo de lo que se está enseñando" $
       indicatorFrom True True
-        (pollOf False (Just (Sourced (Just Cached) (Just OpenF1) (Just fetchedAtIso) [1 :: Int])) True)
-        `shouldBe` Indicator True (Just Cached) (Just OpenF1) (Just fetchedAtIso) True True True False
+        (pollOf False (Just (Sourced (Just Cached) (Just FastF1) (Just fetchedAtIso) [1 :: Int])) True)
+        `shouldBe` Indicator True (Just Cached) (Just FastF1) (Just fetchedAtIso) True True True False
 
     it "antes de la primera respuesta no hay nada que enseñar ni procedencia" $
       indicatorFrom False False (pollIdle :: Poll (Sourced [Int]))
@@ -8050,9 +8050,9 @@ main = hspec $ do
                    )
 
     it "una sesión elegida ya corrida, fresca o reciente: que no cambia, con su hora" $
-      map (\o -> indicatorTooltip ((offAir (shownFrom OpenF1 (Just o) (Just fetchedAtIso) False)) {indPast = True}))
+      map (\o -> indicatorTooltip ((offAir (shownFrom FastF1 (Just o) (Just fetchedAtIso) False)) {indPast = True}))
           [Fresh, Recent]
-        `shouldBe` replicate 2 "OpenF1 · Sesión terminada: no cambia (14:03 UTC)"
+        `shouldBe` replicate 2 "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
 
     it "una sesión elegida ya corrida que falla, o guardada porque no responde: el aviso de siempre" $ do
       let past i = i {indPast = True}
@@ -8092,11 +8092,11 @@ main = hspec $ do
     it "la tabla de FastF1 del relevo dice que la sesión terminó y no cambia" $
       map indicatorTooltip
           [ offAir (shownFrom FastF1 (Just Recent) (Just fetchedAtIso) False)
-          , offAir (shownFrom OpenF1 (Just Recent) (Just fetchedAtIso) False)
+          , offAir (shownFrom Feed (Just Recent) (Just fetchedAtIso) False)
           ]
         `shouldBe`
           [ "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
-          , "OpenF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
+          , "Feed oficial · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
           ]
 
     it "FastF1 reciente con sesión elegida o en curso conserva el aviso que ya tenía" $
@@ -8109,16 +8109,16 @@ main = hspec $ do
           , "FastF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
           ]
 
-    it "finalizada pero de OpenF1, o del feed sin finalizar, sigue con el aviso de siempre" $
+    it "finalizada pero de FastF1, o del feed sin finalizar, sigue con el aviso de siempre" $
       -- Se siembra también el caso que sí cambia, para que la aserción no pase con la
       -- rama nueva sin escribir.
       map indicatorTooltip
-          [ (shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) False) {indFinalised = True}
+          [ (shownFrom FastF1 (Just Cached) (Just fetchedAtIso) False) {indFinalised = True}
           , shownFrom Feed (Just Cached) (Just fetchedAtIso) False
           , finalisedFeed False
           ]
         `shouldBe`
-          [ "OpenF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
+          [ "FastF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
           , "Feed oficial · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
           , "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC)"
           ]
@@ -8161,8 +8161,8 @@ main = hspec $ do
     it "la fuente no cambia el punto: el color sigue siendo el del peldaño" $
       map indicatorClass
         [ shownFrom Feed   (Just Fresh)  Nothing             False
-        , shownFrom OpenF1 (Just Fresh)  Nothing             False
-        , shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) False
+        , shownFrom FastF1 (Just Fresh)  Nothing             False
+        , shownFrom FastF1 (Just Cached) (Just fetchedAtIso) False
         ]
         `shouldBe` [ "widget__badge widget__badge--live"
                    , "widget__badge widget__badge--live"
@@ -8170,18 +8170,18 @@ main = hspec $ do
                    ]
 
     it "la fuente va delante y con su nombre legible, no con el valor de la cabecera" $
-      map (\s -> indicatorTooltip (shownFrom s (Just Fresh) Nothing False)) [Feed, OpenF1]
+      map (\s -> indicatorTooltip (shownFrom s (Just Fresh) Nothing False)) [Feed, FastF1]
         `shouldBe` [ "Feed oficial · En vivo: se actualiza cada "
                        <> T.pack (show liveRefreshSeconds) <> " s"
-                   , "OpenF1 · En vivo: se actualiza cada "
+                   , "FastF1 · En vivo: se actualiza cada "
                        <> T.pack (show liveRefreshSeconds) <> " s"
                    ]
 
     -- El caso largo, que es el que la fuente podía empeorar: dos frases compuestas
     -- más la etiqueta. Por eso la fuente va delante y separada por «·».
     it "guardado, fallo y fuente caben los tres, y la fuente no encadena otra frase" $
-      indicatorTooltip (shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) True)
-        `shouldBe` "OpenF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC). \
+      indicatorTooltip (shownFrom FastF1 (Just Cached) (Just fetchedAtIso) True)
+        `shouldBe` "FastF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC). \
                    \No se pudo recargar: se muestra la tabla anterior"
 
     it "el dato fresco que no se pudo recargar conserva su fuente" $

@@ -747,7 +747,7 @@ tyreStrategySpec = describe "Widgets.TyreStrategy.Helper.tyreStateOf" $ do
   it "una tabla de otra fuente, o sin fuente, no tiene stints" $
     mapM_ (\src -> TS.tyreStateOf False (pollWith (Just (sourcedBy src raceTable)) False False)
                      `shouldBe` TS.NoStints)
-          [Just OpenF1, Just FastF1, Nothing]
+          [Just FastF1, Nothing]
 
   it "con una sesión elegida, los juegos de cualquier fuente; sin filas, NotRun" $ do
     setsOf (TS.tyreStateOf True (pollWith (Just (sourcedBy (Just FastF1) raceTable)) False False))

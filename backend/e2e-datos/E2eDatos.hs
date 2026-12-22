@@ -209,7 +209,7 @@ feedP3 = LiveTable
       _ -> []
       where mark i o pe = SectorMark (ss !! i) "" o pe
 
--- | La carrera ya acabada, como la sirve OpenF1: sin stints ni sectores, y tres
+-- | La carrera ya acabada, servida como de FastF1: sin stints ni sectores, y tres
 -- abandonos al final.
 liveRace :: LiveTable
 liveRace = LiveTable
@@ -286,7 +286,7 @@ drivers :: [DriverEntry]
 drivers = [MkDriverEntry {deNumber = drNumber d, deCode = drCode d, deTeam = drTeam d} | d <- grid]
 
 -- | El HAR que la e2e reproduce: una respuesta por ruta que la página pide al cargar.
--- El directo lleva la procedencia de OpenF1 en sus cabeceras, como lo sirve el backend.
+-- El directo lleva en sus cabeceras la procedencia de una carrera acabada: FastF1.
 harJson :: Value
 harJson = object
   [ "log" .= object
@@ -299,7 +299,7 @@ harJson = object
           , entry "live"
               [ ("X-Data-Fetched-At", "2026-11-07T00:00:00Z")
               , ("X-Data-Origin", "recent")
-              , ("X-Data-Source", "openf1")
+              , ("X-Data-Source", "fastf1")
               ]
               (toJSON liveRace)
           ]
