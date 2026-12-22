@@ -2710,6 +2710,13 @@ main = hspec $ do
       (sessionStateLabel SessionRedFlag, sessionStateFrom "Red")
         `shouldBe` ("Red", SessionRedFlag)
 
+    it "la parte terminada con roja viaja con su nombre y vuelve igual, y no rueda aunque siga viva" $ do
+      let ended = SessionRedEnded "Q2"
+      (sessionStateLabel ended, sessionStateFrom (sessionStateLabel ended))
+        `shouldBe` ("RedEnded:Q2", ended)
+      (sessionInProgress (Just ended), sessionRolling (Just ended), sessionIsLive ended)
+        `shouldBe` (False, True, True)
+
   -- La roja del topic SessionStatus, con los avisos REALES de dos grabaciones: la
   -- carrera de México (2026-11-01, 14:00 locales, 20:00 UTC), cuya roja llegó como
   -- «RED FLAG - RACE SUSPENDED» sin bandera de pista y se reanudó sin verde (topic
@@ -2949,11 +2956,48 @@ main = hspec $ do
           ]
             `shouldBe` [Just (Countdown "Reanuda" 60), Nothing]
 
-    it "Brasil Q2: con la roja y la parte que no se reanuda cuenta hasta Q3; sin el aviso de Q3, nada" $
+    it "Brasil Q2: Aborted y Finished sin Started la da por terminada con roja, hasta que sale la Q3" $
       let q2 = (malaysiaQuali "" "Started")
                  { fsType = "Qualifying", fsName = "Qualifying"
                  , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
-                 , fsTopicStatus = Just "Finished", fsPart = Just 2
+                 , fsFlags = [ FeedFlag "2026-11-07T20:03:18" "RED" "Track"
+                             , FeedFlag "2026-11-07T20:05:29" "CLEAR" "Track"
+                             , FeedFlag "2026-11-07T20:14:00" "GREEN" "Track" ]
+                 , fsNotices =
+                     [ notice "2026-11-07T20:04:28" "Q2 WILL NOT BE RESUMED"
+                     , notice "2026-11-07T20:05:01" "START OF Q3 WILL BE DELAYED"
+                     , notice "2026-11-07T20:10:42" "Q3 WILL START AT 17:14"
+                     ]
+                 }
+          -- Lo que había llegado hasta `utc`, con el topic y la parte de ese instante.
+          shownAt topic part utc h m s =
+            let sh = feedSession (UTCTime (fromGregorian 2026 11 7) (fromIntegral (h * 3600 + m * 60 + s :: Int)))
+                       q2 { fsTopicStatus = Just topic, fsPart = Just part
+                          , fsFlags   = filter ((<= utc) . ffUtc) (fsFlags q2)
+                          , fsNotices = filter ((<= utc) . fnUtc) (fsNotices q2) }
+             in (siState sh, siCountdown sh)
+          ended = Just (StateReading (SessionRedEnded "Q2") Heard)
+       in [ shownAt "Aborted"  2 "2026-11-07T20:04:40" 20 4 40
+          , shownAt "Finished" 2 "2026-11-07T20:05:50" 20 5 50
+          , shownAt "Finished" 2 "2026-11-07T20:11:00" 20 11 0
+          , shownAt "Finished" 3 "2026-11-07T20:13:00" 20 13 0
+          , shownAt "Inactive" 3 "2026-11-07T20:13:30" 20 13 30
+          , shownAt "Started"  3 "2026-11-07T20:14:01" 20 14 1
+          ]
+            `shouldBe`
+              [ (Just (StateReading SessionRedFlag Heard), Nothing)
+              , (ended, Nothing)
+              , (ended, Just (Countdown "Q3" 180))
+              , (ended, Just (Countdown "Q3" 60))
+              , (ended, Just (Countdown "Q3" 30))
+              , (Just (StateReading SessionStarted Heard), Nothing)
+              ]
+
+    it "Brasil Q2: con el topic en Aborted y la roja, el aviso de la Q3 cuenta hasta ella y sigue la roja" $
+      let q2 = (malaysiaQuali "" "Started")
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+                 , fsTopicStatus = Just "Aborted", fsPart = Just 2
                  , fsFlags = [FeedFlag "2026-11-07T20:03:18" "RED" "Track"]
                  , fsNotices =
                      [ notice "2026-11-07T20:04:28" "Q2 WILL NOT BE RESUMED"
@@ -2961,14 +3005,21 @@ main = hspec $ do
                      , notice "2026-11-07T20:10:42" "Q3 WILL START AT 17:14"
                      ]
                  }
-          early = q2 { fsNotices = take 2 (fsNotices q2) }
-          shownAt fs h m s = let sh = feedSession (UTCTime (fromGregorian 2026 11 7) (fromIntegral (h * 3600 + m * 60 + s :: Int))) fs
-                              in (siState sh, siCountdown sh)
-       in [ shownAt q2 20 11 0, shownAt early 20 6 0 ]
-            `shouldBe`
-              [ (Just (StateReading SessionRedFlag Heard), Just (Countdown "Q3" 180))
-              , (Just (StateReading SessionRedFlag Heard), Nothing)
-              ]
+          sh = feedSession (UTCTime (fromGregorian 2026 11 7) (20 * 3600 + 11 * 60)) q2
+       in (siState sh, siCountdown sh)
+            `shouldBe` (Just (StateReading SessionRedFlag Heard), Just (Countdown "Q3" 180))
+
+    it "terminada con roja: sin aviso es la parte del feed; en la Sprint, SQ; fuera de clasificación, sigue la roja" $
+      let ended kind name = siState (feedSession (UTCTime (fromGregorian 2026 11 7) (20 * 3600 + 6 * 60))
+            (malaysiaQuali "" "Started")
+              { fsType = kind, fsName = name
+              , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+              , fsTopicStatus = Just "Finished", fsPart = Just 3
+              , fsFlags = [FeedFlag "2026-11-07T20:03:18" "RED" "Track"]
+              , fsNotices = [] })
+       in [ended "Qualifying" "Qualifying", ended "Qualifying" "Sprint Qualifying", ended "Practice" "Practice 1"]
+            `shouldBe` map (Just . (`StateReading` Heard))
+              [SessionRedEnded "Q3", SessionRedEnded "SQ3", SessionRedFlag]
 
     it "Brasil Q1: con la roja y «Q1 WILL RESUME AT 16:26» sigue contando hasta la reanudación" $
       let q1 = (malaysiaQuali "" "Started")
@@ -3822,6 +3873,13 @@ main = hspec $ do
         `shouldBe`
           [ [PieceFlag ChequeredFlag], [PieceFlag RedFlag]
           , [PieceWord "En marcha"], [PieceWord "Finalizada"] ]
+
+    it "la parte terminada con roja se dice con palabras, con la cuenta detrás y sin la pista" $
+      map (bandPieces (Just (SessionRedEnded "Q2")) (Just TrackRed))
+          [Just "Q3 en 3:00 · 17:14 (anunciada)", Nothing]
+        `shouldBe`
+          [ [PieceWord "Q2 terminada con roja", PieceWord "Q3 en 3:00 · 17:14 (anunciada)"]
+          , [PieceWord "Q2 terminada con roja"] ]
 
     it "la pista va detrás del estado, dibujada o nombrada" $
       map (\t -> bandPieces (Just SessionStarted) (Just t) Nothing)
