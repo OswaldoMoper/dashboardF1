@@ -19,7 +19,7 @@ Con live timing, telemetría, comparación de vueltas, estrategias de neumático
 
 ## Datos
 
-Los datos se leen en el momento de OpenF1, Jolpica, FastF1 y el feed en directo.
+Los datos se leen en el momento del feed en directo, FastF1 y Jolpica.
 El archivo de sesiones acabadas de F1 pide una cuenta de F1TV. La sesión se inicia
 en la terminal con `dashboardF1-f1tv` y dura unos cuatro días; sin ella, FastF1 no
 carga las sesiones acabadas y Lap Comparison y Telemetry enseñan un ejemplo. Lap

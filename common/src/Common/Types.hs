@@ -334,7 +334,7 @@ instance FromJSON SessionState where
 -- conteste.
 --
 -- __Lo que sí deja de publicar, más tarde, son las filas__, y entonces la tabla
--- vacía basta para bajar a OpenF1 sin este predicado. Medido a los dos lados: el
+-- vacía basta para servir lo guardado sin este predicado. Medido a los dos lados: el
 -- feed servía la clasificación final el mismo día de la carrera y el siguiente, y a
 -- los dos días ya no. O sea que la ventana que este predicado cubre es la de
 -- __después de la bandera y antes de que el feed se vacíe__ — que es exactamente el
@@ -872,16 +872,16 @@ derivedNote = "Estado previsto por el calendario"
 -- que identifica al widget, y son cosas distintas: aquél dice __qué tarjeta es__ y
 -- éste __qué se sirve__.
 data LiveTable = LiveTable
-  { liveSession :: Maybe SessionInfo
+  { liveSession  :: Maybe SessionInfo
     -- ^ 'Nothing' cuando las filas no salieron de una sesión que se anuncie: el
     -- feed es la única fuente que la publica, y el dato de ejemplo no salió de
     -- ninguna. __Es «no se sabe» y no «sesión en blanco»__, que son distintos: una
     -- sesión con todos los campos vacíos afirmaría que el emisor los mandó así.
-  , liveRows    :: [LiveTimingRow]
-  , liveStints  :: [TyreStint]
-    -- ^ Los stints de la misma foto que 'liveRows'. Vacío con OpenF1 y el dato de
-    -- ejemplo, que no los traen.
-  , liveNext    :: UpNext
+  , liveRows     :: [LiveTimingRow]
+  , liveStints   :: [TyreStint]
+    -- ^ Los stints de la misma foto que 'liveRows'. Vacío con el dato de
+    -- ejemplo, que no los trae.
+  , liveNext     :: UpNext
     -- ^ Qué viene después de 'liveSession', __ya resuelto al instante de
     -- responder__.
   , liveEndedAgo :: Maybe Int
@@ -1061,7 +1061,7 @@ instance FromJSON F1TVAccount where
 --
 -- Llega de dos fuentes que no cuentan igual: del feed, @tsLaps@ son las vueltas
 -- __completadas__ y un stint recién montado tiene 0, con el fin una antes del inicio;
--- de OpenF1, de la vuelta de inicio a la de fin incluidas. Nuevo y mismo juego solo
+-- de FastF1, de la vuelta de inicio a la de fin incluidas. Nuevo y mismo juego solo
 -- los publica el feed: 'Nothing' es «la fuente no lo dice», no «no».
 data TyreStint = TyreStint
   { tsDriver   :: Text

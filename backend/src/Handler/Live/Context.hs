@@ -31,74 +31,74 @@
 -- llegó__.
 module Handler.Live.Context where
 
-import           App                         (Env (..), FeedWindow (..),
-                                              ScheduledSession (..),
-                                              SectorMemory,
-                                              WeatherHistory (..))
-import           Common.Origin               (Origin (..), Source (..))
-import           Common.RaceControl          (RaceControl)
-import           Common.Radio                (RadioMessage)
-import           Common.Session              (SessionKey (..), renderSessionKey)
-import           Common.Types                (DriverStatus (..), LiveTable (..),
-                                              LiveTimingRow (..), UpNext (..),
-                                              emptyLiveRow)
-import           Common.Weather              (Weather)
-import           Config                      (Config (..))
-import           Control.Concurrent          (threadDelay)
-import           Control.Concurrent.MVar     (withMVar)
-import           Control.Concurrent.STM      (atomically, modifyTVar', readTVar,
-                                              readTVarIO, swapTVar, writeTVar)
-import           Control.Exception           (SomeException, displayException,
-                                              throwIO, try)
-import           Control.Monad               (forM_, forever, void, when)
-import qualified Data.ByteString             as BS
-import qualified Data.Map.Strict             as Map
-import           Data.Maybe                  (fromMaybe, mapMaybe)
-import           Data.Text                   (Text)
-import qualified Data.Text                   as T
-import qualified Data.Text.IO                as TIO
-import           Data.Time.Clock             (UTCTime, getCurrentTime)
-import qualified Handler.Drivers.Manager     as Drivers
-import           Handler.Feed.Helper         (FeedLive (..), FeedSession)
-import qualified Handler.Feed.Manager        as Feed
-import qualified Handler.Historical.Manager  as Historical
-import           Handler.Live.Helper         (CalendarEntry, ClockVerdict (..),
-                                              FastF1CalendarSession, FastF1Stints, FeedVerdict (..),
-                                              Handover (..), handover,
-                                              handoverPhotoDue, relayServed, carryHeard,
-                                              assembleStints,
-                                              calendarEntries,
-                                              clockVerdict, closesFeedWindow,
-                                              fastf1Lap, fastf1Table,
-                                              feedRaceControl, feedRadio,
-                                              feedVerdict, feedWindowOpen,
-                                              fetchFailure, finaliseBox,
-                                              freezeClock,
-                                              liveClockPeriod,
-                                              pastRaceControl, pastStints,
-                                              pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors, rememberEnd,
-                                              rememberWeather, upcomingSchedule,
-                                              sessionStart, weatherFile, weatherLine,
-                                              addedSamples, newRadio, radioLine,
-                                              pastRadio, radioFileOf, readRadioLines,
-                                              storedRadio,
-                                              servedFromBox,
-                                              stillRecent, upNext,
-                                              withEndedAgo, withLapSectors)
-import qualified Handler.Live.Manager        as Manager
-import           Handler.Query.Helper        (sessionKeyParam)
-import           Handler.Season.Context      (getSeasonForKey)
-import           Handler.Season.Helper       (readJolpica)
-import           Outcome                     (Outcome (..), classify,
-                                              httpStatusOf)
-import           Provenance                  (Provenanced (..), isoInstant)
-import           Sync                        (trySync)
+import           App                        (Env (..), FeedWindow (..),
+                                             ScheduledSession (..),
+                                             SectorMemory, WeatherHistory (..))
+import           Common.Origin              (Origin (..), Source (..))
+import           Common.RaceControl         (RaceControl)
+import           Common.Radio               (RadioMessage)
+import           Common.Session             (SessionKey (..), renderSessionKey)
+import           Common.Types               (DriverStatus (..), LiveTable (..),
+                                             LiveTimingRow (..), UpNext (..),
+                                             emptyLiveRow)
+import           Common.Weather             (Weather)
+import           Config                     (Config (..))
+import           Control.Concurrent         (threadDelay)
+import           Control.Concurrent.MVar    (withMVar)
+import           Control.Concurrent.STM     (atomically, modifyTVar', readTVar,
+                                             readTVarIO, swapTVar, writeTVar)
+import           Control.Exception          (SomeException, displayException,
+                                             throwIO, try)
+import           Control.Monad              (forM_, forever, void, when)
+import qualified Data.ByteString            as BS
+import qualified Data.Map.Strict            as Map
+import           Data.Maybe                 (fromMaybe, mapMaybe)
+import           Data.Text                  (Text)
+import qualified Data.Text                  as T
+import qualified Data.Text.IO               as TIO
+import           Data.Time.Clock            (UTCTime, getCurrentTime)
+import qualified Handler.Drivers.Manager    as Drivers
+import           Handler.Feed.Helper        (FeedLive (..), FeedSession)
+import qualified Handler.Feed.Manager       as Feed
+import qualified Handler.Historical.Manager as Historical
+import           Handler.Live.Helper        (CalendarEntry, ClockVerdict (..),
+                                             FastF1CalendarSession,
+                                             FastF1Stints, FeedVerdict (..),
+                                             Handover (..), addedSamples,
+                                             assembleStints, calendarEntries,
+                                             carryHeard, clockVerdict,
+                                             closesFeedWindow, fastf1Lap,
+                                             fastf1Table, feedRaceControl,
+                                             feedRadio, feedVerdict,
+                                             feedWindowOpen, fetchFailure,
+                                             finaliseBox, freezeClock, handover,
+                                             handoverPhotoDue, liveClockPeriod,
+                                             newRadio, pastRaceControl,
+                                             pastRadio, pastStints, pastWeather,
+                                             radioFileOf, radioLine,
+                                             rawDriverOf1, readRadioLines,
+                                             readWeatherLines, relayServed,
+                                             rememberEnd, rememberSectors,
+                                             rememberWeather, servedFromBox,
+                                             sessionStart, stillRecent,
+                                             storedRadio, upNext,
+                                             upcomingSchedule, weatherFile,
+                                             weatherLine, withEndedAgo,
+                                             withLapSectors)
+import qualified Handler.Live.Manager       as Manager
+import           Handler.Query.Helper       (sessionKeyParam)
+import           Handler.Season.Context     (getSeasonForKey)
+import           Handler.Season.Helper      (readJolpica)
+import           Outcome                    (Outcome (..), classify,
+                                             httpStatusOf)
+import           Provenance                 (Provenanced (..), isoInstant)
+import           Sync                       (trySync)
 import           System.Directory           (createDirectoryIfMissing,
-                                              doesFileExist)
-import           System.FilePath             ((</>))
-import           System.IO                   (IOMode (..), SeekMode (..), hFileSize,
-                                              hSeek, stderr, withBinaryFile)
+                                             doesFileExist)
+import           System.FilePath            ((</>))
+import           System.IO                  (IOMode (..), SeekMode (..),
+                                             hFileSize, hSeek, stderr,
+                                             withBinaryFile)
 
 -- | La tabla de live timing con su procedencia.
 type LiveResult = Provenanced LiveTable
@@ -203,8 +203,8 @@ pastFromFastF1 env key = do
   pure (table, whole && not (null rows))
 
 -- | Lo que contesta FastF1 sobre los stints de una sesión pasada ('Nothing', no
--- contestó), con @fromFastF1@ ('Manager.fetchFastF1Stints' o
--- 'Manager.fetchLatestStints'). Qué sirve de ello es de 'pastStints'.
+-- contestó), con @fromFastF1@ ('Manager.fetchFastF1Stints').
+-- Qué sirve de ello es de 'pastStints'.
 pastStintsOf :: (Config -> Text -> IO FastF1Stints) -> Config -> SessionKey
              -> IO (Maybe FastF1Stints)
 pastStintsOf fromFastF1 cfg key =
@@ -500,7 +500,7 @@ keepWeather env now fs = do
     current <- readTVar (envWeather env)
     let base = case loaded of
           Just h | whStart current /= whStart h -> h
-          _                                    -> current
+          _                                     -> current
         next = rememberWeather now fs base
     writeTVar (envWeather env) next
     pure (whStart next, addedSamples base next)
