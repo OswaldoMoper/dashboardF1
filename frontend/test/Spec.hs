@@ -7,9 +7,11 @@ import           Common.Comparison           (Added (..), Baseline (..),
                                               ChartType (..), Curve (..),
                                               LapChoice (..), Layer (..),
                                               LiveCard (..), LiveEntry (..),
-                                              WithGroups (..), chartTypeTraces,
+                                              Pair (..), WithGroups (..),
+                                              chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
-                                              deltaFormula, markedRule)
+                                              deltaFormula, markedRule,
+                                              pairWith)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race, raceOverview,
@@ -387,7 +389,7 @@ canvasSpec = do
       C.seriesOf AgainstReference Nothing refNoLap `shouldBe` []
 
   describe "rowSeries" $
-    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, en las trazas la de los dos primeros" $ do
+    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, la del primero que no es la base" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "16" (26, 27, 27), car "4" (26, 27.5, 27), car "1" (25, 27, 27)]}
           front f t = (view t AgainstReference) {C.vFront = f}
@@ -396,8 +398,8 @@ canvasSpec = do
       C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, -1, -1, -1]
       C.rowSeries (front Nothing TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
 
-  describe "frontPair" $
-    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar o con un pulsado ajeno, los dos primeros" $ do
+  describe "frontPair" $ do
+    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar, con la base pulsada o con un pulsado ajeno, el primero que no es la base" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "LEC" (26, 27, 27), car "NOR" (26, 27.5, 27), car "RUS" (25, 27, 27)]}
           formula = fmap deltaFormula
@@ -407,6 +409,18 @@ canvasSpec = do
       formula (C.frontPair AgainstReference (Just "LEC") three) `shouldBe` Just "NOR − LEC"
       formula (C.frontPair AgainstReference (Just "XXX") three) `shouldBe` Just "NOR − LEC"
       formula (C.frontPair AgainstReference (Just "RUS") (comparisonN 0)) `shouldBe` Nothing
+    it "sin pulsar, con la base en el 1.º, el 2.º y el 3.º de tres, resta el primero que no es la base" $ do
+      let car n s1 = MkComparisonEntry n n "1:20.000" Nothing (Just (s1, 27, 27)) Nothing []
+          compared cs = (comparisonN 0) {lcEntries = cs}
+          pairOf = fmap (\p -> (deltaFormula p, pairDelta p)) . C.frontPair AgainstFastest Nothing . compared
+      pairOf [car "LEC" 24, car "NOR" 25, car "RUS" 26] `shouldBe` Just ("NOR − LEC", [0, 1, 1, 1])
+      pairOf [car "LEC" 25, car "NOR" 24, car "RUS" 26] `shouldBe` Just ("LEC − NOR", [0, 1, 1, 1])
+      pairOf [car "LEC" 26, car "NOR" 25, car "RUS" 24] `shouldBe` Just ("LEC − RUS", [0, 2, 2, 2])
+    it "con dos coches y sin pulsar, el par de los dos, vaya la base la primera o la segunda" $ do
+      let car n s1 = MkComparisonEntry n n "1:20.000" Nothing (Just (s1, 27, 27)) Nothing []
+          two = [(comparisonN 0) {lcEntries = [car "LEC" a, car "NOR" b]} | (a, b) <- [(24, 25), (25, 24)]]
+      [C.frontPair b Nothing c | b <- [AgainstReference, AgainstFastest], c <- two]
+        `shouldBe` [pairWith b c | b <- [AgainstReference, AgainstFastest], c <- two]
 
   describe "groupLaps" $
     it "las vueltas de los pilotos pedidos, en su orden; nada de un fallo" $ do

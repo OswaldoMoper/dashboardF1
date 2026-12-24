@@ -62,7 +62,7 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         lapChoiceKey, lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
                                         liveNoLapFor, maxCars, missingReference,
-                                        noLapFor, noneHasLap, pairWith)
+                                        noLapFor, noneHasLap)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
 import           Common.Origin         (Source, Sourced (..))
@@ -387,16 +387,16 @@ canvasDrawn _ _ = Nothing
 seriesOf :: Baseline -> Maybe Text -> LapComparison -> [Double]
 seriesOf b front = maybe [] pairDelta . frontPair b front
 
--- | El par que resta la Δ de las trazas: la base y el coche de siglas @front@ si es uno de
--- los comparados y no es la base; si no, el de los dos primeros ('Common.Comparison.pairWith').
--- 'Nothing' sin dos coches.
+-- | El par que resta la Δ de las trazas: la base y el coche al frente
+-- ('Common.Comparison.curvesOf'), que es el de siglas @front@ si es uno de los comparados y no
+-- es la base; si no, el primero que no es la base. 'Nothing' sin dos coches.
 frontPair :: Baseline -> Maybe Text -> LapComparison -> Maybe Pair
-frontPair b front c =
-  case (find ((== Behind) . cvLayer) cvs, [cv | Just k <- [front], cv <- cvs, cvLayer cv == Front, ceDriver (cvEntry cv) == k]) of
-    (Just base, cv : _) -> Just (Pair (cvEntry base) (cvEntry cv) (cvDelta cv))
-    _                   -> pairWith b c
+frontPair b front c = do
+  base <- at Behind
+  cv   <- at Front
+  pure (Pair (cvEntry base) (cvEntry cv) (cvDelta cv))
   where
-    cvs = curvesOf b front c
+    at layer = find ((== layer) . cvLayer) (curvesOf b front c)
 
 -- | Lo que se pinta de la petición de la vuelta de unos pilotos, por siglas, en la sesión de
 -- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla.

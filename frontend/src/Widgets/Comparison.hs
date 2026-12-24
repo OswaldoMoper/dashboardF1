@@ -15,7 +15,8 @@
 -- que elige «Δ contra»: una curva por coche que no es la base, una al frente y las
 -- demás tenues, y detrás lo que suman los grupos ('Common.Comparison.curvesWith'). Las trazas
 -- pintan los coches igual, sin los grupos ('Common.Comparison.curvesOf'), y su fila Δ es la
--- del coche al frente a la base ('Widgets.Comparison.Helper.frontPair'); sin pulsar, la de los dos primeros.
+-- del coche al frente a la base ('Widgets.Comparison.Helper.frontPair'); sin pulsar,
+-- la del primero que no es la base.
 -- Los tiempos vienen __ya formateados__ desde el microservicio (2026-07-31).
 --
 -- __El gráfico es SVG a mano, sin librería.__ El escalado vive en 'Common.Chart',
@@ -1528,8 +1529,8 @@ legend bl b front items laps c = case curvesWith b front c laps of
 
 -- | La leyenda de las trazas: cada coche, en el orden de la comparación, con su muestra
 -- como se pinta ('curveSwatch'), la base con su papel, y qué resta la fila Δ
--- (@«Δ = NOR − LEC»@, el del frente menos la base; sin pulsar, el segundo). Cada coche que no es la base se
--- pulsa para llevarlo al frente, y eso es lo que devuelve: sus siglas. Sin la Δ, solo los
+-- (@«Δ = NOR − LEC»@, el del frente menos la base; sin pulsar, el primero que no es la base). Cada coche que no
+-- es la base se pulsa para llevarlo al frente, y eso es lo que devuelve: sus siglas. Sin la Δ, solo los
 -- coches; con el aviso de la referencia sin vuelta, nada.
 traceLegend :: MonadWidget t m => Blend -> Baseline -> Maybe Text -> LapComparison -> m (Event t Text)
 traceLegend bl b front c = case (curvesOf b front c, frontPair b front c) of
