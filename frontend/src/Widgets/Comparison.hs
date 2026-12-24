@@ -266,7 +266,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
                 ( plotView (dyn_ (overlayFor <$> liveCard <*> liveEntries <*> refresh <*> st) >> dyn_ (noticeView <$> notice <*> cut <*> curveOut))
                            (\none status -> dyn_ (insteadView status none <$> noLaps <*> notice <*> cut <*> pure []))
                     <$> ((\c s -> RowMode c s band) <$> chosen <*> shown) <*> layout
-                    <*> (otherSide <$> side) <*> v <*> liveEntries <*> otherLaps <*> blend <*> st )
+                    <*> (otherSide <$> side) <*> v <*> liveMissing <*> otherLaps <*> blend <*> st )
             pure (r, clicks)
           dyn_ (notRunView <$> notRun)
           lg <- legendRow blend ty axis notRun front ((,) <$> shownItems <*> otherLaps) st
@@ -328,6 +328,7 @@ comparisonWidget fixed blend session live revealed start put extras = mdo
       lapsKey     <- holdUniqDyn (snd <$> lapsNow)
       buttons     <- holdUniqDyn (lapButtons <$> asking <*> shownSession)
       liveEntries <- holdUniqDyn (liveEntriesFor <$> liveData <*> cars <*> rule <*> excs)
+      liveMissing <- holdUniqDyn ((\c es w -> liveMissingReference (vBase w) c <$> es) <$> typeCard <*> liveEntries <*> v)
       rule        <- holdDyn (ccLap start) (leftmost [ccLap <$> put, ruleClicks])
       excs        <- foldDyn ($) [] $ leftmost
                        [ const [] <$ leftmost [() <$ ruleClicks, () <$ put, () <$ newSession]
@@ -1053,13 +1054,14 @@ data RowMode t = RowMode
 -- del frente. El primer argumento se pinta encima de la curva, dentro de su lienzo:
 -- el aviso de la petición. Si la referencia no tiene vuelta, en lugar de todo eso va
 -- el aviso de 'Common.Comparison.missingReference' (en directo, el de
--- 'Common.Comparison.liveMissingReference'). Lo que no es gráfica —ese aviso, la carga y
+-- 'Common.Comparison.liveMissingReference', que llega ya calculado: 'Nothing' es que no se
+-- pinta el directo). Lo que no es gráfica —ese aviso, la carga y
 -- los fallos— va por el segundo argumento, que recibe si ninguno de los elegidos tiene
 -- vuelta ('Common.Comparison.noneHasLap') y el estado que pintar. Devuelve los clics en la
 -- fila ('never' sin fila).
 plotView
   :: MonadWidget t m
-  => m () -> (Bool -> m () -> m ()) -> RowMode t -> CardLayout -> Side -> View -> Maybe [LiveEntry]
+  => m () -> (Bool -> m () -> m ()) -> RowMode t -> CardLayout -> Side -> View -> Maybe (Maybe Text)
   -> [(SessionKey, ComparisonEntry)] -> Blend -> CState -> m (Event t ())
 plotView _ instead _ _ _ _ _ _ _ Loading =
   never <$ instead False (elClass "p" "status status--loading" (text "Cargando…"))
@@ -1069,8 +1071,8 @@ plotView _ instead _ _ _ _ _ _ _ NotFound =
   never <$ instead False (elClass "p" "status status--empty" (text notFoundNotice))
 plotView _ instead _ _ _ _ _ _ _ NoData =
   never <$ instead False (elClass "p" "status status--empty" (text noDataNotice))
-plotView overlay instead rm l axis v les laps b (Loaded c)
-  | Just note <- maybe (missingReference (vBase v) c) (liveMissingReference (vBase v)) les =
+plotView overlay instead rm l axis v missing laps b (Loaded c)
+  | Just note <- fromMaybe (missingReference (vBase v) c) missing =
       never <$ instead (noneHasLap c) (elClass "p" "status status--empty" (text note))
   | chartTypeTraces (vType v) = tracesView overlay rm v b c
   | otherwise =

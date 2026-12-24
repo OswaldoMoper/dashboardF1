@@ -530,14 +530,31 @@ liveLapLines (LiveEntry e shown)
   | not (T.null (ceLap e)) && isNothing (ceSectors e) = (ceLap e, Just "sin sectores")
   | otherwise                                         = (shown, Nothing)
 
--- | 'missingReference' en directo: @«LEC: 1:33.100 · sin sectores. Elige otra
--- referencia.»@.
-liveMissingReference :: Baseline -> [LiveEntry] -> Maybe Text
-liveMissingReference AgainstFastest _ = Nothing
-liveMissingReference AgainstReference es =
-  case es of
-    (ref : _) | isNothing (ceSectors (leEntry ref)) -> Just (liveNote ref <> ". Elige otra referencia.")
-    _ -> Nothing
+-- | 'missingReference' en directo, con la tarjeta y los coches elegidos. Con la sesión sin
+-- acabar y cualquier base, si hay elegidos y ninguno ha cerrado una vuelta en la sesión
+-- ('closedLap'), lo dice, y dice si tampoco la ha cerrado nadie. Si no, contra la referencia
+-- y sin sus sectores, @«LEC: 1:33.100 · sin sectores. Elige otra referencia.»@.
+liveMissingReference :: Baseline -> LiveCard -> [LiveEntry] -> Maybe Text
+liveMissingReference _ card es@(_ : _)
+  | Just rows <- running, not (any closedLap rows) =
+      Just "Aún nadie ha cerrado una vuelta: la gráfica sale con la primera."
+  | Just rows <- running, not (any closedLap (chosen rows)) =
+      Just "Ninguno de los elegidos ha cerrado una vuelta todavía."
+  where
+    running = case card of
+      Following _ rows -> Just rows
+      Frozen _ rows    -> Just rows
+      Ended _ _        -> Nothing
+      Offline          -> Nothing
+    chosen rows = [r | r <- rows, ltCar r `elem` map (ceCar . leEntry) es]
+liveMissingReference AgainstReference _ (ref : _)
+  | isNothing (ceSectors (leEntry ref)) = Just (liveNote ref <> ". Elige otra referencia.")
+liveMissingReference _ _ _ = Nothing
+
+-- | Si el coche ha cerrado una vuelta en la sesión: la mejor, la última o la de cualquier
+-- parte de la clasificación tiene un tiempo que se lee, aunque le falten los sectores.
+closedLap :: LiveTimingRow -> Bool
+closedLap r = any (isJust . lapSeconds) (ltBestLap r : ltLastLap r : ltPartBests r)
 
 -- | 'noLapFor' en directo: @«LEC: 1:33.100 · sin sectores»@.
 liveNoLapFor :: Text -> [LiveEntry] -> Maybe Text

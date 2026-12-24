@@ -4340,7 +4340,7 @@ main = hspec $ do
       lapShown (noPart "Q2" lec) `shouldBe` "sin vuelta en Q2"
       noLapFor "16" (pair [noPart "Q2" lec, nor]) `shouldBe` liveNoLapFor "16" asLive
       missingReference AgainstReference (pair [noPart "Q2" lec, nor])
-        `shouldBe` liveMissingReference AgainstReference asLive
+        `shouldBe` liveMissingReference AgainstReference (Following (Just session) [row]) asLive
       missingReference AgainstFastest (pair [noPart "Q2" lec, nor]) `shouldBe` Nothing
 
     it "con la vuelta de la parte sin un sector llega sin parte y se lee «sin vuelta» a secas" $ do
@@ -4511,12 +4511,67 @@ main = hspec $ do
     it "los avisos en directo dicen el texto de la vuelta" $ do
       let lec = (entry "16" "LEC" "1:33.100" Nothing) {leShown = "1:33.100 · sin sectores"}
           nor = (entry "1" "NOR" "1:32.900" (Just (28.3, 39.2, 25.4))) {leShown = "1:32.900"}
-      liveMissingReference AgainstReference [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores. Elige otra referencia."
-      liveMissingReference AgainstFastest [lec, nor] `shouldBe` Nothing
-      liveMissingReference AgainstReference [nor, lec] `shouldBe` Nothing
+          both = Following Nothing [emptyLiveRow {ltCar = "16", ltBestLap = "1:33.100"}, emptyLiveRow {ltCar = "1", ltBestLap = "1:32.900"}]
+      liveMissingReference AgainstReference both [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores. Elige otra referencia."
+      liveMissingReference AgainstFastest both [lec, nor] `shouldBe` Nothing
+      liveMissingReference AgainstReference both [nor, lec] `shouldBe` Nothing
       liveNoLapFor "16" [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores"
       liveNoLapFor "1" [lec, nor] `shouldBe` Nothing
       endedNotice `shouldBe` "Sesión acabada: lo último del directo"
+
+    describe "en directo, el aviso de los elegidos sin vuelta en la sesión" $ do
+      let row n d    = emptyLiveRow {ltCar = n, ltDriver = d}
+          full r     = r {ltBestLap = "1:32.500", ltBestSectors = ["28.100", "39.200", "25.200"]}
+          lec        = row "16" "LEC"
+          nor        = row "1" "NOR"
+          ver        = row "3" "VER"
+          quali      = (stateOf SessionStarted) {siName = "Qualifying", siPart = Just 2}
+          on k c rs b = liveMissingReference b (k (Just quali) rs) (liveComparison (Just quali) rs [("16", c), ("1", c)])
+          with        = on Following
+          notice rs   = map (with FastestLap rs) baselinesInOrder
+          nobody     = Just "Aún nadie ha cerrado una vuelta: la gráfica sale con la primera."
+          chosenOnly = Just "Ninguno de los elegidos ha cerrado una vuelta todavía."
+
+      it "nadie la tiene: el de «nadie», con las dos bases" $ do
+        notice [lec, nor, ver] `shouldBe` [nobody, nobody]
+        notice [r {ltBestLap = "-", ltLastLap = "-", ltPartBests = ["-", ""]} | r <- [lec, nor, ver]] `shouldBe` [nobody, nobody]
+
+      it "la tiene otro y los elegidos no: el de «elegidos», con las dos bases" $ do
+        notice [lec, nor, full ver] `shouldBe` [chosenOnly, chosenOnly]
+        notice [full ver] `shouldBe` [chosenOnly, chosenOnly]
+
+      it "la tiene uno de los dos: la regla de la referencia" $ do
+        notice [lec, full nor, ver] `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        notice [full lec, nor, ver] `shouldBe` [Nothing, Nothing]
+
+      it "con tiempo y sin sectores cuenta como vuelta" $
+        notice [lec {ltBestLap = "1:33.100"}, nor, full ver]
+          `shouldBe` [Just "LEC: 1:33.100 · sin sectores. Elige otra referencia.", Nothing]
+
+      it "sin vuelta en la parte y con ella en otra: la regla de la referencia; sin ninguna, el aviso" $ do
+        let inQ1 r = r {ltPartBests = ["1:33.000", ""], ltPartBestSectors = [["28.300", "39.400", "25.300"], []]}
+            part   = \rs -> map (with (PartLap 2) rs) baselinesInOrder
+        part [inQ1 lec, inQ1 nor, full ver] `shouldBe` [Just "LEC: sin vuelta en Q2. Elige otra referencia.", Nothing]
+        part [lec, nor, full ver] `shouldBe` [chosenOnly, chosenOnly]
+
+      it "con la última elegida, cuenta también la mejor, y al revés" $ do
+        map (with LastLap [full lec, nor, full ver]) baselinesInOrder
+          `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        notice [lec {ltLastLap = "1:33.100"}, nor, full ver]
+          `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+
+      it "con la sesión congelada, sin acabar, el aviso sale igual" $
+        map (on Frozen FastestLap [lec, nor, full ver]) baselinesInOrder `shouldBe` [chosenOnly, chosenOnly]
+
+      it "con la sesión acabada, solo la regla de la referencia, con las dos bases" $ do
+        let ended rs = map (on Ended FastestLap rs) baselinesInOrder
+            oldRule  = [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        ended [lec, nor, ver] `shouldBe` oldRule
+        ended [lec, nor, full ver] `shouldBe` oldRule
+
+      it "sin elegidos, ningún aviso" $
+        [liveMissingReference b (Following Nothing rs) [] | b <- baselinesInOrder, rs <- [[], [lec, nor], [lec, full ver]]]
+          `shouldBe` replicate 6 Nothing
 
     it "los elegidos en una parrilla nueva: el que está se queda; el que no, el primero libre, y si no hay, sale" $ do
       keepCars ["1", "3", "16", "38"] ["16", "1"] `shouldBe` ["16", "1"]
