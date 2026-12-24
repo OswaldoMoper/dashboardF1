@@ -7,6 +7,8 @@ export default defineConfig({
   fullyParallel: true,
   workers: 3,
   retries: 1,
+  // La máquina de GitHub, que define CI, tarda más en abrir la página.
+  timeout: process.env.CI ? 60_000 : 30_000,
   reporter: 'list',
   use: {
     // El HAR está a nombre de :3000 (`dashboardF1-e2e-datos`).
