@@ -563,6 +563,7 @@ def _load_session(session_key: str, renew: bool = False) -> Any:
         )
         with fresh:
             session.load(laps=True, telemetry=True, weather=False, messages=False)
+            _mark_deleted(session)
     except HTTPException:
         raise
     except Exception as exc:
@@ -572,6 +573,30 @@ def _load_session(session_key: str, renew: bool = False) -> Any:
         )
 
     return session
+
+
+# Las columnas de las vueltas que FastF1 reescribe al aplicar los avisos.
+_DELETION_COLUMNS = ("Deleted", "IsPersonalBest", "DeletedReason")
+
+
+def _mark_deleted(session: Any) -> None:
+    """Baja los avisos de dirección de carrera y apunta en la columna ``Annulled`` de
+    ``session.laps`` las vueltas anuladas; las demás columnas y la clasificación quedan
+    igual. Sin vueltas no pide nada; sin avisos no apunta ninguna. No lanza."""
+    try:
+        if _is_empty(session):
+            return
+        session._load_race_control_messages()
+        laps = session.laps
+        kept = {column: laps[column].copy() for column in _DELETION_COLUMNS}
+        try:
+            session._set_laps_deleted_from_rcm()
+            laps["Annulled"] = laps["Deleted"]
+        finally:
+            for column, values in kept.items():
+                laps[column] = values
+    except Exception as exc:
+        _say(f"sin las vueltas anuladas: {_why(exc)}")
 
 
 def _resolve_drivers(session: Any, spec: str) -> List[str]:
@@ -713,21 +738,22 @@ def _fastest_lap(session: Any, number: str) -> Any:
 _FLYING_LIMIT = 1.07
 
 
-def last_flying(laps: List[Tuple[Optional[float], bool, bool]]) -> Optional[int]:
+def last_flying(laps: List[Tuple[Optional[float], bool, bool, bool]]) -> Optional[int]:
     """La posición de la última vuelta lanzada entre las de un coche, en su orden, o
     ``None`` si no hay ninguna.
 
     Cada vuelta es ``(segundos, si tiene los tres sectores, si empieza o acaba en
-    boxes)``. Lanzada es la que tiene tiempo y tres sectores, no pasa por boxes y queda
-    dentro del 107 % de la mejor de todas las del coche, esas incluidas.
+    boxes, si está anulada)``. Lanzada es la que tiene tiempo y tres sectores, no pasa por
+    boxes, no está anulada y queda dentro del 107 % de la mejor de las no anuladas del
+    coche, las que no son lanzadas incluidas.
     """
-    times = [time for time, _, _ in laps if time is not None]
+    times = [time for time, _, _, deleted in laps if time is not None and not deleted]
     if not times:
         return None
     limit = min(times) * _FLYING_LIMIT
     for i in range(len(laps) - 1, -1, -1):
-        time, sectors, pits = laps[i]
-        if time is not None and sectors and not pits and time <= limit:
+        time, sectors, pits, deleted = laps[i]
+        if time is not None and sectors and not (pits or deleted) and time <= limit:
             return i
     return None
 
@@ -743,6 +769,7 @@ def _last_lap_flying(session: Any, number: str) -> Any:
                     _lap_sectors(row) is not None,
                     _seconds(row["PitInTime"]) is not None
                     or _seconds(row["PitOutTime"]) is not None,
+                    _flag(row.get("Annulled")),
                 )
                 for _, row in laps.iterrows()
             ]

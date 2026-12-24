@@ -31,22 +31,28 @@ BAKU = [
 
 
 def test_en_clasificacion_ni_la_entrada_a_boxes_ni_la_de_enfriar(main):
-    assert main.last_flying([(t, t is not None, pits) for t, pits in BAKU]) == 17
+    assert main.last_flying([(t, t is not None, pits, False) for t, pits in BAKU]) == 17
 
 
 @pytest.mark.parametrize(
     "vueltas, esperada",
     [
         ([], None),
-        ([(None, False, False)], None),
+        ([(None, False, False, False)], None),
         # Justo en el 107 % cuenta; por encima, no.
-        ([(100.0, True, False), (107.0, True, False)], 1),
-        ([(100.0, True, False), (107.001, True, False)], 0),
+        ([(100.0, True, False, False), (107.0, True, False, False)], 1),
+        ([(100.0, True, False, False), (107.001, True, False, False)], 0),
         # Sin un sector o por boxes no es lanzada, por rápida que sea.
-        ([(100.0, True, False), (100.0, False, False)], 0),
-        ([(100.0, True, False), (100.0, True, True)], 0),
+        ([(100.0, True, False, False), (100.0, False, False, False)], 0),
+        ([(100.0, True, False, False), (100.0, True, True, False)], 0),
         # La mejor cuenta aunque no sea lanzada, y puede dejar al coche sin ninguna.
-        ([(100.0, True, False), (90.0, False, False)], None),
+        ([(100.0, True, False, False), (90.0, False, False, False)], None),
+        # La última anulada: la anterior válida.
+        ([(101.0, True, False, False), (100.0, True, False, True)], 0),
+        # La mejor anulada no fija el 107 %.
+        ([(100.0, True, False, False), (90.0, True, False, True)], 0),
+        # Todas anuladas.
+        ([(100.0, True, False, True), (101.0, True, False, True)], None),
     ],
 )
 def test_los_bordes_de_la_regla(main, vueltas, esperada):
@@ -156,3 +162,50 @@ def test_otra_vuelta_u_otra_cantidad_es_un_400(pedir, laps):
     with pytest.raises(HTTPException) as fallo:
         pedir(laps=laps)
     assert fallo.value.status_code == 400
+
+
+def test_la_ultima_pedida_salta_la_anulada(pedir):
+    laps = pedir.sesion.laps
+    pedir.sesion.laps["Annulled"] = laps["LapNumber"] == 2
+    assert pedir(laps="last") == ["1:30.000", "1:30.000"]
+
+
+class SesionConAvisos:
+    """Una sesión cargada sin avisos cuya vuelta 2 anula dirección de carrera. Con
+    ``bajan`` en ``False`` los avisos no llegan, como deja FastF1 una descarga fallida."""
+
+    def __init__(self, bajan):
+        self.bajan, self.avisos = bajan, None
+        self.laps = pd.DataFrame(
+            {"Deleted": [None, None], "IsPersonalBest": [True, True], "DeletedReason": ["", ""]},
+        )
+
+    def _load_race_control_messages(self):
+        if self.bajan:
+            self.avisos = True
+
+    def _set_laps_deleted_from_rcm(self):
+        if self.avisos is None:
+            return
+        self.laps["Deleted"] = [False, True]
+        self.laps.loc[1, ["IsPersonalBest", "DeletedReason"]] = [False, "TRACK LIMITS"]
+
+
+@pytest.mark.parametrize("bajan, anuladas", [(True, [False, True]), (False, [None, None])])
+def test_los_avisos_solo_anaden_las_anuladas(main, bajan, anuladas):
+    sesion = SesionConAvisos(bajan)
+    antes = sesion.laps.copy()
+    main._mark_deleted(sesion)
+    assert sesion.laps["Annulled"].tolist() == anuladas
+    pd.testing.assert_frame_equal(sesion.laps.drop(columns="Annulled"), antes)
+
+
+def test_si_bajar_los_avisos_lanza_la_carga_sigue(main):
+    sesion = SesionConAvisos(True)
+
+    def falla():
+        raise RuntimeError("sin red")
+
+    sesion._load_race_control_messages = falla
+    main._mark_deleted(sesion)
+    assert "Annulled" not in sesion.laps
