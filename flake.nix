@@ -92,7 +92,7 @@
         });
 
         # ── Microservicio FastF1 ──
-        python = (import inputs.nixpkgs-reflex { inherit system; }).python3;
+        python = pkgs.python3;
 
         pypiWheel = { pname, version, hash, deps, extra ? { } }:
           python.pkgs.buildPythonPackage ({
@@ -109,30 +109,6 @@
             doCheck = false;
             pythonImportsCheck = [ pname ];
           } // extra);
-
-        timple = pypiWheel {
-          pname = "timple";
-          version = "0.1.8";
-          hash = "sha256-GVpJ52+KQ14LwHk0C2xXJyzDr/kEH2H4hYeQ1gek5J0=";
-          deps = with python.pkgs; [ numpy matplotlib ];
-        };
-
-        signalrcore = pypiWheel {
-          pname = "signalrcore";
-          version = "1.0.2";
-          hash = "sha256-SG47GBMRkfX1KEGE9D8tUUJHn40itCv/mC1S73+BAlw=";
-          deps = with python.pkgs; [ msgpack requests websocket-client ];
-
-          extra.pythonRelaxDeps = [ "msgpack" ];
-        };
-
-        # fastf1 3.9.0 asks for requests-cache >= 1.3.0; nixpkgs-reflex ships 1.2.1.
-        requestsCache = pypiWheel {
-          pname = "requests_cache";
-          version = "1.3.2";
-          hash = "sha256-xSZmx2sI2qlNBamTJ90kr8RvQFq8BE6MIme1QPkGc9A=";
-          deps = with python.pkgs; [ attrs cattrs platformdirs requests url-normalize urllib3 ];
-        };
 
         fastf1 = pypiWheel {
           pname = "fastf1";
@@ -152,7 +128,7 @@
             requests
             scipy
             websockets
-          ]) ++ [ requestsCache signalrcore timple ];
+          ]) ++ (with python.pkgs; [ requests-cache signalrcore timple ]);
         };
 
         pythonDeps = ps: [
