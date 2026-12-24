@@ -179,6 +179,8 @@ test('con diferido y una radio aún por llegar, la radio dice cuándo se ve', as
 });
 
 test('un clic cambia de modo en toda la página, y el modo y el número se recuerdan', async ({ page }) => {
+  // Abre la página cinco veces.
+  test.setTimeout(60_000);
   await openDashboard(page);
   await answerRollingLive(page);
   await answerSeason(page, -1800);
