@@ -206,7 +206,7 @@ vestidos, pero eso no los hace correctos — nacen **auditables**, que es distin
     - cambiar parámetros (driver, sesión, métrica).
 - Sincronización con F1TV:
   - Modelo de tiempo:
-    - `SessionTime` basado en OpenF1/FastF1.
+    - `SessionTime` basado en el feed y FastF1.
   - Modo “sync”:
     - el usuario indica el tiempo de la transmisión (ej. minuto 23:45).
     - el dashboard muestra datos correspondientes a ese `SessionTime`.
@@ -686,15 +686,12 @@ marcha» a «finalizada» directamente. Son dos señales distintas con el mismo 
       caja conservando su rectángulo al conmutar (2026-09-03 (c)).
 - [ ] Selector de sesión compartido por la página. Estado de **página**, no de `Layout`.
       **Ampliado el 2026-09-12:** es el **defecto global** de la referencia por tarjeta, así que el
-      selector y comparar con las sesiones anteriores del gran premio son **la misma pieza**. Y la
-      lista de dónde elegir ya está medida: el endpoint de sesiones de OpenF1, filtrado por reunión,
-      publica las cinco del fin de semana con su tipo y su nombre. Ojo al filtrar por tipo: los valores
-      son tres —prácticas, clasificación y carrera— y **el sprint no es uno de ellos**, sino un
-      *nombre* dentro de los dos últimos, así que distinguir cuatro modos pide **los dos campos**.
+      selector y comparar con las sesiones anteriores del gran premio son **la misma pieza**. La
+      lista de dónde elegir es el calendario de FastF1 (`/api/season`), que da cada sesión con su clave
+      y su hora de inicio.
       **Ampliado otra vez el 2026-09-12, entrada (q):** es el ámbito **de página** de la escalera de tres
       —página, grupo, tarjeta—, así que no es el único mando de sesión sino el de arriba. Y la sesión
-      **en marcha** no hay que ir a buscarla a OpenF1: el feed la anuncia, que es justo cuando OpenF1
-      está cerrado.
+      **en marcha** la anuncia el feed.
 - [ ] **Lap Comparison elige el tipo de gráfica y compara hasta cinco** (2026-09-29 (a) y (b), 2026-09-30 (a)).
       Cuatro tipos —Delta por sectores, Lap Speed Trace, Telemetría comparativa (velocidad, acelerador y freno) y
       Lap Delta—, elegidos en el título, con la Δ **solo en las fronteras**, que es lo único exacto. Hasta cinco
@@ -770,9 +767,9 @@ marcha» a «finalizada» directamente. Son dos señales distintas con el mismo 
       la parte siguiente, la reanudación y una salida retrasada, que también se dice cuando no llega a su hora.
       **Hecho, la tabla** (2026-10-06 (b) y (c)): los eliminados en gris bajo «fuera en Q1» (y «fuera en Q2»), la
       raya roja hasta que el feed los marca, Best Lap como la menor de todas las partes, y en la Q1 el 107 % junto al
-      título y «>107 %» cuando lo dicen el feed y el tiempo. **Falta:** conservarlo cuando vuelve OpenF1 (con la
-      dependencia de OpenF1) y verlo en una clasificación de verdad.
-- [ ] **Columnas nuevas en Live Timing, Radio, Tiempo, avisos de control de carrera y la dependencia de OpenF1.**
+      título y «>107 %» cuando lo dicen el feed y el tiempo. **Falta:** verlo en una
+      clasificación de verdad.
+- [ ] **Columnas nuevas en Live Timing, Radio, Tiempo y avisos de control de carrera.**
       Cada una con lo medido y sus decisiones por tomar; sin decidir.
 
 **Lo que NO es de esta fase**, aunque se pida junto con lo de arriba y se le parezca:
