@@ -104,10 +104,11 @@ def test_cada_coche_lleva_la_vuelta_que_se_pide(pedir):
 def pedir_q(pedir, monkeypatch):
     """Lo mismo en una clasificación: el 1 tiene tres vueltas en la Q2, la más rápida
     anulada; el 16, ninguna. La Q3 no se corrió."""
-    q1 = pedir.sesion.laps.assign(Deleted=False)
+    q1 = pedir.sesion.laps.assign(Annulled=False)
     q2 = q1[q1["DriverNumber"] == "1"].copy()
-    q2["IsPersonalBest"] = q2["LapNumber"] == 2
-    q2["Deleted"] = q2["LapNumber"] == 1
+    q2["IsPersonalBest"] = q2["LapNumber"] == 1
+    q2["Annulled"] = q2["LapNumber"] == 1
+    q2["LapTime"] += pd.Timedelta(seconds=0.5)
     q2["LapNumber"] += 10
     pedir.sesion.laps = Laps(pd.concat([q1, q2], ignore_index=True))
     pedir.sesion.name = "Qualifying"
@@ -117,7 +118,7 @@ def pedir_q(pedir, monkeypatch):
 
 def test_la_mas_rapida_de_una_parte_sin_las_anuladas(pedir_q):
     assert pedir_q(laps="part-1") == ["1:30.000", "1:30.000"]
-    assert pedir_q(laps="part-2") == ["1:31.000", ""]
+    assert pedir_q(laps="part-2") == ["1:31.500", ""]
     assert pedir_q(laps="fastest,part-2") == ["1:30.000", ""]
 
 
@@ -150,6 +151,43 @@ def test_sin_marcar_y_con_otro_tiempo_no_vale(main):
     assert main.best_of_part([primera, (78.0, False, False, True)]) is None
     assert main.best_of_part([(78.083, False, False, True), primera]) is None
     assert main.best_of_part([primera, (None, False, False, True)]) is None
+
+
+@pytest.mark.parametrize(
+    "vueltas, esperada",
+    [
+        # (segundos, mejor personal, anulada), todas de la parte.
+        ([(90.0, True, True), (91.0, False, False), (90.5, False, False)], 2),
+        ([(91.0, True, False), (90.0, True, True)], 0),
+        ([(90.0, True, True), (90.0, False, False)], 1),
+        # Tras la anulada, solo una de enfriar.
+        ([(83.083, True, True), (103.391, False, False)], None),
+        ([(90.0, True, True), (91.0, False, True)], None),
+        # Los bordes del 107 % de la anulada.
+        ([(100.0, True, True), (107.0, False, False)], 1),
+        ([(100.0, True, True), (107.001, False, False)], None),
+        # El 107 % es solo para las que FastF1 no marca.
+        ([(100.0, True, False), (90.0, True, True)], 0),
+        # Más rápida que la anulada y sin marcar: no vale, como sin anuladas.
+        ([(100.0, True, True), (99.0, False, False)], None),
+        # Con la elegida sin anular, las anuladas y las sin marcar no cambian nada.
+        ([(90.0, True, False), (91.0, False, True), (89.0, False, False)], 0),
+    ],
+)
+def test_si_la_elegida_de_la_parte_esta_anulada(main, vueltas, esperada):
+    assert main.best_of_part([(*v, True) for v in vueltas]) == esperada
+
+
+def test_una_valida_de_otra_parte_no_sustituye_a_la_anulada(main):
+    otra = (90.5, False, False, False)
+    assert main.best_of_part([(90.0, True, True, True), otra]) is None
+
+
+def test_sin_avisos_ninguna_de_la_parte_cuenta_como_anulada(pedir_q):
+    pedir_q.sesion.laps["Annulled"] = None
+    assert pedir_q(laps="part-2") == ["1:30.500", ""]
+    pedir_q.sesion.laps = pedir_q.sesion.laps.drop(columns="Annulled")
+    assert pedir_q(laps="part-2") == ["1:30.500", ""]
 
 
 def test_fuera_de_una_clasificacion_una_parte_no_tiene_vuelta_ni_nombre(pedir):

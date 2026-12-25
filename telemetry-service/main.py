@@ -784,21 +784,35 @@ def best_of_part(laps: List[Tuple[Optional[float], bool, bool, bool]]) -> Option
     entre las de un coche en toda la sesión y en su orden, o ``None``.
 
     Cada vuelta es ``(segundos, si es mejor personal, si está anulada, si es de la
-    parte)``. Valen las mejores personales y las no anuladas que repiten el tiempo de
-    una mejor personal anterior, que FastF1 deja sin marcar.
+    parte)``. La elegida es la más rápida entre las mejores personales y las que repiten
+    el tiempo de una mejor personal anterior, que FastF1 deja sin marcar. Si está anulada,
+    vale en su lugar la más rápida de las no anuladas de la parte que no la mejoran; las
+    que no son de esas dos clases, solo dentro de su 107 %.
     """
     marked: Set[float] = set()
-    found: Optional[Tuple[float, int]] = None
-    for i, (time, best, deleted, in_part) in enumerate(laps):
+    timed: List[Tuple[float, int, bool, bool]] = []
+    best: Optional[Tuple[float, int, bool, bool]] = None
+    for i, (time, personal, deleted, in_part) in enumerate(laps):
         if time is None:
             continue
-        if best:
+        if personal:
             marked.add(time)
-        elif deleted or time not in marked:
+        if not in_part:
             continue
-        if in_part and (found is None or time < found[0]):
-            found = (time, i)
-    return None if found is None else found[1]
+        lap = (time, i, deleted, time in marked)
+        timed.append(lap)
+        if lap[3] and (best is None or time < best[0]):
+            best = lap
+    if best is None or not best[2]:
+        return None if best is None else best[1]
+    valid = [
+        (time, i)
+        for time, i, deleted, known in timed
+        if not deleted
+        and time >= best[0]
+        and (known or time <= best[0] * _FLYING_LIMIT)
+    ]
+    return min(valid)[1] if valid else None
 
 
 def _flag(value: Any) -> bool:
@@ -820,7 +834,7 @@ def _part_lap(session: Any, parts: List[Any], number: str, n: int) -> Any:
                 (
                     _seconds(row["LapTime"]),
                     _flag(row["IsPersonalBest"]),
-                    _flag(row.get("Deleted")),
+                    _flag(row.get("Annulled")),
                     row["LapNumber"] in in_part,
                 )
                 for _, row in laps.iterrows()
