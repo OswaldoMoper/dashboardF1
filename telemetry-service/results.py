@@ -1,7 +1,6 @@
-"""La clasificación de una sesión de FastF1 con la forma de OpenF1 ``/session_result``.
+"""La clasificación de una sesión de FastF1 con la forma de ``/session_result``.
 
-Lo que se traduce y desde dónde, medido con São Paulo 2026 (carrera, Q y FP1) contra
-OpenF1:
+Lo que se traduce y desde dónde, medido con São Paulo 2026 (carrera, Q y FP1):
 
 * **Carrera y sprint:** la posición y las banderas salen de ``ClassifiedPosition``
   (``R`` y ``N`` abandono, ``W`` no salida, ``D`` y ``E`` descalificación). ``duration``

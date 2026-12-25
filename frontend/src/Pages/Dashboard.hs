@@ -31,7 +31,7 @@ import           Client                        (fetchJson)
 import           Common.Blend                  (Blend, blendFromKey, blendKey,
                                                 blendLabel, blendOnOpen,
                                                 blendStoreKey, blendsInOrder)
-import           Common.Carry                 (Board (..), Carry (..),
+import           Common.Carry                  (Board (..), Carry (..),
                                                 Grip (..), Hand (..),
                                                 Scene (..), boardOf, scene,
                                                 stepBoard)
@@ -46,12 +46,13 @@ import           Common.Origin                 (Sourced (..))
 import           Common.OwnLayouts             (OwnLayout (..), Template (..),
                                                 addCopy, addFromTemplate,
                                                 copyName, deleteOwn, layoutsKey,
-                                                ownLayout, readOwnLayouts, renameOwn,
-                                                saveOwnLayouts, templateCards, templates)
+                                                ownLayout, readOwnLayouts,
+                                                renameOwn, saveOwnLayouts,
+                                                templateCards, templates)
 import           Common.Pair                   (CardPair (..), Junction (..),
-                                                alignColumns,
-                                                keepPaired)
-import           Common.Route                  (circuitSeasonsPathFor, seasonPath)
+                                                alignColumns, keepPaired)
+import           Common.Route                  (circuitSeasonsPathFor,
+                                                seasonPath)
 import           Common.Saved                  (Restored (..), Shown (..),
                                                 atFactory, factoryShown,
                                                 resetQuestion, restoreLayout,
@@ -60,14 +61,12 @@ import           Common.Saved                  (Restored (..), Shown (..),
 import           Common.Session                (SeasonRace (..),
                                                 SeasonSession (..),
                                                 SessionKey (..),
-                                                SessionPick (..),
-                                                chosenDelay, deferrable,
-                                                fetchedSession,
+                                                SessionPick (..), chosenDelay,
+                                                deferrable, fetchedSession,
                                                 latestStartedKey, queryWith,
                                                 renderSessionKey, rollingKey,
-                                                selectorLabel,
-                                                selectorRaces, sessionCodeText,
-                                                sessionFromUrl)
+                                                selectorLabel, selectorRaces,
+                                                sessionCodeText, sessionFromUrl)
 import           Common.Shown                  (DelayChoice (..),
                                                 DelayMode (..), Kept (..),
                                                 Poll (..), choiceDelay,
@@ -79,8 +78,7 @@ import           Common.Shown                  (DelayChoice (..),
 import           Common.Types                  (BandFlag (..), BandPiece,
                                                 Countdown, Layout (..),
                                                 LayoutId, LiveTable (..),
-                                                SessionClock,
-                                                SessionInfo (..),
+                                                SessionClock, SessionInfo (..),
                                                 StateReading (..),
                                                 TrackCondition, UpNext (..),
                                                 WidgetConfig (..),
@@ -96,9 +94,9 @@ import           Control.Applicative           ((<|>))
 import           Control.Concurrent            (threadDelay)
 import           Control.Monad                 (forM_, join, mfilter, when)
 import           Control.Monad.IO.Class        (liftIO)
-import           Data.List                     (find)
 import           Data.IORef                    (IORef, newIORef, readIORef,
                                                 writeIORef)
+import           Data.List                     (find)
 import           Data.Map                      (Map)
 import qualified Data.Map                      as Map
 import           Data.Maybe                    (fromMaybe, isJust, isNothing,
@@ -114,11 +112,11 @@ import qualified GHCJS.DOM.Element             as DOM (closest,
                                                        removeAttribute,
                                                        setAttribute)
 import qualified GHCJS.DOM.EventM              as DOM (event, mouseClientXY, on,
-                                                       preventDefault, stopPropagation,
-                                                       target)
-import qualified GHCJS.DOM.GlobalEventHandlers as DOM (blur, click, keyDown, keyUp,
-                                                       mouseDown, mouseMove,
-                                                       mouseUp)
+                                                       preventDefault,
+                                                       stopPropagation, target)
+import qualified GHCJS.DOM.GlobalEventHandlers as DOM (blur, click, keyDown,
+                                                       keyUp, mouseDown,
+                                                       mouseMove, mouseUp)
 import qualified GHCJS.DOM.History             as History (pushState,
                                                            replaceState)
 import qualified GHCJS.DOM.HTMLElement         as DOM (focus)
@@ -131,7 +129,8 @@ import qualified GHCJS.DOM.MouseEvent          as Mouse (getAltKey, getButton)
 import qualified GHCJS.DOM.Node                as Node (getIsConnected)
 import qualified GHCJS.DOM.ParentNode          as DOM (querySelector)
 import qualified GHCJS.DOM.Types               as DOM (Element (..),
-                                                       HTMLElement (..), HTMLInputElement,
+                                                       HTMLElement (..),
+                                                       HTMLInputElement,
                                                        History, JSVal,
                                                        MouseEvent (..),
                                                        uncheckedCastTo)
@@ -146,10 +145,9 @@ import           Pages.Dashboard.Helper        (JunctionHold (..), addCard,
                                                 droppable, forgetCard,
                                                 grabJunction, junctionSpots,
                                                 junctionStrips, pairBlocks,
-                                                pairHandles,
-                                                slotAttrs, spotStyle,
-                                                stepJunction, stripStyle,
-                                                unpairCard)
+                                                pairHandles, slotAttrs,
+                                                spotStyle, stepJunction,
+                                                stripStyle, unpairCard)
 import           Reflex.Dom
 import           Stored                        (readStored, removeStored,
                                                 writeStored)
@@ -179,22 +177,18 @@ import           Widgets.Weather               (weatherBand, weatherWidget)
 -- las capas van en el orden de las pestañas; cada una lee lo suyo al montarse. Que lo
 -- guardado de un layout no encajara se mira una vez al abrir, para los asteriscos.
 --
--- __Los tres son hermanos, y el lienzo no lleva encabezado dentro__: los widgets se
--- colocan desde la esquina de arriba de su contenedor, así que cualquier cosa en
--- flujo dentro de él la taparía el widget de @y = 0@. Cabecera y banda van delante
--- en el flujo, y el lienzo se lleva el resto de la ventana.
+-- __Los tres son hermanos, y el lienzo no lleva encabezado dentro__ (2026-09-15 (j)):
+-- cabecera y banda van delante en el flujo, y el lienzo se lleva el resto de la ventana.
 --
 -- __Cabecera y banda van dentro de una misma barra pegajosa__ (@.top-bar@), y ése
--- es el único sitio del que no se escapan al deslizar: sueltas, la página desliza
--- lo que mide la cabecera y la banda se va debajo de ella, que es opaca.
+-- es el único sitio del que no se escapan al deslizar (2026-09-15 (j)).
 --
 -- __La cabecera se pliega y la banda no__: 'headerToggle' abre y cierra la primera
 -- y arranca abierta. El botón se monta antes que ella porque el 'Event' que emite
 -- es lo que alimenta su estado, y no por dónde salga en pantalla.
 --
 -- __El refresco del directo lo monta la página y no la tarjeta__ ('Widgets.Live.livePoll'):
--- las capas están montadas a la vez y varias llevan Live Timing, así que una
--- petición por tarjeta saldría varias veces. Así comparten una sola.
+-- todas las tarjetas de Live Timing comparten una sola petición.
 --
 -- __Es 'mdo' porque la cabecera lee de las capas__: «Restablecer» necesita saber si la
 -- capa que se ve ya es la de fábrica, y «Cancelar» si alguna cambió desde que se entró
@@ -481,9 +475,8 @@ focusWhenMounted box = go (50 :: Int)
 -- | La banda que dice __de qué sesión__ habla la página, y no una tarjeta
 -- (2026-09-15 (h)).
 --
--- No se desmonta cuando no hay sesión: el lienzo descuenta su alto (2026-09-15 (j)),
--- y una banda que apareciera y desapareciera movería las tarjetas. Sin sesión se
--- queda vacía, que es lo que la hoja de estilos espera.
+-- No se desmonta cuando no hay sesión (2026-09-15 (j)): sin sesión se queda vacía, que
+-- es lo que la hoja de estilos espera.
 --
 -- Recibe el pliegue porque con la cabecera plegada el botón le cae encima y tiene
 -- que cederle sitio; quién lo hace y cuánto, lo dice la hoja.
@@ -495,8 +488,8 @@ focusWhenMounted box = go (50 :: Int)
 -- Enseña la última sesión que vino con nombre, no la de la última respuesta
 -- ('Common.Shown.keepLast', 2026-09-22 (b)); al elegir otra, la olvida.
 --
--- Un solo tic de un segundo mueve los dos relojes de la banda —la cuenta atrás y la
--- edad de lo conservado—, para que no se desincronicen.
+-- Un solo tic de un segundo mueve los dos relojes de la banda: la cuenta atrás y la
+-- edad de lo conservado.
 --
 -- Una sesión elegida que no existe lo dice a la izquierda, con su clave
 -- ('Widgets.Live.Helper.missingTitle'); el aviso va en un @span@ con @hidden@ mientras
@@ -1021,17 +1014,17 @@ layer blend session live polled layoutDyn edit shortcut l restored = mdo
 
 -- | Lo que una capa le dice a la cabecera.
 data LayerState t = LayerState
-  { layerAtFactory  :: Dynamic t Bool
+  { layerAtFactory :: Dynamic t Bool
     -- ^ Si lo que enseña es el de fábrica ('Common.Saved.atFactory').
-  , layerMoved      :: Dynamic t Bool
+  , layerMoved     :: Dynamic t Bool
     -- ^ Si cambió desde que se entró en la edición ('Common.Saved.sameShown').
-  , layerCounts     :: Dynamic t (Int, Int)
+  , layerCounts    :: Dynamic t (Int, Int)
     -- ^ Cuántos grupos y cuántos emparejados tiene.
-  , layerShortcut   :: Event t [Text]
+  , layerShortcut  :: Event t [Text]
     -- ^ El atajo para destacar tras cada sigla que se pulsa en sus tarjetas.
-  , layerCards      :: Dynamic t [WidgetConfig]
+  , layerCards     :: Dynamic t [WidgetConfig]
     -- ^ Las tarjetas de su tablero.
-  , layerShown      :: Dynamic t Shown
+  , layerShown     :: Dynamic t Shown
     -- ^ Lo que enseña, como se guardaría.
   }
 

@@ -27,24 +27,20 @@ import           Sync                    (Flights, newFlights)
 
 -- | Una sesión del calendario, con lo que el backend necesita de ella.
 --
--- __Es un tipo de aquí y no el crudo de OpenF1__, que es lo que mantiene a este
--- módulo —infra— sin conocer los tipos de una fuente. Antes se guardaban solo
--- instantes por esa misma razón; dejó de bastar cuando hubo que poder decir __cuál__
+-- __Es un tipo de aquí y no el crudo del calendario de la fuente__, que es lo que
+-- mantiene a este módulo —infra— sin conocer los tipos de una fuente. Dice __cuál__
 -- es la sesión siguiente y no solo cuándo empieza.
 --
 -- __Las horas son las previstas, no las reales.__ La de arranque llega tarde y la de
 -- fin llega pronto —cuatro minutos y trece en la carrera 11369—, así que quien
 -- decide con ellas les pone un margen en vez de creérselas
 -- ('Handler.Live.Helper.feedWindowOpen', 'Handler.Live.Helper.endMargin').
---
--- __El gran premio puede venir en blanco__: sale de una petición distinta a la del
--- calendario, y sin él la sesión sigue sabiendo cómo se llama y cuándo es.
 data ScheduledSession = ScheduledSession
   { ssName      :: Text
     -- ^ @\"Practice 1\"@, @\"Race\"@, @\"Sprint\"@. __El nombre y no el tipo__: es
     -- lo único que distingue un Sprint de una carrera larga, que comparten tipo.
-  , ssMeeting   :: Int     -- ^ Clave del gran premio, que es por donde se juntan.
-  , ssGrandPrix :: Text    -- ^ @\"Azerbaijan Grand Prix\"@, o vacío si no se supo.
+  , ssMeeting   :: Int     -- ^ La ronda del gran premio en su año.
+  , ssGrandPrix :: Text    -- ^ @\"Azerbaijan Grand Prix\"@.
   , ssStart     :: UTCTime
   , ssEnd       :: UTCTime
   }
@@ -54,8 +50,8 @@ data ScheduledSession = ScheduledSession
 --
 -- __La lista vacía es «no se sabe» y hace preguntar__, no callar: no saber cuándo
 -- empieza la siguiente sesión no es saber que no hay ninguna. Es el estado con el
--- que arranca el proceso y en el que se queda si OpenF1 no contesta — que es lo que
--- hace durante una sesión, justo cuando más falta haría saberlo.
+-- que arranca el proceso y en el que se queda si el calendario no contesta, justo
+-- cuando más falta haría saberlo.
 data FeedWindow = FeedWindow
   { fwSessions    :: [ScheduledSession]
     -- ^ Las sesiones que aún no habían terminado cuando se pidió el calendario.
@@ -100,17 +96,6 @@ data EndMemory = EndMemory
 emptyEndMemory :: EndMemory
 emptyEndMemory = EndMemory Nothing Nothing
 
--- | Una sesión pasada cuya tabla dio OpenF1 mientras FastF1 no contestaba: se guarda a
--- medias, y la siguiente vez solo se pregunta a FastF1
--- ('Handler.Live.Helper.settlePending'). Los pilotos, con el tipo de aquí, son los que
--- arman sus stints cuando conteste.
-data PastPending = PastPending
-  { ppAt      :: UTCTime
-  , ppTable   :: LiveTable
-  , ppDrivers :: [DriverEntry]
-  }
-  deriving (Eq, Show)
-
 -- | El tiempo de la sesión del feed tal como ha ido llegando
 -- ('Handler.Live.Helper.rememberWeather'): de qué sesión es, por su inicio, y sus
 -- muestras en orden de llegada.
@@ -132,7 +117,7 @@ data Env = Env
     --
     -- __Es lo que sirve el endpoint, no un respaldo__: desde que la refresca un reloj
     -- propio ('Handler.Live.Context.liveClock'), quien pregunta la lee y no baja, y
-    -- por eso el gasto a OpenF1 dejó de depender de cuántas pantallas miren. Sale a
+    -- por eso el gasto a la red no depende de cuántas pantallas miren. Sale a
     -- la red solo con la caja vacía.
     --
     -- __Su edad decide el sello__ ('Handler.Live.Helper.servedFromBox'), y ahí es
@@ -156,9 +141,6 @@ data Env = Env
   , envPastCache       :: TVar (Map SessionKey (UTCTime, Source, LiveTable))
     -- ^ La tabla de @/api/live?session=@ __por clave__, con su fuente y su hora: solo
     -- la que salió entera ('Handler.Live.Helper.pastStints'), que ya no cambia.
-  , envPastPending     :: TVar (Map SessionKey PastPending)
-    -- ^ Las de @/api/live?session=@ guardadas a medias, por clave: de OpenF1, a la
-    -- espera de que FastF1 conteste. Una clave sale de aquí al guardarse entera.
   , envHistoricalCache :: TVar (Maybe (UTCTime, [HistoricalStat]))
     -- ^ Última respuesta buena de @/api/historical@ y cuándo llegó: se sirve sin volver a
     -- Jolpica mientras es reciente ('Handler.Historical.Helper.keptToday') y, si Jolpica
@@ -195,28 +177,6 @@ data Env = Env
     -- No es una cache: no guarda una respuesta para volver a servirla, sino lo que
     -- hace falta para decidir si preguntar. De ahí que no caduque ni tenga
     -- respaldo — su valor vacío significa «se pregunta», no «se sirve el dummy».
-  , envMeetingNames    :: TVar (Map Int Text)
-    -- ^ El nombre de cada gran premio __por su clave__, para no volver a
-    -- preguntarlo.
-    --
-    -- __No es una cache de respaldo sino un ahorro de peticiones__, y esa es la
-    -- diferencia con las seis de arriba: aquí no se guarda una respuesta para
-    -- servirla cuando la fuente calle, sino un dato que __no cambia__ para no tener
-    -- que pedirlo otra vez. Un gran premio no se renombra a mitad de fin de semana.
-    --
-    -- Lo justifica un presupuesto medido el 2026-09-17: OpenF1 acepta __30
-    -- peticiones por minuto__ y las dice él mismo en su rechazo, mientras que un
-    -- refresco de @\/api\/live@ costaba siete. Ésta era una de las siete, y se pagaba
-    -- cada diez segundos para traducir una clave al mismo nombre.
-    --
-    -- __Nace llena y casi nunca falla__: el calendario ya pide los grandes premios
-    -- del año entero de una sola vez ('Handler.Live.Context.fetchSchedule'), así que
-    -- desde el primer calendario bueno están los 27. La preguntita de una clave
-    -- suelta queda para la sesión que ya no está en el calendario — el calendario
-    -- solo guarda lo que no ha terminado, y OpenF1 sirve como actual __la última__.
-    --
-    -- __Un nombre en blanco no entra__, o el fallo se volvería permanente: no
-    -- saberlo hoy no es saber que no lo tiene.
   , envLiveAsked       :: TVar (Maybe UTCTime)
     -- ^ Cuándo preguntó alguien por última vez a @/api\/live@. @Nothing@ es «nunca»,
     -- y es el estado con el que arranca el proceso.
@@ -229,15 +189,16 @@ data Env = Env
     --
     -- Lo escribe cada petición y lo lee solo el reloj, así que no compite con nadie.
   , envLiveTried       :: TVar (Maybe UTCTime)
-    -- ^ Cuándo se __intentó__ por última vez llenar la caja vacía, salga bien o mal.
+    -- ^ Cuándo se __intentó__ por última vez el relevo entre sesiones —la foto del feed
+    -- y, si toca, FastF1—, salga bien o mal: lo escriben y lo leen la caja vacía
+    -- ('Handler.Live.Context.warmUp') y el reloj ('Handler.Live.Context.relayTick').
     --
-    -- __Va aparte de 'envLiveCache' porque son dos hechos distintos__, y confundirlos
-    -- fue el defecto: aquélla guarda el último __acierto__, así que un rechazo de la
-    -- fuente no la movía, el freno que la consultaba se soltaba, y cada petición
-    -- volvía a salir a la red — justo cuando el presupuesto ya estaba agotado.
-    --
-    -- __Solo la mira la bajada en frío__ ('Handler.Live.Context.warmUp'): con la caja
-    -- llena nadie baja desde el endpoint, y el reloj tiene su propio ritmo.
+    -- __Va aparte de 'envLiveCache' porque son dos hechos distintos__: aquélla guarda
+    -- el último __acierto__, y un freno anclado a ella se soltaría con cada fallo.
+  , envRelaySeen       :: TVar (Maybe UTCTime)
+    -- ^ Cuándo confirmó el relevo por última vez la tabla guardada con una foto del feed
+    -- o la tabla entera de FastF1 ('Handler.Live.Context.relay'). Lo lee el sello de lo
+    -- guardado entre sesiones ('Handler.Live.Helper.relayServed').
   , envLiveGate        :: MVar ()
     -- ^ El cerrojo de la bajada en frío: con la caja vacía, __solo una petición sale
     -- a la red__ y las demás esperan a que la llene.
@@ -283,17 +244,16 @@ mkEnv :: Config -> IO Env
 mkEnv cfg = do
   liveCache <- newTVarIO Nothing
   pastCache <- newTVarIO Map.empty
-  pastPending <- newTVarIO Map.empty
   historicalCache <- newTVarIO Nothing
   standingsCache <- newTVarIO Map.empty
   historicalFlights <- newFlights
   seasonCache <- newTVarIO Nothing
   comparisonCache <- newTVarIO Map.empty
   feedWindow <- newTVarIO (FeedWindow [] Nothing)
-  meetingNames <- newTVarIO Map.empty
   driversCache <- newTVarIO Map.empty
   liveAsked <- newTVarIO Nothing
   liveTried <- newTVarIO Nothing
+  relaySeen <- newTVarIO Nothing
   liveGate <- newMVar ()
   lapSectors <- newTVarIO emptySectorMemory
   sessionEnd <- newTVarIO emptyEndMemory
@@ -305,16 +265,15 @@ mkEnv cfg = do
       { envConfig          = cfg
       , envLiveCache       = liveCache
       , envPastCache       = pastCache
-      , envPastPending     = pastPending
       , envHistoricalCache = historicalCache
       , envStandingsCache  = standingsCache
       , envHistoricalFlights = historicalFlights
       , envSeasonCache     = seasonCache
       , envComparisonCache = comparisonCache
       , envFeedWindow      = feedWindow
-      , envMeetingNames    = meetingNames
       , envLiveAsked       = liveAsked
       , envLiveTried       = liveTried
+      , envRelaySeen       = relaySeen
       , envLiveGate        = liveGate
       , envDriversCache    = driversCache
       , envLapSectors      = lapSectors

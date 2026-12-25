@@ -1,4 +1,4 @@
-"""Los stints de una sesión de FastF1 con la forma de OpenF1 ``/stints``, y si la sesión
+"""Los stints de una sesión de FastF1 con la forma de ``/stints``, y si la sesión
 llegó entera.
 
 Pura: recibe filas ya sacadas de FastF1 y no importa FastF1.

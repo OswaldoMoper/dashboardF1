@@ -1,6 +1,6 @@
-"""``results.session_results``: la clasificación de FastF1 con la forma de OpenF1
-``/session_result``, con filas de São Paulo 2026 (carrera, Q y FP1) y lo que OpenF1 dio
-de esas mismas sesiones. La descalificación no salió allí: es inventada."""
+"""``results.session_results``: la clasificación de FastF1 con la forma de
+``/session_result``, con filas de São Paulo 2026 (carrera, Q y FP1) y la clasificación
+medida de esas mismas sesiones. La descalificación no salió allí: es inventada."""
 
 from hypothesis import given
 from hypothesis import strategies as st

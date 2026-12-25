@@ -23,6 +23,7 @@ module Main (main) where
 
 import           Auto.Context
 import           Auto.Helper
+import           Config              (Config (cfgTelemetrySocket), loadConfig)
 import           Control.Concurrent  (threadDelay)
 import           Control.Monad       (forM_, forever, join, unless, when)
 import           Data.List           (find, nub, sortOn)
@@ -179,11 +180,12 @@ programDay ::
 programDay logFile need journal tools port path folder slots okAt planned pieces = do
   exe <- getExecutablePath
   workDir <- getCurrentDirectory
+  socket <- cfgTelemetrySocket <$> loadConfig
   forM_ pieces $ \p -> do
     let piece = plPiece p
         at = if plStart p <= okAt then Nothing else Just (plStart p)
     done <-
-      schedule exe workDir path (unitName folder piece) (pieceLabel piece)
+      schedule socket exe workDir path (unitName folder piece) (pieceLabel piece)
         (dispatchArgs (withJournal journal p (withChecks logFile need p (dispatchFor tools port slots planned p)))) at
     case done of
       Right () -> appendLine (path </> "resumen.txt") (programLine okAt p)
@@ -304,7 +306,8 @@ programEvery :: FilePath -> Text -> Text -> Int -> Text -> IO ()
 programEvery path unit what minutes line = do
   exe <- getExecutablePath
   workDir <- getCurrentDirectory
-  done <- scheduleEvery exe workDir path unit what [] (fromIntegral (minutes * 60))
+  socket <- cfgTelemetrySocket <$> loadConfig
+  done <- scheduleEvery socket exe workDir path unit what [] (fromIntegral (minutes * 60))
   case done of
     Right () -> appendLine (path </> "resumen.txt") line
     Left err -> TIO.hPutStrLn stderr ("no se pudo programar " <> what <> ": " <> err)
@@ -396,7 +399,7 @@ runMasterWatch path = do
     Right UseRunning -> pure ()
     Right action     -> note (masterLine now action)
 
--- | La relectura de horas de un GP: con las horas de ahora (OpenF1, o el fichero de
+-- | La relectura de horas de un GP: con las horas de ahora (FastF1, o el fichero de
 -- @--calendario@), cancela y programa lo que diga 'replan', escribe las líneas en las
 -- carpetas y guarda las horas nuevas. Tras el último tope del GP para su temporizador.
 runRelectura :: FilePath -> IO ()
@@ -416,7 +419,7 @@ runRelectura path = do
       pure (case answer of
         Calendar es | not (null es) -> Just es
         _                           -> Nothing)
-    Nothing -> openf1Calendar
+    Nothing -> fastf1Calendar
   let moves = slotMoves (gsSlots st) (slotsFromCalendar <$> entries)
   unless (null moves) $ do
     timers <- either (const []) id <$> autoTimers "dashboardF1-auto-*"

@@ -1,7 +1,7 @@
 -- | La línea del registro de peticiones a las APIs públicas (lógica pura): cómo acabó
 -- una petición ('Answer', 'answerOf') y la línea que la cuenta ('requestLine'). La
--- escriben 'Handler.OpenF1.Manager.fetchListWith' y 'Handler.Historical.Manager', cada
--- una con su etiqueta.
+-- escriben los clientes de redes públicas ('Handler.Historical.Manager'), cada uno con
+-- su etiqueta.
 module Handler.PublicApi.Helper
   ( Answer (..)
   , answerOf
@@ -41,7 +41,7 @@ answerOf e =
     cause (JsonHttpException why) = T.pack why
 
 -- | La línea de una petición: el instante del envío con milisegundos, la fuente entre
--- corchetes (@[openf1]@, @[jolpica]@), la ruta con sus parámetros, el código (@---@ si no
+-- corchetes (@[jolpica]@), la ruta con sus parámetros, el código (@---@ si no
 -- lo hubo), la duración y, si lo hay, el texto del rechazo o la causa.
 --
 -- __Siempre una sola línea__, para que al contarlas una petición sea una línea: los

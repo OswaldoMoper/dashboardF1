@@ -27,7 +27,7 @@ def tramos(stints, coche):
 
 def test_el_stint_sin_vueltas_completadas_sale_y_acaba_antes_de_empezar():
     # El #6 en la sprint de Singapur (2026-10-10), plegado tras el reinicio: vuelve a pista
-    # con el mismo juego y la vuelta 3 no se completa (OpenF1 la cuenta: 3–3).
+    # con el mismo juego y la vuelta 3 no se completa.
     foto = {
         "TimingAppData": {
             "Lines": {

@@ -41,8 +41,6 @@ library
         Handler.PublicApi.Manager
         Handler.Feed.Helper
         Handler.Feed.Manager
-        Handler.OpenF1.Helper
-        Handler.OpenF1.Manager
         Handler.Live
         Handler.Live.Context
         Handler.Live.Helper
@@ -155,9 +153,7 @@ test-suite backend-test
       -- Para abrir un socket y lanzar un hijo que diga si lo ve.
       , network
       , process
-      -- Para mirar los parámetros que se le construyen a OpenF1: el operador de un
-      -- filtro va dentro del nombre, y si se le intercala un `=` la API responde
-      -- 404. Es un fallo que no se ve leyendo el código.
+      -- Para mirar los parámetros y las URL que construyen los clientes.
       , req
       , servant
       , text

@@ -205,7 +205,7 @@ sameCircuit (y, r) years = case [c | (r', c, _) <- concat (lookup y years), r' =
 sessionStarted :: Int -> SeasonSession -> Bool
 sessionStarted now s = ssnStart s <= now
 
--- | El nombre de la sesión en el feed y en OpenF1.
+-- | El nombre de la sesión en el feed y en el calendario de FastF1.
 feedName :: SessionCode -> Text
 feedName Practice1        = "Practice 1"
 feedName Practice2        = "Practice 2"

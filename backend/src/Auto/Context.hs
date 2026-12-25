@@ -4,7 +4,6 @@ module Auto.Context
   ( instancePorts
   , askCalendar
   , askLive
-  , openf1Status
   , runVigia
   , runObserver
   , runScript
@@ -24,7 +23,7 @@ module Auto.Context
   , lookAfterMaster
   , waitForMaster
   , journalToFile
-  , openf1Calendar
+  , fastf1Calendar
   , readGpState
   , writeGpState
   , gpStates
@@ -60,8 +59,9 @@ import           Auto.Helper                (Account, CalendarAnswer,
                                              masterRunArgs, masterUnit,
                                              masterUnitRunning, observerLine,
                                              observerStopLine, onCalendar,
-                                             openf1Check, pageCheck, pageUrl,
-                                             pauseFrom, pauseLine, readCalendar,
+                                             pageCheck, pageUrl,
+                                             pauseFrom, pauseLine, pieceRunArgs,
+                                             readCalendar,
                                              readerAnswer, readerRelaunchLine,
                                              readerTimeoutSeconds, recorderArgs,
                                              recordingFile, recordingLog,
@@ -76,20 +76,18 @@ import           Auto.Helper                (Account, CalendarAnswer,
                                              vigiaLine, vigiaReading, vigiaStep,
                                              vigiaStopLine)
 import           Common.Origin              (fetchedAtHeader, originHeader,
-                                             sourceHeader)
+                                             sourceFrom, sourceHeader)
 import           Config                     (loadConfig)
 import           Control.Concurrent         (threadDelay)
 import           Control.Exception          (AsyncException (..), SomeException,
                                              handleJust)
 import           Control.Monad              (forM_, join, unless, void, when)
-import           Control.Retry              (limitRetries)
 import           Data.Aeson                 (FromJSON, eitherDecode, encode)
 import qualified Data.ByteString            as BS
 import qualified Data.ByteString.Char8      as BS8
 import qualified Data.ByteString.Lazy       as BL
 import           Data.IORef                 (newIORef, readIORef, writeIORef)
 import           Data.List                  (isPrefixOf, sortOn)
-import           Data.Map.Strict            (Map)
 import           Data.Maybe                 (fromMaybe, isJust, isNothing)
 import           Data.String                (fromString)
 import           Data.Text                  (Text)
@@ -105,9 +103,7 @@ import           Handler.FastF1.Manager     (readTokenFile)
 import           Handler.Historical.Manager (fetchSeasonSchedule)
 import           Handler.Live.Context       (fetchSchedule)
 import           Handler.Live.Helper        (CalendarEntry, calendarEntries)
-import           Handler.OpenF1.Manager     (latestSession, openf1Base)
 import qualified Network.HTTP.Client        as HC
-import qualified Network.HTTP.Req           as R
 import           Network.HTTP.Types.Header  (ResponseHeaders, hContentType)
 import           Network.HTTP.Types.Status  (statusCode)
 import           Sync                       (trySync)
@@ -157,8 +153,8 @@ askCalendar port = do
         )
     _ -> Nothing
 
--- | Lo que espera el vigía a cada instancia y a OpenF1: 15 s, para que preguntar a las
--- dos y a OpenF1 quepa en su minuto.
+-- | Lo que espera el vigía a cada instancia: 15 s, para que preguntar a las dos quepa en
+-- su minuto.
 askTimeout :: Int
 askTimeout = 15000000
 
@@ -208,36 +204,15 @@ askLive port = do
           }
     _ -> Nothing
 
--- | El código de @sessions?session_key=latest@ de OpenF1, sin reintentos; 'Nothing' si
--- no contesta en 'askTimeout'. Un 401 o un 429 es un código, no un fallo.
-openf1Status :: IO (Maybe Int)
-openf1Status = do
-  answer <-
-    timeout (askTimeout + 1000000) (trySync (R.runReq config request))
-      :: IO (Maybe (Either SomeException Int))
-  pure $ case answer of
-    Just (Right code) -> Just code
-    _                 -> Nothing
-  where
-    request =
-      R.responseStatusCode
-        <$> R.req R.GET (openf1Base R./: "sessions") R.NoReqBody R.ignoreResponse
-              (latestSession <> R.responseTimeout askTimeout)
-    config =
-      R.defaultHttpConfig
-        { R.httpConfigCheckResponse = \_ _ _ -> Nothing
-        , R.httpConfigRetryPolicy = limitRetries 0
-        }
-
 -- | Cada cuánto escribe el vigía.
 vigiaPeriod :: NominalDiffTime
 vigiaPeriod = 60
 
 -- | El vigía, en la carpeta del día, con la última sesión del día: cada 'vigiaPeriod'
--- pregunta a @\/api\/live@ (la instancia del lanzamiento y, si no contesta, la otra) y a
--- OpenF1, añade su línea a @vigia.txt@ y guarda el cuerpo en @vigia\/@. Para con
--- 'vigiaDone', con su tope o con SIGINT (lo que manda @cancela@), y cada parada y cada
--- cambio de instancia dejan su línea en @resumen.txt@.
+-- pregunta a @\/api\/live@ (la instancia del lanzamiento y, si no contesta, la otra),
+-- añade su línea a @vigia.txt@ y guarda el cuerpo en @vigia\/@. Para con 'vigiaDone', con
+-- su tope o con SIGINT (lo que manda @cancela@), y cada parada y cada cambio de instancia
+-- dejan su línea en @resumen.txt@.
 runVigia :: FilePath -> Text -> Slot -> Dispatch -> IO ()
 runVigia folder label lastSlot d = do
   start <- getCurrentTime
@@ -255,15 +230,14 @@ runVigia folder label lastSlot d = do
         then pure VigiaCapped
         else do
           (port, reply, seconds, at) <- firstAnswer (askOrder instancePorts (diPort d))
-          code <- openf1Status
-          let reading = vigiaReading at seconds reply code
-              seen' = vigiaStep at lastSlot (vrTable reading) code seen
+          let reading = vigiaReading at seconds reply
+              seen' = vigiaStep at lastSlot (vrTable reading) (sourceFrom =<< vrSource reading) seen
           forM_ (instanceChange at "vigía" answering port) (appendLine summary)
           appendLine (folder </> "vigia.txt") (vigiaLine reading)
           forM_ reply $ \r -> BL.writeFile (folder </> "vigia" </> vigiaJsonName at) (lrBody r)
-          if vigiaDone seen'
-            then pure VigiaQuiet
-            else waitNextMinute start >> watch start seen' port
+          case vigiaDone seen' of
+            Just end -> pure end
+            Nothing  -> waitNextMinute start >> watch start seen' port
 
 -- | Duerme hasta el siguiente múltiplo de 'vigiaPeriod' contado desde ese arranque, para
 -- que un minuto lento no corra los demás.
@@ -589,7 +563,7 @@ firstAnswer ports = getCurrentTime >>= go ports
         Nothing -> go rest begun
 
 -- | Una tanda de comprobaciones en la carpeta del día, con la hora hasta la que tiene que
--- valer el token hoy: OpenF1, el token de F1TV, la página y el log de la
+-- valer el token hoy: el token de F1TV, la página y el log de la
 -- instancia, cada una con su línea en @comprobaciones.txt@; en @resumen.txt@, «arranca»
 -- al empezar y «acaba» con la cuenta, o, con SIGINT (lo que manda @cancela@), su línea de
 -- parada. __Del token solo sale la caducidad__ ('tokenExpiry').
@@ -600,8 +574,7 @@ runChecks folder label tokenToday d = do
   results <-
     handleJust cancelled (const (pure Nothing)) . fmap Just $
       mapM check
-        [ ("OpenF1", openf1Check <$> openf1Status)
-        , ("token F1TV", (\now -> tokenCheck now tokenToday (diTokenGp d)) <$> getCurrentTime <*> readTokenFile)
+        [ ("token F1TV", (\now -> tokenCheck now tokenToday (diTokenGp d)) <$> getCurrentTime <*> readTokenFile)
         , ("página", pageCheck asked <$> askPage asked)
         , ("log", logVerdict <$> logSource)
         ]
@@ -687,60 +660,33 @@ systemctlJson args = do
     ExitSuccess -> either (Left . T.pack) Right (eitherDecode (BL.fromStrict (encodeUtf8 (T.pack out))))
     _           -> Left (T.strip (T.pack err))
 
--- | Programa una pieza con @systemd-run --user@: a esa hora (UTC) o, con 'Nothing', al
--- segundo. Al disparar corre @\<ejecutable\> dispara \<carpeta\> \<descripción\> \<args\>@
--- desde ese directorio. La descripción es la que luego enseña la vista. Parar la unidad
+-- | Programa una pieza con @systemd-run --user@ ('pieceRunArgs'): a esa hora (UTC) o, con
+-- 'Nothing', al segundo. La descripción es la que luego enseña la vista. Parar la unidad
 -- le manda SIGINT, como Ctrl+C, para que la pieza diga que la cancelaron.
-schedule :: FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> Maybe UTCTime -> IO (Either Text ())
-schedule exe workDir folder unit label args at = do
-  (code, _, err) <-
-    readProcessWithExitCode
-      "systemd-run"
-      ( [ "--user"
-        , "--unit=" <> T.unpack unit
-        , "--description=" <> T.unpack label
-        , maybe "--on-active=1s" (("--on-calendar=" <>) . onCalendar) at
-        , "--timer-property=AccuracySec=1s"
-        , "--property=KillSignal=SIGINT"
-        , "--working-directory=" <> workDir
-        , "--"
-        , exe
-        , "dispara"
-        , folder
-        , T.unpack label
-        ]
-          <> map T.unpack args
-      )
-      ""
-  pure $ case code of
-    ExitSuccess -> Right ()
-    _           -> Left (T.strip (T.pack err))
+schedule ::
+  Maybe FilePath -> FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> Maybe UTCTime
+    -> IO (Either Text ())
+schedule socket exe workDir folder unit label args at =
+  runSystemd
+    (pieceRunArgs socket [maybe "--on-active=1s" (("--on-calendar=" <>) . onCalendar) at]
+       exe workDir folder unit label args)
 
 -- | Como 'schedule', pero se repite: la primera vez tras ese intervalo y después cada
 -- ese intervalo desde que arrancó la anterior.
-scheduleEvery :: FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> NominalDiffTime -> IO (Either Text ())
-scheduleEvery exe workDir folder unit label args every = do
-  let seconds = show (max 1 (round every :: Integer)) <> "s"
-  (code, _, err) <-
-    readProcessWithExitCode
-      "systemd-run"
-      ( [ "--user"
-        , "--unit=" <> T.unpack unit
-        , "--description=" <> T.unpack label
-        , "--on-active=" <> seconds
-        , "--on-unit-active=" <> seconds
-        , "--timer-property=AccuracySec=1s"
-        , "--property=KillSignal=SIGINT"
-        , "--working-directory=" <> workDir
-        , "--"
-        , exe
-        , "dispara"
-        , folder
-        , T.unpack label
-        ]
-          <> map T.unpack args
-      )
-      ""
+scheduleEvery ::
+  Maybe FilePath -> FilePath -> FilePath -> FilePath -> Text -> Text -> [Text] -> NominalDiffTime
+    -> IO (Either Text ())
+scheduleEvery socket exe workDir folder unit label args every =
+  runSystemd
+    (pieceRunArgs socket ["--on-active=" <> seconds, "--on-unit-active=" <> seconds]
+       exe workDir folder unit label args)
+  where
+    seconds = show (max 1 (round every :: Integer)) <> "s"
+
+-- | @systemd-run@ con esos argumentos; 'Left' con su @stderr@ si no sale bien.
+runSystemd :: [String] -> IO (Either Text ())
+runSystemd runArgs = do
+  (code, _, err) <- readProcessWithExitCode "systemd-run" runArgs ""
   pure $ case code of
     ExitSuccess -> Right ()
     _           -> Left (T.strip (T.pack err))
@@ -811,14 +757,14 @@ journalToFile window file = do
   void (waitForProcess ph)
   hClose out
 
--- | Las sesiones que OpenF1 da ahora (las que no han terminado), como las sirve @master@.
--- 'Nothing' si no contesta (un 401, por ejemplo) o no trae ninguna.
-openf1Calendar :: IO (Maybe [CalendarEntry])
-openf1Calendar = do
+-- | Las sesiones que da ahora el calendario de FastF1 (las que no han terminado), como las
+-- sirve @master@. 'Nothing' si no contesta o no trae ninguna.
+fastf1Calendar :: IO (Maybe [CalendarEntry])
+fastf1Calendar = do
   cfg <- loadConfig
   now <- getCurrentTime
-  result <- trySync (fetchSchedule cfg now) :: IO (Either SomeException ([ScheduledSession], Map Int Text))
-  pure (either (const Nothing) (nonEmpty . calendarEntries . fst) result)
+  result <- trySync (fetchSchedule cfg now) :: IO (Either SomeException [ScheduledSession])
+  pure (either (const Nothing) (nonEmpty . calendarEntries) result)
 
 -- | El 'GpState' de ese fichero; 'Left' con el motivo si no existe o no se entiende.
 readGpState :: FilePath -> IO (Either Text GpState)

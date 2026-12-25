@@ -344,7 +344,8 @@ indicatorClass i = "widget__badge widget__badge--" <> modifier
 -- guardado vale más que repetir que no hay carrera.
 --
 -- __Lo guardado del feed con la sesión finalizada no acusa a la fuente__: el feed sí
--- responde, y quien todavía no publica es OpenF1.
+-- responde. __La tabla de FastF1 reciente__ (la del relevo, sin sesión elegida) dice lo
+-- mismo que una sesión ya corrida: que no cambia.
 --
 -- __La fuente va delante y como etiqueta__, separada por @·@ y no por un punto: es
 -- lo primero que se lee y no alarga la cadena de frases, que en el peor caso ya son
@@ -356,6 +357,8 @@ indicatorTooltip i = maybe body (\s -> sourceName s <> " · " <> body) (indSourc
       case (indOrigin i, indFailed i) of
         (Just origin, False)
           | indPast i && origin `elem` [Fresh, Recent] -> pastNotice
+          | origin == Recent && indSource i == Just FastF1
+              && not (indPast i) && not (indRunning i) -> pastNotice
         (Just Fresh, False) | indRunning i -> liveNotice
                             | otherwise    -> idleNotice
         (Just Fresh, True)  -> retryFailedNotice
@@ -367,10 +370,7 @@ indicatorTooltip i = maybe body (\s -> sourceName s <> " · " <> body) (indSourc
     -- Una sesión elegida ya corrida: no se refresca porque no va a cambiar (2026-11-18 (k)).
     pastNotice = withHour "Sesión terminada: no cambia"
 
-    -- La otra punta: el feed ya dio la sesión por finalizada, y quien no publica
-    -- todavía es OpenF1, no el feed.
-    finalisedNotice =
-      withHour "Sesión finalizada: la última tabla del feed" <> ". OpenF1 todavía no publica"
+    finalisedNotice = withHour "Sesión finalizada: la última tabla del feed"
     withHour t = maybe t (\h -> t <> " (" <> h <> ")") (fetchedAtLabel =<< indFetched i)
 
     noticeOf (Just origin) =

@@ -3,25 +3,24 @@
 -- Traduce a 'LiveTimingRow' lo que llega de las __dos fuentes__, y el trabajo que
 -- hace con cada una no se parece:
 --
--- * __OpenF1__ entrega series temporales por endpoint (@/position@, @/intervals@,
---   @/laps@), así que aquí se reducen a la última entrada por piloto y se ensambla
---   la tabla ('assembleRows'); y entrega en otros dos (@/sessions@, @/meetings@) de
---   qué sesión habla, que es un mapeo directo salvo el estado, que no publica y se
---   deduce de sus horas ('openf1Session', 'derivedState'). Los tipos crudos de esos
---   endpoints viven en este módulo.
+-- * __FastF1__ entrega las vueltas y la clasificación de la sesión: la posición sale
+--   de la clasificación ('orderedPositions') y los intervalos van vacíos, y con eso
+--   se ensambla la tabla ('assembleRows', 'fastf1Table'). Los tipos crudos de esas
+--   filas viven en este módulo.
 -- * __El feed__ entrega la tabla ya armada por el microservicio, así que el mapeo es
 --   el estado y el orden ('feedRows'). Su tipo crudo es de la fuente y vive en
 --   'Handler.Feed.Helper'.
 --
 -- Sin efectos: todo es determinista y testeable.
 module Handler.Live.Helper
-  ( -- * Tipos crudos OpenF1 específicos de Live
+  ( -- * Tipos crudos específicos de Live
     Of1Position (..)
   , Of1Interval (..)
   , Of1Lap (..)
   , Of1Result (..)
-  , Of1Session (..)
-  , Of1Meeting (..)
+  , Of1Driver (..)
+  , Of1Stint (..)
+  , assembleStints
     -- * La decisión de la escalera sobre el feed
   , FeedVerdict (..)
   , feedVerdict
@@ -30,9 +29,9 @@ module Handler.Live.Helper
   , feedWindowOpen
   , closesFeedWindow
   , endMargin
-  , derivedState
-  , meetingNames
+  , FastF1CalendarSession (..)
   , schedule
+  , upcomingSchedule
   , CalendarEntry (..)
   , calendarEntries
   , upNext
@@ -71,17 +70,21 @@ module Handler.Live.Helper
   , readRadioLines
   , newRadio
   , radioFileOf
-  , openf1Session
   , sessionClock
   , freezeClock
   , finaliseBox
-  , inheritFinalised
-  , openf1MinGap
+  , Handover (..)
+  , handover
+  , handoverPhotoPeriod
+  , handoverPhotoDue
+  , relayServed
+  , carryHeard
+  , warmUpMinGap
   , stillRecent
   , ClockVerdict (..)
-  , openf1ClockPeriod
-  , openf1ClockIdle
-  , openf1BoxStale
+  , liveClockPeriod
+  , liveClockIdle
+  , boxStale
   , clockVerdict
   , servedFromBox
   , advanceClock
@@ -94,24 +97,16 @@ module Handler.Live.Helper
   , classificationTime
   , classificationGaps
     -- * Una sesión pasada
-  , Of1Listed (..)
-  , matchSession
   , FastF1Stints (..)
   , FastF1RaceControl (..)
   , pastRaceControl
   , FastF1Weather (..)
   , FastF1WeatherSample (..)
   , pastWeather
-  , needsOpenF1Stints
   , pastStints
-  , PastKeep (..)
-  , pastKeep
-  , PendingStep (..)
-  , settlePending
-  , driverEntryOf
-  , entryDriverOf1
   , FastF1Session (..)
   , fastf1Session
+  , fastf1Table
   , sessionTypeOf
   , FastF1Lap (..)
   , fastf1Lap
@@ -119,72 +114,143 @@ module Handler.Live.Helper
   , orderedPositions
   ) where
 
-import           App                         (EndMemory (..),
-                                              PastPending (..),
-                                              ScheduledSession (..),
-                                              SectorMemory (..),
-                                              WeatherHistory (..))
-import           Common.Origin               (Origin (..), Source (..))
-import           Common.RaceControl          (RaceControl (..), inSessionWindow,
-                                              sessionMessages)
-import           Common.Radio                (RadioMessage (..), sessionRadio)
-import           Common.Session              (SessionCode (..), SessionKey (..),
-                                              feedName)
-import           Common.Types                (Countdown (..), DriverEntry (..),
-                                              DriverStatus (..),
-                                              LapProgress (..), LiveTable (..),
-                                              LiveTimingRow (..),
-                                              SessionClock (..),
-                                              SessionInfo (..),
-                                              SessionState (..),
-                                              StartNotice (..), StateBasis (..),
-                                              StateReading (..),
-                                              TrackCondition (..), UpNext (..),
-                                              lapSeconds, partLabel,
-                                              sessionIsLive, sessionRolling,
-                                              sessionStateFrom)
-import           Common.Weather              (Weather (..), WeatherReading (..))
-import           Control.Applicative         ((<|>))
-import           Control.Monad               (mfilter)
-import           Data.Aeson                  (FromJSON (..), ToJSON, Value (..),
-                                              decodeStrict, encode, withObject,
-                                              (.!=), (.:), (.:?))
-import           Data.Aeson.Types            (Parser)
-import           Data.ByteString             (ByteString)
-import qualified Data.ByteString.Char8       as BS8
-import qualified Data.ByteString.Lazy        as BL
-import           Data.Foldable               (toList)
-import           Data.Function               (on)
-import           Data.List                   (find, maximumBy, minimumBy,
-                                              sortOn)
-import           Data.List.NonEmpty          (nonEmpty)
-import qualified Data.List.NonEmpty          as NE
-import qualified Data.Map.Strict             as Map
-import qualified Data.Set                    as Set
-import           Data.Maybe                  (fromMaybe, isJust, listToMaybe,
-                                              mapMaybe)
-import           Data.Ord                    (Down (..), comparing)
-import           Data.Text                   (Text)
-import qualified Data.Text                   as T
-import           Data.Text.Read              (decimal)
-import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
-                                              addUTCTime, diffUTCTime)
-import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
-import           Data.Time.Format            (defaultTimeLocale, formatTime,
-                                              parseTimeM)
-import           GHC.Generics                (Generic)
-import           Handler.Drivers.Helper      (RawDriver (..))
-import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..),
-                                              FeedRaceControl (..), FeedRadio (..),
-                                              FeedRow (..), FeedSession (..),
-                                              FeedStatus (..), FeedTrack (..),
-                                              FeedWeather (..))
-import           Handler.OpenF1.Helper       (Of1Driver (..), Of1Stint,
-                                              assembleStints)
-import           Handler.Season.Helper       (JolpicaRace (..))
-import           Provenance                  (isoInstant)
-import           Text.Printf                 (printf)
+import           App                    (EndMemory (..), ScheduledSession (..),
+                                         SectorMemory (..), WeatherHistory (..))
+import           Common.Origin          (Origin (..), Source (..))
+import           Common.RaceControl     (RaceControl (..), inSessionWindow,
+                                         sessionMessages)
+import           Common.Radio           (RadioMessage (..), sessionRadio)
+import           Common.Session         (SeasonRace (..), SeasonSession (..),
+                                         SessionCode (..), SessionKey (..),
+                                         latestStartedKey, sessionStarted)
+import           Common.Types           (Countdown (..), DriverStatus (..),
+                                         LapProgress (..), LiveTable (..),
+                                         LiveTimingRow (..), SessionClock (..),
+                                         SessionInfo (..), SessionState (..),
+                                         StartNotice (..), StateBasis (..),
+                                         StateReading (..), TrackCondition (..),
+                                         TyreStint (..), UpNext (..),
+                                         knockedOutIn, lapSeconds, partLabel,
+                                         sessionIsLive, sessionRolling,
+                                         sessionStateFrom)
+import           Common.Weather         (Weather (..), WeatherReading (..))
+import           Control.Applicative    ((<|>))
+import           Control.Monad          (join, mfilter)
+import           Data.Aeson             (FromJSON (..), ToJSON, Value (..),
+                                         decodeStrict, encode, withObject,
+                                         (.!=), (.:), (.:?))
+import           Data.Aeson.Types       (Parser)
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString.Char8  as BS8
+import qualified Data.ByteString.Lazy   as BL
+import           Data.Foldable          (toList)
+import           Data.Function          (on)
+import           Data.List              (find, maximumBy, minimumBy, sortOn)
+import           Data.List.NonEmpty     (nonEmpty)
+import qualified Data.List.NonEmpty     as NE
+import qualified Data.Map.Strict        as Map
+import           Data.Maybe             (fromMaybe, isJust, listToMaybe,
+                                         mapMaybe)
+import           Data.Ord               (Down (..), comparing)
+import qualified Data.Set               as Set
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import           Data.Text.Read         (decimal)
+import           Data.Time.Calendar     (toGregorian)
+import           Data.Time.Clock        (NominalDiffTime, UTCTime (..),
+                                         addUTCTime, diffUTCTime)
+import           Data.Time.Clock.POSIX  (utcTimeToPOSIXSeconds)
+import           Data.Time.Format       (defaultTimeLocale, formatTime,
+                                         parseTimeM)
+import           GHC.Generics           (Generic)
+import           Handler.Drivers.Helper (RawDriver (..))
+import           Handler.Feed.Helper    (FeedFlag (..), FeedLive (..),
+                                         FeedNotice (..), FeedRaceControl (..),
+                                         FeedRadio (..), FeedRow (..),
+                                         FeedSession (..), FeedStatus (..),
+                                         FeedTrack (..), FeedWeather (..))
+import           Handler.Season.Helper  (JolpicaRace (..))
+import           Provenance             (isoInstant)
+import           Text.Printf            (printf)
+
+-- | @/drivers@: identidad y equipo del piloto. El número y el acrónimo son
+-- obligatorios: sin uno de ellos no decodifica la lista entera. El equipo, nulo o
+-- ausente, sale @""@.
+data Of1Driver = Of1Driver
+  { odNumber  :: Int
+  , odAcronym :: Text
+  , odTeam    :: Text
+  }
+  deriving (Eq, Show)
+
+instance FromJSON Of1Driver where
+  parseJSON = withObject "Of1Driver" $ \o ->
+    Of1Driver
+      <$> o .: "driver_number"
+      <*> o .: "name_acronym"
+      <*> o .:? "team_name" .!= ""
+
+-- | @/stints@: periodo con un mismo compuesto para un piloto.
+--
+-- __'osCompound' y 'osLapEnd' admiten ausencia, 'osNumber' y 'osLapStart' no__ ('osAge'
+-- tampoco la exige: sin edad cuenta 0, la misma regla que el feed). Un @compound@ nulo
+-- o ausente se lee como 'Nothing'; un @lap_end@ nulo o ausente, igual. Así un solo stint sin esos campos no tumba el decode del arreglo
+-- __completo__.
+--
+-- La rama de omisión solo la ejercita @backend\/test\/Spec.hs@.
+data Of1Stint = Of1Stint
+  { osNumber   :: Int          -- ^ @driver_number@.
+  , osCompound :: Maybe Text   -- ^ SOFT/MEDIUM/HARD/INTER/WET, o 'Nothing' en un
+                               --   stint aún sin compuesto publicado.
+  , osLapStart :: Int
+  , osLapEnd   :: Maybe Int    -- ^ 'Nothing' si llega nulo o sin clave.
+  , osAge      :: Int          -- ^ @tyre_age_at_start@; 0 si llega nulo o sin clave.
+  }
+  deriving (Eq, Show)
+
+instance FromJSON Of1Stint where
+  parseJSON = withObject "Of1Stint" $ \o ->
+    Of1Stint
+      <$> o .: "driver_number"
+      <*> o .:? "compound"
+      <*> o .: "lap_start"
+      <*> o .:? "lap_end"
+      <*> (o .:? "tyre_age_at_start" .!= 0)
+
+-- | Ensambla los stints uniendo por @driver_number@ para resolver el acrónimo
+-- del piloto. El resultado se ordena por acrónimo y luego por vuelta de inicio.
+--
+-- __Se omite el stint__ que no resuelve: ni el que trae un piloto ausente de
+-- @/drivers@ (desde el 2026-08-11) ni el que llega sin compuesto (desde el
+-- 2026-08-25) ni el que llega sin vuelta de fin (desde el 2026-11-20). Los tres
+-- descartes comparten el 'Maybe' del bloque @do@, que es el mecanismo que el
+-- 'mapMaybe' ya proporcionaba.
+--
+-- __Se omite en vez de degradar__, al revés que 'Common.Types.hsWins' —que admite
+-- ausencia para no perder la entidad entera—, porque la unidad de la fila es otra:
+-- allí es la entidad y aquí el stint, uno entre decenas, de modo que omitirlo
+-- cuesta un tramo de una barra y no un piloto. Ni se inventa un @\"UNKNOWN\"@ que
+-- la fuente no publicó.
+assembleStints :: [Of1Driver] -> [Of1Stint] -> [TyreStint]
+assembleStints drivers stints =
+  sortOn (\t -> (tsDriver t, tsStartLap t)) (mapMaybe toStint stints)
+  where
+    toStint s = do
+      d        <- find ((== osNumber s) . odNumber) drivers
+      compound <- osCompound s
+      lapEnd   <- osLapEnd s
+      pure
+        TyreStint
+          { tsDriver   = odAcronym d
+          , tsCar      = T.pack (show (osNumber s))
+          , tsCompound = compound
+          , tsStartLap = osLapStart s
+          , tsEndLap   = lapEnd
+          , tsLaps     = lapEnd - osLapStart s + 1
+          , tsAge      = osAge s
+          , tsNew      = Nothing
+          , tsSameSet  = Nothing
+          }
 
 -- | @/position@: posición del piloto en un instante (@date@).
 data Of1Position = Of1Position
@@ -215,9 +281,8 @@ data Of1Interval = Of1Interval
 -- Los dos campos de gap van con @.:?@ y no con @.:@: el nulo ya lo absorbía
 -- 'gapText', pero la __clave ausente__ tumbaba el decode del arreglo entero y con
 -- él @\/api\/live@, que degradaba al dummy de tres filas con la red viva. Es el
--- mismo modo de fallo que @compound@ en 'Handler.OpenF1.Helper.Of1Stint'
--- (2026-08-25) y entra por la misma puerta: @.!= Null@ hace
--- que la clave ausente y el nulo compartan rama.
+-- mismo modo de fallo que @compound@ en 'Of1Stint' y entra por la misma puerta:
+-- @.!= Null@ hace que la clave ausente y el nulo compartan rama.
 instance FromJSON Of1Interval where
   parseJSON = withObject "Of1Interval" $ \o ->
     Of1Interval
@@ -235,7 +300,7 @@ gapText _          = pure "-"
 
 -- | Una diferencia en segundos, con signo y tres decimales (@0.166 → \"+0.166\"@).
 --
--- La comparten el gap que publica OpenF1 y el que se deriva de la clasificación
+-- La comparten el gap que publica la fuente y el que se deriva de la clasificación
 -- ('classificationGaps'), para que las dos procedencias de la misma columna no se
 -- distingan al leerlas.
 diffText :: Double -> Text
@@ -256,83 +321,11 @@ instance FromJSON Of1Lap where
       <*> o .: "lap_number"
       <*> o .:? "lap_duration"
 
--- | @/sessions@: de qué sesión habla OpenF1.
---
--- __Se modelan siete de los quince campos.__ País, año y si está cancelada no los
--- pide nadie todavía. @meeting_key@ entra porque es lo único que permite preguntar
--- por el nombre del gran premio, que esta respuesta __no trae__; las dos horas,
--- porque de ellas cuelgan la ventana del feed y el estado deducido; el circuito y su
--- desfase, para enseñarlos.
---
--- __Los cinco primeros van con @.:@__, al contrario que las banderas de 'Of1Result': allí el
--- default es semánticamente correcto —una bandera ausente es «no consta que
--- abandonara»— y aquí no hay ninguno que lo sea. Una sesión sin tipo no es una
--- sesión de tipo vacío. El fallo del decode degrada a «no se sabe» sin tocar la
--- tabla, así que puede permitirse ser estricto.
---
--- Vive aquí y no en 'Handler.OpenF1.Helper' por el mismo criterio que 'Of1Result':
--- hoy lo consume solo Live.
-data Of1Session = Of1Session
-  { osType    :: Text  -- ^ @\"Race\"@, @\"Qualifying\"@, @\"Practice\"@.
-  , osName    :: Text  -- ^ @\"Race\"@, @\"Practice 1\"@.
-  , osMeeting :: Int   -- ^ Clave del gran premio, para poder preguntar su nombre.
-  , osStart   :: UTCTime
-    -- ^ Hora de arranque __prevista__, que no es la real: medido sobre la carrera
-    -- 11369, el feed dio la sesión por empezada cuatro minutos después de ésta. Es
-    -- lo que 'feedWindowOpen' usa para saber cuándo empezar a mirar, y por eso le
-    -- resta un margen en vez de creérsela.
-  , osEnd     :: UTCTime
-    -- ^ Hora de fin __prevista__, y tampoco es la real: la misma carrera acabó
-    -- trece minutos antes. Es de lo que 'derivedState' deduce que una sesión ya
-    -- terminó, y por eso le suma un margen ('endMargin') en vez de creérsela.
-  , osCircuit :: Maybe Text
-    -- ^ @circuit_short_name@ (@\"Madring\"@). Sin él la sesión entra igual.
-  , osGmtOffset :: Maybe Int
-    -- ^ @gmt_offset@, en segundos ('parseGmtOffset'). Uno que falte, que no sea
-    -- texto o que no se lea no impide leer la sesión.
-  }
-  deriving (Eq, Show)
-
-instance FromJSON Of1Session where
-  parseJSON = withObject "Of1Session" $ \o ->
-    Of1Session
-      <$> o .: "session_type"
-      <*> o .: "session_name"
-      <*> o .: "meeting_key"
-      <*> o .: "date_start"
-      <*> o .: "date_end"
-      <*> o .:? "circuit_short_name"
-      <*> (seconds <$> (o .:? "gmt_offset" <|> pure Nothing))
-    where
-      seconds raw = (round :: NominalDiffTime -> Int) <$> (parseGmtOffset =<< raw)
-
--- | @/meetings@: el nombre del gran premio, que @\/sessions@ no publica.
---
--- __Lleva su clave desde que se piden todos los del año de una vez__: pedido por
--- clave, quien llamaba ya sabía de cuál era; pedida la lista entera, la clave es lo
--- único que permite juntar cada gran premio con sus sesiones.
-data Of1Meeting = Of1Meeting
-  { omKey  :: Int   -- ^ La misma clave que 'osMeeting', que es por donde se juntan.
-  , omName :: Text  -- ^ @\"Spanish Grand Prix\"@.
-  }
-  deriving (Eq, Show)
-
-instance FromJSON Of1Meeting where
-  parseJSON = withObject "Of1Meeting" $ \o ->
-    Of1Meeting
-      <$> o .: "meeting_key"
-      <*> o .: "meeting_name"
-
 -- | @/session_result@: clasificación de la sesión, una fila por piloto.
 --
--- __Se modelan cinco de los diez campos.__ @position@ y @gap_to_leader@ siguen
--- fuera: la posición de la tabla sale de @\/position@, y la diferencia se deriva de
--- 'orDuration' en vez de leerse, porque la que publica OpenF1 en una Qualy es
--- contra el líder de __cada segmento__ y no contra la pole.
---
--- Vive aquí y no en 'Handler.OpenF1.Helper' porque hoy lo consume solo Live; el
--- criterio de reparto está en la cabecera de ese módulo y asciende cuando lo
--- comparta una segunda área.
+-- Se leen el número de coche, las tres banderas y el tiempo ('orDuration', 'orParts').
+-- La posición y la diferencia con el líder no se leen: la diferencia se deriva de
+-- 'orDuration'.
 data Of1Result = Of1Result
   { orNumber   :: Int
   , orDnf      :: Bool
@@ -341,26 +334,28 @@ data Of1Result = Of1Result
   , orDuration :: Maybe Double
     -- ^ El tiempo que la clasificación ordena, en segundos; 'Nothing' si el piloto
     -- no tiene ninguno. Ver 'classificationTime': __no siempre es una vuelta__.
+  , orParts    :: [Maybe Double]
+    -- ^ En una clasificación, el tiempo de cada parte en segundos, en orden y con
+    -- 'Nothing' en la que no tiene ninguno; vacía si @duration@ no es un arreglo.
   }
   deriving (Eq, Show)
 
--- Las tres banderas van con @.:? … .!= False@ aunque OpenF1 no emita un solo nulo
--- en ellas (22 de 22 en la 11353). No es defensa contra un dato visto sino contra
--- un cambio de contrato: con @.:@, una clave que desaparezca tumbaría el decode
--- del arreglo y con él @\/api\/live@ entera. Y el default es __semánticamente__
--- correcto, que es lo que lo hace aceptable: una bandera ausente significa «no
--- consta que abandonara», que es exactamente 'Running'.
+-- Las tres banderas van con @.:? … .!= False@: una bandera ausente o nula se lee como
+-- @False@, «no consta que abandonara», que es exactamente 'Running'. Con @.:@, una
+-- clave ausente tumbaría el decode del arreglo y con él @\/api\/live@ entera.
 --
 -- @duration@ entra por la misma puerta y por el mismo motivo que los dos gaps de
 -- 'Of1Interval': con @.:? … .!= Null@, la clave ausente y el nulo comparten rama.
 instance FromJSON Of1Result where
-  parseJSON = withObject "Of1Result" $ \o ->
+  parseJSON = withObject "Of1Result" $ \o -> do
+    duration <- o .:? "duration" .!= Null
     Of1Result
       <$> o .: "driver_number"
       <*> o .:? "dnf" .!= False
       <*> o .:? "dns" .!= False
       <*> o .:? "dsq" .!= False
-      <*> (classificationTime <$> (o .:? "duration" .!= Null))
+      <*> pure (classificationTime duration)
+      <*> pure (partTimes duration)
 
 -- | El tiempo por el que la clasificación ordena, a partir del valor crudo de
 -- @duration@.
@@ -379,6 +374,13 @@ classificationTime (Number n) = Just (realToFrac n)
 classificationTime (Array xs) =
   NE.last <$> nonEmpty [ realToFrac n :: Double | Number n <- toList xs ]
 classificationTime _ = Nothing
+
+-- | El tiempo de cada parte de una clasificación a partir del valor crudo de
+-- @duration@: uno por elemento del arreglo, 'Nothing' en el que no es un número.
+-- Cualquier otra forma da la lista vacía.
+partTimes :: Value -> [Maybe Double]
+partTimes (Array xs) = [ case v of { Number n -> Just (realToFrac n); _ -> Nothing } | v <- toList xs ]
+partTimes _          = []
 
 -- | Estado de un piloto a partir de las tres banderas de @/session_result@.
 --
@@ -955,7 +957,7 @@ sessionStart fs = do
 gmtOffset :: FeedSession -> Maybe NominalDiffTime
 gmtOffset fs = parseGmtOffset =<< fsGmtOffset fs
 
--- | Un desfase como lo escriben el feed y OpenF1: @\"08:00:00\"@ son ocho horas,
+-- | Un desfase como lo escribe el feed: @\"08:00:00\"@ son ocho horas,
 -- @\"-04:00:00\"@ cuatro al oeste; acepta también un @+@ delante. 'Nothing' si no se lee.
 parseGmtOffset :: Text -> Maybe NominalDiffTime
 parseGmtOffset raw =
@@ -981,51 +983,6 @@ parseGmtOffset raw =
 parseNaiveInstant :: Text -> Maybe UTCTime
 parseNaiveInstant =
   parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M:%S%Q" . T.unpack . T.strip
-
--- | La sesión que OpenF1 describe, traducida a 'SessionInfo'.
---
--- __Las vueltas y el reloj siguen vacíos, y no es un fallo:__ OpenF1 no los publica.
---
--- __El estado ya no.__ OpenF1 tampoco lo publica, pero sus horas previstas dan para
--- afirmar una cosa sin cruzar ningún borde —que una sesión cuyo fin quedó
--- holgadamente atrás ya terminó—, y eso es lo que 'derivedState' decide. Sigue sin
--- deducirse nada en el borde, que es lo que la medición de la 11369 descartó: allí
--- el hueco se mantiene.
---
--- __Y sale marcado como 'Common.Types.Derived'__, que es lo único que lo distingue
--- del mismo estado oído del feed. Sin la marca, el día que se repitan sesiones
--- pasadas todas serían deducidas sin que nadie pudiera notarlo.
---
--- __Recibe el instante__, al contrario que antes: desde que deduce, «en qué punto
--- está» depende de cuándo se pregunte. Quien llama pasa el mismo que va a servir,
--- para que la sesión y las filas hablen del mismo momento.
---
--- __Sin gran premio la sesión se sirve igual, con el nombre en blanco__: el tipo y
--- el nombre siguen diciendo de qué se habla, y sale de otra petición.
---
--- __Recibe el nombre y no el 'Of1Meeting' del que salía__, porque desde el
--- 2026-09-18 quien lo trae puede ser la caja del 'App.Env' y no una respuesta: ahí
--- no hay ningún 'Of1Meeting' que enseñar, y fabricar uno para pasarlo sería inventar
--- una respuesta que nadie dio. La ausencia se dice con la cadena vacía, que es como
--- ya la dicen 'App.ScheduledSession' y 'Common.Types.siMeeting'.
-openf1Session :: UTCTime -> Of1Session -> Text -> SessionInfo
-openf1Session now os grandPrix =
-  SessionInfo
-    { siType    = osType os
-    , siName    = osName os
-    , siMeeting = grandPrix
-    , siCircuit = osCircuit os
-    , siGmtOffset = osGmtOffset os
-    , siState   = flip StateReading Derived <$> derivedState now os
-    , siLaps    = Nothing
-    , siClock   = Nothing
-    , siPart    = Nothing
-    , siTrack   = Nothing
-    , siCountdown = Nothing
-    , siStart   = Nothing
-    , siEntries = []
-    , siCutOffTime = Nothing
-    }
 
 -- | Por qué vuelta va y de cuántas, si la sesión las cuenta.
 --
@@ -1071,7 +1028,7 @@ sessionClock now fs = do
 --
 -- __Es el momento desde el que se enseña la sesión nueva__ (2026-09-24 (d)), no una
 -- cota de cuándo publica el feed: antes no se le pregunta aunque ya tenga algo, y
--- lo que publique por delante —la parrilla— se ve desde OpenF1 o su caché.
+-- lo que publique por delante —la parrilla— se ve desde lo guardado.
 feedWindowLead :: NominalDiffTime
 feedWindowLead = 15 * 60
 
@@ -1157,51 +1114,56 @@ marginFloor = 30 * 60
 marginCeiling :: NominalDiffTime
 marginCeiling = 4 * 60 * 60
 
--- | El estado que el calendario permite deducir en ese instante, si permite alguno.
---
--- __Solo deduce que una sesión ACABÓ, nunca que empezó ni que está rodando.__ Las
--- horas previstas mienten justo en los dos bordes que harían falta para eso —la
--- carrera 11369 arrancó cuatro minutos tarde y acabó trece pronto—, así que ahí no
--- se dice nada. Lo que sí se puede afirmar sin cruzar ningún borde es que una sesión
--- cuyo fin previsto quedó holgadamente atrás ya no está en marcha.
---
--- El 'Nothing' es «el calendario no da para decirlo», y quien llama lo junta con el
--- «nadie lo publicó» en un solo hueco: los dos son «no se sabe».
---
--- Quien sirva esto tiene que marcarlo como 'Common.Types.Derived'; el tipo no lo
--- hace por su cuenta porque el mismo 'SessionState' llega también oído del feed.
-derivedState :: UTCTime -> Of1Session -> Maybe SessionState
-derivedState now os
-  | now > addUTCTime margin (osEnd os) = Just SessionFinalised
-  | otherwise                          = Nothing
-  where
-    margin = endMargin (osName os) (diffUTCTime (osEnd os) (osStart os))
+-- | Una sesión de @GET \/fastf1\/calendar\/{año}@ del microservicio. Las horas son
+-- las previstas; el fin es el inicio más la duración de su tipo.
+data FastF1CalendarSession = FastF1CalendarSession
+  { fcName      :: Text     -- ^ @\"Practice 1\"@, @\"Sprint\"@, @\"Race\"@…
+  , fcRound     :: Int      -- ^ La ronda del gran premio en su año.
+  , fcGrandPrix :: Text     -- ^ @\"Azerbaijan Grand Prix\"@.
+  , fcStart     :: UTCTime
+  , fcEnd       :: UTCTime
+  }
+  deriving (Eq, Show)
 
--- | El calendario tal como el backend lo guarda: cada sesión con su gran premio.
+instance FromJSON FastF1CalendarSession where
+  parseJSON = withObject "FastF1CalendarSession" $ \o ->
+    FastF1CalendarSession
+      <$> o .: "name"
+      <*> o .: "round"
+      <*> o .: "grand_prix"
+      <*> o .: "start"
+      <*> o .: "end"
+
+-- | El calendario tal como el backend lo guarda: las sesiones que a esa hora aún no
+-- han acabado (la que acaba justo entonces, todavía sí), con la ronda en 'ssMeeting'.
 --
--- __Junta por clave y no por orden__, porque las dos listas vienen de peticiones
--- distintas: el calendario trae 45 sesiones de 9 grandes premios y @\/meetings@ trae
--- los 27 del año, así que ni coinciden en largo ni en orden.
---
--- __Un gran premio que no esté en la lista deja el nombre en blanco, no tira la
--- sesión__: sin él la sesión sigue sabiendo cómo se llama y cuándo es, que es lo que
--- decide la ventana del feed. Es el mismo criterio con el que 'openf1Session' sirve
--- la sesión sin gran premio.
---
--- __El orden de entrada se conserva__: quien busque «la siguiente» ordena por hora, y
--- hacerlo aquí escondería esa decisión en una función que solo junta.
-schedule :: [Of1Session] -> [Of1Meeting] -> [ScheduledSession]
-schedule sessions meetings = map toScheduled sessions
+-- __El orden de entrada se conserva__: quien busque «la siguiente» ordena por hora.
+schedule :: UTCTime -> [FastF1CalendarSession] -> [ScheduledSession]
+schedule now = map toScheduled . filter ((>= now) . fcEnd)
   where
-    names = meetingNames meetings
-    toScheduled os =
+    toScheduled fc =
       ScheduledSession
-        { ssName      = osName os
-        , ssMeeting   = osMeeting os
-        , ssGrandPrix = Map.findWithDefault "" (osMeeting os) names
-        , ssStart     = osStart os
-        , ssEnd       = osEnd os
+        { ssName      = fcName fc
+        , ssMeeting   = fcRound fc
+        , ssGrandPrix = fcGrandPrix fc
+        , ssStart     = fcStart fc
+        , ssEnd       = fcEnd fc
         }
+
+-- | 'schedule' sobre el calendario del año de esa hora y, si ése ya no trae ninguna
+-- sesión sin acabar, sobre el del siguiente; nunca un tercero. Quien llama pone las dos
+-- peticiones —la del año en curso primero, la del siguiente después— y con ellas el fallo.
+upcomingSchedule
+  :: Monad m
+  => (Integer -> m [FastF1CalendarSession])
+  -> (Integer -> m [FastF1CalendarSession])
+  -> UTCTime
+  -> m [ScheduledSession]
+upcomingSchedule fetchThis fetchNext now = do
+  this <- schedule now <$> fetchThis year
+  if null this then schedule now <$> fetchNext (year + 1) else pure this
+  where
+    (year, _, _) = toGregorian (utctDay now)
 
 -- | Una sesión del calendario tal como la sirve @GET \/api\/calendar@.
 --
@@ -1230,48 +1192,28 @@ calendarEntries = map toEntry
         , ceEnd       = ssEnd ss
         }
 
--- | El nombre de cada gran premio indexado por su clave, que es como llega de
--- @\/meetings@ y como se busca en todas partes.
---
--- __Vive aparte de 'schedule' porque tiene dos consumidores y no uno__: aquél junta
--- el calendario, y la caja del 'App.Env' que evita volver a preguntar guarda
--- exactamente esta forma. Escribir el @fromList@ en los dos sitios dejaría que uno
--- decidiera algo distinto del otro ante claves repetidas.
---
--- __Una clave repetida se queda con el último__, que es lo que hace 'Map.fromList'.
--- No se ha visto en el dato real —OpenF1 publica un objeto por gran premio— y lo que
--- importa es que los dos consumidores resuelvan igual, no cuál de los dos gane.
-meetingNames :: [Of1Meeting] -> Map.Map Int Text
-meetingNames meetings = Map.fromList [(omKey m, omName m) | m <- meetings]
-
 -- | Qué viene después de la sesión que se está enseñando, en ese instante.
 --
--- __Los seis casos salen de seis decisiones distintas y por eso no se
--- simplifican:__
+-- __Los seis casos:__
 --
--- * __Rodando, la derecha calla__ ('Common.Types.NextSilent'): en carrera el ancho
---   hace falta para lo que está pasando, y la siguiente sería el gran premio de
---   dentro de quince días. Qué cuenta como rodando lo decide
---   'Common.Types.sessionRolling': la sesión en marcha, el criterio que enciende la
---   etiqueta del directo en la página, y __también con bandera a cuadros o roja__,
---   aunque la etiqueta se apague: la derecha sigue con el reloj, parado.
+-- * __Rodando, la derecha calla__ ('Common.Types.NextSilent'). Qué cuenta como
+--   rodando lo decide 'Common.Types.sessionRolling': la sesión en marcha, el
+--   criterio que enciende la etiqueta del directo en la página, y __también con
+--   bandera a cuadros o roja__, aunque la etiqueta se apague: la derecha sigue con
+--   el reloj, parado.
 -- * __Salvo la última bandera a cuadros__, que cuenta ya a la siguiente sin esperar
 --   al @Finalised@: la de una práctica o una carrera, y la de la última parte de una
 --   clasificación. Una clasificación sin parte conocida no la tiene por última.
 -- * __Sin calendario, no se sabe__ ('Common.Types.NextUnknown'): es el estado con el
 --   que arranca el proceso, y dura lo que tarde la primera petición.
--- * __Sin empezar, se cuenta a ELLA__ ('Common.Types.NextStartsIn'): con la parrilla
---   ya publicada —el feed lo hace hasta cuarenta minutos antes—, lo que hace falta
---   saber es cuándo arranca lo que se está mirando, no lo de después.
+-- * __Sin empezar, se cuenta a ELLA__ ('Common.Types.NextStartsIn').
 -- * __Sin empezar y saliendo tarde, lo que dice control de carrera__
 --   ('Common.Types.siStart'): la hora anunciada ('Common.Types.NextAnnounced') o,
---   sin ella, que sale tarde ('Common.Types.NextDelayed'). El calendario ya no dice
---   cuándo sale, y contar a la siguiente sesión la confundiría con ésta.
+--   sin ella, que sale tarde ('Common.Types.NextDelayed').
 -- * __Acabada o sin estado, se cuenta a la siguiente__ ('Common.Types.NextAfter').
 --
 -- __La siguiente es la de arranque más próximo entre las que aún no han arrancado__,
--- y no la primera de la lista: el calendario llega ordenado, pero depender de ese
--- orden ataría esto a una promesa de OpenF1 que nadie ha comprobado.
+-- y no la primera de la lista.
 --
 -- __La etiqueta es el gran premio, salvo dentro de su propio fin de semana__, donde es
 -- el nombre de la sesión (2026-09-17 (e)). Sin nombre de gran premio se cae al de la
@@ -1328,8 +1270,9 @@ upNext now shown sessions
 data FeedVerdict
   = FeedServes LiveTable  -- ^ Sesión en marcha y con filas: esto es el directo.
   | FeedEmpty             -- ^ Contestó sin filas, o sea que no hay sesión rodando.
-  | FeedFinalised StateReading
-    -- ^ Trae filas, pero de una sesión que ya terminó; con el estado que lo dice.
+  | FeedFinalised StateReading LiveTable
+    -- ^ Trae filas, pero de una sesión que ya terminó; con el estado que lo dice y la
+    -- tabla tal como llegó, sin ese estado puesto.
   deriving (Eq, Show)
 
 -- | La decisión de la escalera sobre el feed, sin efectos.
@@ -1354,11 +1297,11 @@ data FeedVerdict
 feedVerdict :: UTCTime -> FeedLive -> FeedVerdict
 feedVerdict now live
   | null (flRows live) = FeedEmpty
-  | keepsGoing         =
-      FeedServes (LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing)
-  | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session))
+  | keepsGoing         = FeedServes table
+  | otherwise          = FeedFinalised (fromMaybe finalisedHeard (siState =<< session)) table
   where
     session   = feedSession now <$> flSession live
+    table     = LiveTable session (feedRows (flRows live)) (flStints live) NextUnknown Nothing
     -- Sin sesión que lo desmienta se sirve, y sin estado dentro de ella también: la
     -- ausencia de la señal no es la señal contraria, que es el mismo criterio que
     -- 'Common.Types.sessionIsLive' aplica al desconocido. Los dos huecos se aplanan
@@ -1401,47 +1344,96 @@ finaliseBox reading (fetchedAt, Feed, table) =
     finalised s = s { siState = Just reading }
 finaliseBox _ entry = entry
 
--- | La sesión que trae OpenF1, con el «finalizada» que el feed ya dijo de ella.
+-- | Qué hacer entre sesiones ('handover') con lo guardado y la foto del feed.
+data Handover
+  = HandoverStore (UTCTime, Source, LiveTable)
+    -- ^ Guardar esto en lugar de lo guardado: la tabla del feed.
+  | HandoverFastF1 SessionKey
+    -- ^ Pedir a FastF1 la tabla entera de esta sesión.
+  | HandoverNothing
+    -- ^ Dejar lo guardado como está.
+  deriving (Eq, Show)
+
+-- | Qué hacer entre sesiones, con la ventana del feed cerrada, a esa hora, con el
+-- calendario, lo guardado y la foto del feed. En orden:
 --
--- Recibe la sesión de lo guardado. Hereda si esa sesión está finalizada __de oídas__
--- y es la misma: el mismo nombre y el mismo gran premio, salvo que uno de los dos
--- venga en blanco. __Gana al estado deducido__ ('derivedState'), porque alguien lo
--- dijo; un estado oído de la propia sesión no se toca.
-inheritFinalised :: Maybe SessionInfo -> SessionInfo -> SessionInfo
-inheritFinalised kept fresh
-  | maybe False carries kept && not heard = fresh { siState = Just finalisedHeard }
-  | otherwise                             = fresh
+-- * __lo guardado es de FastF1__ → 'HandoverNothing', diga lo que diga la foto;
+-- * __el feed trae filas__ → 'HandoverStore' con su tabla, sellada a esa hora y, si la
+--   sesión terminó, finalizada con su estado ('finaliseBox');
+-- * __el feed está vacío__ → 'HandoverFastF1' con la sesión de lo guardado
+--   ('Common.Session.latestStartedKey' con su nombre) o, sin nada guardado, con la
+--   última sesión del calendario que ya empezó; 'HandoverNothing' si no casan o no
+--   hay ninguna.
+handover :: UTCTime -> [SeasonRace] -> Maybe (UTCTime, Source, LiveTable) -> FeedVerdict -> Handover
+handover now races box verdict = case verdict of
+  _ | fmap source box == Just FastF1 -> HandoverNothing
+  FeedServes table                   -> HandoverStore (now, Feed, table)
+  FeedFinalised reading table        -> HandoverStore (finaliseBox reading (now, Feed, table))
+  FeedEmpty                          -> maybe HandoverNothing HandoverFastF1 relayKey
   where
-    carries k = siState k == Just finalisedHeard && sameSession k
-    sameSession k =
-      siName k == siName fresh && meetingsAgree (siMeeting k) (siMeeting fresh)
-    meetingsAgree a b = T.null a || T.null b || a == b
-    heard = maybe False ((== Heard) . srBasis) (siState fresh)
+    source (_, s, _) = s
+    seconds = floor (utcTimeToPOSIXSeconds now)
+    relayKey = case box of
+      Just (_, _, table) -> latestStartedKey seconds races (liveSession table)
+      Nothing            ->
+        ssnKey . maximumBy (comparing ssnStart)
+          <$> nonEmpty (filter (sessionStarted seconds) (concatMap raceSessions races))
+
+-- | Cada cuánto se pide la foto del feed entre sesiones ('handoverPhotoDue').
+handoverPhotoPeriod :: NominalDiffTime
+handoverPhotoPeriod = 5 * 60
+
+-- | Si toca pedir la foto del feed entre sesiones, a esa hora, con la de la última foto
+-- pedida (@Nothing@: ninguna) y la fuente de lo guardado (@Nothing@: nada guardado).
+--
+-- Nunca si lo guardado es de FastF1; si no, cada 'handoverPhotoPeriod'. Una última foto
+-- del futuro (el reloj retrocedió) cuenta como vieja.
+handoverPhotoDue :: UTCTime -> Maybe UTCTime -> Maybe Source -> Bool
+handoverPhotoDue now lastPhoto source
+  | source == Just FastF1 = False
+  | otherwise             = maybe True stale lastPhoto
+  where
+    stale at = let elapsed = diffUTCTime now at in elapsed < 0 || elapsed >= handoverPhotoPeriod
+
+-- | Lo guardado entre sesiones listo para servir, a esa hora y con la última vez que el
+-- relevo lo confirmó ('App.envRelaySeen'):
+--
+-- * __de FastF1__ → 'Recent' siempre: el relevo solo lo guarda entero, y no cambia;
+-- * __confirmado por el relevo después de guardarse__ y hace menos de
+--   'handoverPhotoPeriod' más 'boxStale' → 'Recent', con el reloj al día;
+-- * si no → lo que diga 'servedFromBox' por la edad de lo guardado.
+relayServed :: UTCTime -> Maybe UTCTime -> (UTCTime, Source, LiveTable) -> (Origin, LiveTable)
+relayServed now seen (fetchedAt, source, table)
+  | source == FastF1     = (Recent, table)
+  | maybe False kept seen =
+      (Recent, table { liveSession = advanceClock (diffUTCTime now fetchedAt) <$> liveSession table })
+  | otherwise            = servedFromBox now fetchedAt table
+  where
+    kept at =
+      let age = diffUTCTime now at
+       in at >= fetchedAt && age >= 0 && age < handoverPhotoPeriod + boxStale
+
+-- | La tabla de FastF1 del relevo con el «finalizada» oído de lo guardado: si la sesión
+-- guardada estaba finalizada de oídas ('finalisedHeard'), la de FastF1 —la misma, porque
+-- 'handover' saca su clave de ella— lo lleva en vez del deducido. Sin nada guardado, o
+-- sin ese estado, la tabla tal cual.
+carryHeard :: Maybe (UTCTime, Source, LiveTable) -> LiveTable -> LiveTable
+carryHeard box table
+  | heard     = table { liveSession = (\s -> s { siState = Just finalisedHeard }) <$> liveSession table }
+  | otherwise = table
+  where
+    heard = ((\(_, _, t) -> siState =<< liveSession t) <$> box) == Just (Just finalisedHeard)
 
 -- | Finalizada, y dicho por la fuente.
 finalisedHeard :: StateReading
 finalisedHeard = StateReading SessionFinalised Heard
 
 -- | Cuánto tiene que haber pasado desde el último __intento__ de llenar la caja
--- vacía para volver a intentarlo.
---
--- __Lo decide el presupuesto de OpenF1, que lo publica él mismo__: su rechazo dice
--- «Max 30 requests/minute» (medido el 2026-09-17). Con la caja vacía y la fuente
--- rechazando, una página pidiendo cada 'Common.Shown.liveRefreshSeconds' —diez—
--- reintenta seis veces por minuto, y cada intento fallido cuesta entre una y cinco
--- peticiones, porque 'Handler.Live.Context.fetchRows' aborta en el primer GET que
--- revienta. Son de 6 a 30 por minuto (medido el 2026-09-22): el presupuesto entero
--- en el peor caso, con una sola pantalla.
---
--- __Frena solo la bajada en frío__ ('Handler.Live.Context.warmUp'), que es la única
--- que sale del endpoint: con la caja llena se sirve lo guardado, y de refrescarla se
--- encarga el reloj a su propio ritmo ('openf1ClockPeriod'). De reintentar tras un
--- rechazo se encarga también él, en su siguiente tic.
---
--- Cualquier valor entre 11 y 20 da lo mismo frente a una página de diez segundos; por
--- debajo de 10 no frena nada.
-openf1MinGap :: NominalDiffTime
-openf1MinGap = 15
+-- vacía para volver a intentarlo: cinco minutos. Lo miran 'Handler.Live.Context.warmUp'
+-- y, con la caja vacía, 'Handler.Live.Context.relayTick'. Con la caja llena se sirve lo
+-- guardado, y de refrescarla se encarga el reloj ('handoverPhotoDue').
+warmUpMinGap :: NominalDiffTime
+warmUpMinGap = 300
 
 -- | Si un intento hecho en un instante es aún lo bastante reciente en otro como para
 -- no repetirlo.
@@ -1451,28 +1443,25 @@ openf1MinGap = 15
 -- de intentarlo durante todo lo que retrocedió. Ante la duda se intenta, que es lo que
 -- deja a la pantalla una oportunidad de tener dato.
 stillRecent :: UTCTime -> UTCTime -> Bool
-stillRecent now fetchedAt = elapsed >= 0 && elapsed < openf1MinGap
+stillRecent now fetchedAt = elapsed >= 0 && elapsed < warmUpMinGap
   where
     elapsed = diffUTCTime now fetchedAt
 
--- | Cada cuánto baja a OpenF1 el reloj que refresca el directo.
+-- | Cada cuánto da un tic el reloj del directo ('Handler.Live.Context.liveClock'): con
+-- sesión, la foto del feed si nadie la pidió en este periodo; entre sesiones, el relevo.
 --
--- __No es 'openf1MinGap' aunque cubra el mismo hueco__, y confundirlos gastaría de
--- más: aquél es un mínimo que filtra las preguntas de la página —que llegan cada
--- 'Common.Shown.liveRefreshSeconds'—, así que con 15 la bajada cae cada 20. Éste es
--- el intervalo en sí, así que 15 darían 15. Medido el 2026-09-22: a 20 s el gasto
--- son 18 peticiones por minuto, que es exactamente el de hoy con una pantalla,
--- contra un presupuesto de 30 que OpenF1 publica en su propio rechazo.
-openf1ClockPeriod :: NominalDiffTime
-openf1ClockPeriod = 20
+-- __No es 'warmUpMinGap'__: aquél es el mínimo entre intentos de llenar la caja vacía;
+-- éste, el ritmo al que el reloj mira si toca algo.
+liveClockPeriod :: NominalDiffTime
+liveClockPeriod = 20
 
 -- | Cuánto aguanta el reloj sin que nadie pregunte antes de pararse.
 --
 -- __Son dos periodos y no un número propio__: significa «la página dejó de
 -- preguntar», y la página pregunta más a menudo que el periodo, así que dos vueltas
 -- enteras en blanco no se explican por el ritmo de nadie que siga mirando.
-openf1ClockIdle :: NominalDiffTime
-openf1ClockIdle = 2 * openf1ClockPeriod
+liveClockIdle :: NominalDiffTime
+liveClockIdle = 2 * liveClockPeriod
 
 -- | Qué hace el reloj en este tic, y si no hace nada, por qué.
 --
@@ -1481,10 +1470,10 @@ openf1ClockIdle = 2 * openf1ClockPeriod
 -- y el que calla porque la página ya pidió la foto son sucesos distintos, y un día
 -- habrá que poder contarlos por separado sin reabrir esto.
 data ClockVerdict
-  = ClockAsks       -- ^ Toca bajar a OpenF1: hay quien mira y no hay sesión.
+  = ClockRelay      -- ^ Toca el relevo: hay quien mira y no hay sesión.
   | ClockFeedPhoto  -- ^ Hay sesión y nadie pidió la foto en este periodo: la pide el reloj.
   | ClockFeedAsked  -- ^ Hay sesión y la página ya la pidió en este periodo.
-  | ClockIdle       -- ^ Sin sesión, nadie ha preguntado en 'openf1ClockIdle'.
+  | ClockIdle       -- ^ Sin sesión, nadie ha preguntado en 'liveClockIdle'.
   deriving (Eq, Show)
 
 -- | Qué hace el reloj en este tic.
@@ -1493,10 +1482,10 @@ data ClockVerdict
 -- alguien por última vez a @\/api\/live@; @Nothing@ es «nunca», que es el estado con
 -- el que arranca el proceso.
 --
--- __Con la ventana del feed abierta nunca baja a OpenF1__ (contestaría @401@) y
+-- __Con la ventana del feed abierta nunca hace el relevo__ y
 -- __el reposo no cuenta__: la foto se pide aunque nadie mire, que es lo que guarda
 -- lo que pasa en pista antes de que se abra la página. Se la salta solo si la página
--- ya la pidió hace menos de 'openf1ClockPeriod'.
+-- ya la pidió hace menos de 'liveClockPeriod'.
 --
 -- __Un instante del futuro cuenta como lector, pero no como foto ya pedida.__ Solo
 -- puede salir de un reloj del sistema que ha retrocedido; ante la duda, lo que deja
@@ -1507,11 +1496,11 @@ clockVerdict now feedOpen lastAsked
   | feedOpen && maybe False askedThisPeriod lastAsked = ClockFeedAsked
   | feedOpen                                          = ClockFeedPhoto
   | maybe True idle lastAsked                         = ClockIdle
-  | otherwise                                         = ClockAsks
+  | otherwise                                         = ClockRelay
   where
     askedThisPeriod at =
-      let elapsed = diffUTCTime now at in elapsed >= 0 && elapsed < openf1ClockPeriod
-    idle at = diffUTCTime now at >= openf1ClockIdle
+      let elapsed = diffUTCTime now at in elapsed >= 0 && elapsed < liveClockPeriod
+    idle at = diffUTCTime now at >= liveClockIdle
 
 -- | Cuánto puede tener lo guardado antes de que la respuesta deje de llamarlo
 -- reciente.
@@ -1521,10 +1510,10 @@ clockVerdict now feedOpen lastAsked
 -- sello parpadearía sin que pasara nada malo. A los dos, lo que salta es que algo va
 -- mal de verdad — el reloj parado por reposo, muerto, o bajando contra un rechazo.
 --
--- Coincide en número con 'openf1ClockIdle' y no en sentido: aquél cuenta periodos sin
+-- Coincide en número con 'liveClockIdle' y no en sentido: aquél cuenta periodos sin
 -- __lector__ y éste periodos sin __refresco__.
-openf1BoxStale :: NominalDiffTime
-openf1BoxStale = 2 * openf1ClockPeriod
+boxStale :: NominalDiffTime
+boxStale = 2 * liveClockPeriod
 
 -- | Lo guardado listo para servir: qué sello le toca por su edad, y la tabla con el
 -- reloj de la sesión acorde con ese sello.
@@ -1544,7 +1533,7 @@ openf1BoxStale = 2 * openf1ClockPeriod
 -- esta misma petición, y aquí no ha salido nadie a la red.
 servedFromBox :: UTCTime -> UTCTime -> LiveTable -> (Origin, LiveTable)
 servedFromBox now fetchedAt table
-  | age >= 0 && age < openf1BoxStale = (Recent, withSession (advanceClock age))
+  | age >= 0 && age < boxStale = (Recent, withSession (advanceClock age))
   | otherwise                        = (Cached, withSession freezeClock)
   where
     age = diffUTCTime now fetchedAt
@@ -1668,7 +1657,7 @@ formatLap secs =
 -- 2026-08-27 sobre la sesión 11353: @\/position@ publica los 22 coches de la
 -- parrilla, los 6 abandonos incluidos y con posición (el coche 3, con 0 vueltas,
 -- sale en P22). O sea que esta rama solo la ejercita el fixture, igual que la del
--- @compound@ nulo de 'Handler.OpenF1.Helper.Of1Stint'. Vive para la sesión __en
+-- @compound@ nulo de 'Of1Stint'. Vive para la sesión __en
 -- curso__, donde un coche puede no tener posición publicada todavía.
 --
 -- @\/session_result@ es la única de las cinco cuya ausencia __no__ pierde filas:
@@ -1742,42 +1731,7 @@ assembleRows drivers positions intervals laps results =
           , ltSectorBests = []
           }
 
--- | Una sesión de la lista de un año de OpenF1 (@\/sessions?year=@): su clave, si se
--- canceló y la sesión misma.
-data Of1Listed = Of1Listed
-  { lsKey       :: Int   -- ^ @session_key@.
-  , lsCancelled :: Bool  -- ^ @is_cancelled@; ausente, no cancelada.
-  , lsSession   :: Of1Session
-  }
-  deriving (Eq, Show)
-
-instance FromJSON Of1Listed where
-  parseJSON v = withObject "Of1Listed" listed v
-    where
-      listed o =
-        Of1Listed
-          <$> o .: "session_key"
-          <*> o .:? "is_cancelled" .!= False
-          <*> parseJSON v
-
--- | La sesión de OpenF1 que nombra una clave: la de su nombre de sesión y el día UTC en
--- que Jolpica la pone, sin las canceladas. 'Nothing' si Jolpica no tiene esa sesión o
--- si no hay exactamente una que case.
-matchSession :: SessionKey -> [JolpicaRace] -> [Of1Listed] -> Maybe Of1Listed
-matchSession key races listed = do
-  race <- find (\r -> jrYear r == skYear key && jrRound r == skRound key) races
-  start <- lookup (skCode key) (jrSessions race)
-  case filter (same start) listed of
-    [one] -> Just one
-    _     -> Nothing
-  where
-    same start l =
-      not (lsCancelled l)
-        && osName (lsSession l) == feedName (skCode key)
-        && utctDay (osStart (lsSession l)) == utctDay start
-
--- | Lo que da @\/fastf1\/stints@: si la sesión llegó entera y sus stints, con la forma
--- de OpenF1 @\/stints@.
+-- | Lo que da @\/fastf1\/stints@: si la sesión llegó entera y sus stints ('Of1Stint').
 data FastF1Stints = FastF1Stints
   { fsComplete :: Bool
   , fsStints   :: [Of1Stint]
@@ -1832,64 +1786,11 @@ pastWeather = mapMaybe sampleOf . fwtSamples
   where
     sampleOf s = (\at -> Weather (posixSecond at) (fwsReading s)) <$> parseNaiveInstant (fwsUtc s)
 
--- | Si hace falta preguntar los stints a OpenF1: cuando FastF1 no contestó o no llegó
--- entera.
-needsOpenF1Stints :: Maybe FastF1Stints -> Bool
-needsOpenF1Stints = maybe True (not . fsComplete)
-
 -- | Los stints de una sesión pasada (2026-11-14 (a)) a partir de lo que contestó
--- FastF1 y de lo que contestó OpenF1 ('Nothing', no contestó o no se preguntó), y si
--- valen para guardarse.
---
--- FastF1 entera, los suyos. Si no, los de OpenF1 si trajo alguno, y si tampoco, los de
--- FastF1 aunque venga cortada. Solo valen para guardarse los de FastF1 entera y los de
--- OpenF1 con FastF1 cortada: con FastF1 sin contestar, la próxima vez puede contestar.
-pastStints :: Maybe FastF1Stints -> Maybe [Of1Stint] -> ([Of1Stint], Bool)
-pastStints (Just f) _ | fsComplete f = (fsStints f, True)
-pastStints fast (Just open@(_ : _))  = (open, isJust fast)
-pastStints fast _                    = (maybe [] fsStints fast, False)
-
--- | Qué se guarda de una sesión pasada de OpenF1, a partir de lo mismo que 'pastStints':
--- entera, para siempre; con FastF1 sin contestar, a medias, con los pilotos que armarán
--- sus stints ('settlePending'); si no, nada.
-data PastKeep
-  = KeepWhole
-  | KeepPending [DriverEntry]
-  | KeepNone
-  deriving (Eq, Show)
-
-pastKeep :: [Of1Driver] -> Maybe FastF1Stints -> Maybe [Of1Stint] -> PastKeep
-pastKeep drivers fast open
-  | snd (pastStints fast open) = KeepWhole
-  | Nothing <- fast            = KeepPending (map driverEntryOf drivers)
-  | otherwise                  = KeepNone
-
--- | Qué se hace con una sesión guardada a medias según lo que contesta ahora FastF1.
-data PendingStep
-  = StillPending        -- ^ Sigue sin contestar: se sirve lo guardado a medias.
-  | Settled LiveTable   -- ^ La tabla entera, que ya se guarda.
-  | Dropped             -- ^ Cortada y sin stints de OpenF1: se vuelve a pedir todo.
-  deriving (Eq, Show)
-
--- | Con FastF1 entera, la tabla con sus stints; cortada, con los de OpenF1 que ya lleva,
--- como 'pastStints'; si no lleva ninguno, 'Dropped'.
-settlePending :: Maybe FastF1Stints -> PastPending -> PendingStep
-settlePending Nothing _ = StillPending
-settlePending (Just f) p
-  | fsComplete f                  = Settled table {liveStints = assembleStints drivers (fsStints f)}
-  | not (null (liveStints table)) = Settled table
-  | otherwise                     = Dropped
-  where
-    table = ppTable p
-    drivers = mapMaybe entryDriverOf1 (ppDrivers p)
-
--- | Un piloto de OpenF1 @\/drivers@ con el tipo de @common@; 'entryDriverOf1' lo devuelve.
-driverEntryOf :: Of1Driver -> DriverEntry
-driverEntryOf d =
-  MkDriverEntry {deNumber = T.pack (show (odNumber d)), deCode = odAcronym d, deTeam = odTeam d}
-
-entryDriverOf1 :: DriverEntry -> Maybe Of1Driver
-entryDriverOf1 d = (\n -> Of1Driver n (deCode d) (deTeam d)) <$> carNumber (deNumber d)
+-- FastF1 ('Nothing', no contestó), y si valen para guardarse: solo los de una sesión
+-- entera. Cortada, salen los que hay; sin respuesta, ninguno.
+pastStints :: Maybe FastF1Stints -> ([Of1Stint], Bool)
+pastStints fast = (maybe [] fsStints fast, maybe False fsComplete fast)
 
 -- | Lo que da @\/fastf1\/session@: el nombre del gran premio y el de la sesión, y si su
 -- estado llegó al final del archivo («Finalised» o «Ends»).
@@ -1926,6 +1827,51 @@ fastf1Session key info =
     , siCutOffTime = Nothing
     }
 
+-- | La sesión y las filas de la tabla de FastF1 de una sesión pasada: la sesión de
+-- 'fastf1Session' y las filas de 'assembleRows' con la posición por el orden de la
+-- clasificación ('orderedPositions') y sin intervalos. En una clasificación, además,
+-- sus partes ('withParts').
+fastf1Table :: SessionKey -> FastF1Session -> [Of1Driver] -> [Of1Result] -> [Of1Lap]
+            -> (SessionInfo, [LiveTimingRow])
+fastf1Table key info drivers results laps =
+  withParts results (fastf1Session key info)
+    (assembleRows drivers (orderedPositions results) [] laps results)
+
+-- | Lo que la tabla final del feed da de una clasificación, sacado de 'orParts': la
+-- última parte en 'siPart'; en 'siEntries', los @n@ coches de la clasificación, los
+-- 10 de la última parte y entre medias @n - (n - 10) \`div\` 2@ (@[22, 16, 10]@,
+-- @[20, 15, 10]@); y en 'siCutOffTime', el 107 % de la mejor de la primera parte,
+-- truncado al milésimo. Por fila, la mejor de cada parte ('ltPartBests', @"-"@ sin
+-- tiempo), la de la última ('ltPartBestLap'), si cayó antes
+-- ('Common.Types.knockedOutIn' por su posición) y si no tiene vuelta de la primera
+-- parte dentro del 107 % ('ltCutoff').
+--
+-- Sin partes en ningún resultado, o con menos de tres, o con 10 coches o menos, la
+-- sesión y las filas salen como entran.
+withParts :: [Of1Result] -> SessionInfo -> [LiveTimingRow] -> (SessionInfo, [LiveTimingRow])
+withParts results s rows
+  | parts /= 3 || cars <= 10 = (s, rows)
+  | otherwise                = (session, map row rows)
+  where
+    parts = maximum (0 : map (length . orParts) results)
+    cars = length results
+    session = s { siPart       = Just parts
+                , siEntries    = [cars, cars - (cars - 10) `div` 2, 10]
+                , siCutOffTime = formatLap <$> cutoff }
+    firstOf = join . listToMaybe
+    cutoff = (\best -> fromIntegral (floor (best * 1.07 * 1000 + 1e-6) :: Int) / 1000)
+               . minimum <$> nonEmpty (mapMaybe (firstOf . orParts) results)
+    row r =
+      let times = take parts (maybe [] orParts (find ((== ltCar r) . T.pack . show . orNumber) results)
+                              <> repeat Nothing)
+          shown = map (maybe "-" formatLap) times
+      in r { ltPartBests   = shown
+           , ltPartBestLap = last ("-" : shown)
+           , ltKnockedOut  = isJust (knockedOutIn session (ltPosition r))
+           , ltCutoff      = case (firstOf times, cutoff) of
+               (Just lap, Just limit) -> lap > limit
+               _                      -> True }
+
 -- | El tipo de sesión tal como lo nombra el feed, por el código de la clave.
 sessionTypeOf :: SessionCode -> Text
 sessionTypeOf code = case code of
@@ -1948,14 +1894,14 @@ instance FromJSON FastF1Lap where
   parseJSON = withObject "FastF1Lap" $ \o ->
     FastF1Lap <$> o .: "leNumber" <*> o .: "leLap" <*> o .:? "leTime" .!= ""
 
--- | La vuelta de FastF1 con la forma de OpenF1 @\/laps@; 'Nothing' si el coche no es un
--- número. Sin tiempo, 'olDuration' en 'Nothing', como una vuelta de boxes de OpenF1.
+-- | La vuelta de FastF1 como 'Of1Lap'; 'Nothing' si el coche no es un
+-- número. Sin tiempo, 'olDuration' en 'Nothing', como una vuelta de boxes.
 fastf1Lap :: FastF1Lap -> Maybe Of1Lap
 fastf1Lap l = do
   n <- carNumber (flNumber l)
   pure (Of1Lap n (flLap l) (lapSeconds (flTime l)))
 
--- | Un coche de @\/fastf1\/drivers@ con la forma de OpenF1 @\/drivers@; 'Nothing' si el
+-- | Un coche de @\/fastf1\/drivers@ como 'Of1Driver'; 'Nothing' si el
 -- número no es un número.
 rawDriverOf1 :: RawDriver -> Maybe Of1Driver
 rawDriverOf1 d = (\n -> Of1Driver n (rdCode d) (rdTeam d)) <$> carNumber (rdNumber d)
