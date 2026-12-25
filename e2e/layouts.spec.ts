@@ -85,7 +85,7 @@ test.describe('los layouts', () => {
   }
 });
 
-// El HAR sirve `/api/live` de OpenF1 y sin `liveStints`: la tarjeta lo dice y no
+// El HAR sirve `/api/live` de FastF1 y sin `liveStints`: la tarjeta lo dice y no
 // pinta filas. Sin retraso, para no esperar los 41 s de fábrica.
 test('Tyre Strategy fuera del feed: el aviso y ninguna fila', async ({ page }) => {
   await openDashboard(page);

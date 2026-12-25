@@ -21,40 +21,40 @@
 -- (@nth-child@) cambiaría de columna al cerrar otra.
 module Widgets.LiveTiming where
 
-import           Client                    (decodeXhr, getReq)
-import           Common.Columns            (LiveColumn (..), SectorColour,
-                                            liveColumnClass, liveColumnLabel,
-                                            sectorCell, sectorClass,
-                                            shownColumns)
-import           Common.Group              (bestPerSession, fromTag)
-import           Common.Highlight          (shortcutClickable)
-import           Common.Pilots             (highlightEdge, highlightFill)
-import           Common.Route              (livePathFor)
-import           Common.Session            (SessionKey, notFoundNotice,
-                                            notRunNotice, sessionQuery)
-import           Common.Types              (DriverStatus (..), LiveTable (..),
-                                            LiveTimingRow (..), RowBreak (..),
-                                            bestLapMarks, cutOffLabel,
-                                            lapSeconds, statusLabel)
-import           Control.Monad             (forM, forM_, when)
-import           Control.Monad.IO.Class    (liftIO)
-import           Data.List                 (zip4)
-import           Data.Map                  (Map)
-import qualified Data.Map                  as Map
-import           Data.Maybe                (fromMaybe, isJust, listToMaybe)
-import           Data.Set                  (Set)
-import           Data.Text                 (Text)
-import qualified Data.Text                 as T
-import qualified GHCJS.DOM.Types           as DOM (Element (..), liftJSM)
+import           Client                      (decodeXhr, getReq)
+import           Common.Columns              (LiveColumn (..), SectorColour,
+                                              liveColumnClass, liveColumnLabel,
+                                              sectorCell, sectorClass,
+                                              shownColumns)
+import           Common.Group                (bestPerSession, fromTag)
+import           Common.Highlight            (shortcutClickable)
+import           Common.Pilots               (highlightEdge, highlightFill)
+import           Common.Route                (livePathFor)
+import           Common.Session              (SessionKey, notFoundNotice,
+                                              notRunNotice, sessionQuery)
+import           Common.Types                (DriverStatus (..), LiveTable (..),
+                                              LiveTimingRow (..), RowBreak (..),
+                                              bestLapMarks, cutOffLabel,
+                                              lapSeconds, statusLabel)
+import           Control.Monad               (forM, forM_, when)
+import           Control.Monad.IO.Class      (liftIO)
+import           Data.List                   (zip4)
+import           Data.Map                    (Map)
+import qualified Data.Map                    as Map
+import           Data.Maybe                  (fromMaybe, isJust, listToMaybe)
+import           Data.Set                    (Set)
+import           Data.Text                   (Text)
+import qualified Data.Text                   as T
+import qualified GHCJS.DOM.Types             as DOM (Element (..), liftJSM)
 import qualified Language.Javascript.JSaddle as JS
 import           Reflex.Dom
-import           Widgets.Card              (CardExtras (..), closeButton,
-                                            tableRowsStyle)
-import           Widgets.Columns           (tableColumns)
-import           Widgets.Live              (LiveView (..), liveBadge)
-import           Widgets.Live.Helper       (indicatorOf, sessionOf)
-import           Widgets.LiveTiming.Helper (LiveState (..), hasTable,
-                                            liveViewOf)
+import           Widgets.Card                (CardExtras (..), closeButton,
+                                              tableRowsStyle)
+import           Widgets.Columns             (tableColumns)
+import           Widgets.Live                (LiveView (..), liveBadge)
+import           Widgets.Live.Helper         (indicatorOf, sessionOf)
+import           Widgets.LiveTiming.Helper   (LiveState (..), hasTable,
+                                              liveViewOf)
 
 -- | Tabla de live timing, alimentada por el directo que le pasa quien la monta, con lo que
 -- quien la monta le pone dentro ('Widgets.Card.CardExtras'): junto al título, bajo la

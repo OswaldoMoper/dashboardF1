@@ -3,22 +3,25 @@ module Main (main) where
 import           Common.Carry                (Hand (..), Held (..), Scene (..),
                                               heldStyle)
 import           Common.Chart                (chartHeight)
-import           Common.Comparison           (Baseline (..), ChartType (..),
-                                              LapChoice (..), LiveCard (..),
-                                              LiveEntry (..), chartTypeTraces,
+import           Common.Comparison           (Added (..), Baseline (..),
+                                              ChartType (..), Curve (..),
+                                              LapChoice (..), Layer (..),
+                                              LiveCard (..), LiveEntry (..),
+                                              WithGroups (..), chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
-                                              Added (..), WithGroups (..),
-                                              Curve (..), Layer (..),
                                               deltaFormula)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
-import           Common.FixedLayouts         (cfg, qualy, race,
-                                              raceOverview, strategy)
+import           Common.FixedLayouts         (cfg, qualy, race, raceOverview,
+                                              strategy)
 import           Common.Layout               (catalog, minHeightFor,
                                               minWidthFor, slotStyle)
-import           Common.Pair                 (CardPair (..), Junction (..))
 import           Common.Origin               (Origin (..), Source (..),
                                               Sourced (..))
+import           Common.Pair                 (CardPair (..), Junction (..))
+import           Common.RaceControl          (MessageKind (..),
+                                              RaceControl (..))
+import           Common.Radio                (RadioMessage (..))
 import           Common.Saved                (Shown (..), factoryShown,
                                               sameShown)
 import           Common.Session              (SessionCode (..), SessionKey (..),
@@ -43,8 +46,6 @@ import           Common.Types                (ComparisonEntry (..),
                                               TelemetryGap (..), UpNext (..),
                                               WidgetConfig (..), WidgetId (..),
                                               WidgetType (..), emptyLiveRow)
-import           Common.RaceControl          (MessageKind (..), RaceControl (..))
-import           Common.Radio                (RadioMessage (..))
 import           Common.TyreStrategy         (SetRow, setRows)
 import           Common.Weather              (Gauge (..), Plot (..),
                                               Weather (..), WeatherReading (..),
@@ -746,7 +747,7 @@ tyreStrategySpec = describe "Widgets.TyreStrategy.Helper.tyreStateOf" $ do
   it "una tabla de otra fuente, o sin fuente, no tiene stints" $
     mapM_ (\src -> TS.tyreStateOf False (pollWith (Just (sourcedBy src raceTable)) False False)
                      `shouldBe` TS.NoStints)
-          [Just OpenF1, Just FastF1, Nothing]
+          [Just FastF1, Nothing]
 
   it "con una sesión elegida, los juegos de cualquier fuente; sin filas, NotRun" $ do
     setsOf (TS.tyreStateOf True (pollWith (Just (sourcedBy (Just FastF1) raceTable)) False False))

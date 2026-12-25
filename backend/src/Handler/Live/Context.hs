@@ -436,10 +436,10 @@ fetchUpcoming fetch = upcomingSchedule fetch nextYear
 -- __El instante se toma una vez y sirve para las dos cosas:__ resolver el reloj de
 -- la sesión y sellar la cache.
 --
--- Con el feed vacío o la sesión finalizada se sirve lo guardado ('fromBox'), sin
--- refrescarlo con la tabla del feed; con la sesión finalizada, esa tabla pasa a
--- decirlo ('finaliseBox'). Si no hay nada guardado, la llena el relevo con esta
--- misma foto ('warmUp').
+-- Con el feed vacío ('fromEmptyFeed') o la sesión finalizada ('fromBox') se sirve lo
+-- guardado, sin refrescarlo con la tabla del feed; con la sesión finalizada, esa
+-- tabla pasa a decirlo ('finaliseBox'). Si no hay nada guardado, la llena el relevo
+-- con esta misma foto ('warmUp').
 --
 -- __Toda foto guarda los sectores de sus vueltas__ ('rememberPhoto'), también la que
 -- pide el reloj sin nadie mirando, y la tabla que se sirve lleva los de la mejor, y
@@ -455,7 +455,7 @@ fromFeed env live = do
     FeedServes table        -> do
       keepSession env now live
       serveFresh env now Feed (withLapSectors memory table)
-    FeedEmpty               -> fromBox env (Just live)
+    FeedEmpty               -> fromEmptyFeed env live
     FeedFinalised reading _ -> do
       keepSession env now live
       atomically $ modifyTVar' (envLiveCache env) (fmap (finaliseBox reading))
@@ -614,6 +614,24 @@ fromRelay env = do
       let (origin, served) = relayServed now seen entry
       pure (Provenanced origin (Just source) (Just fetchedAt) served)
 
+-- | La tabla de FastF1 del relevo lista para servir, con el sello de
+-- 'Handler.Live.Helper.relayServed' y su hora, sea cual sea la puerta por la que se
+-- sirve ('fromRelay', 'fromEmptyFeed', 'warmUp'); lo que no es de FastF1, @Nothing@.
+relaySealed :: UTCTime -> (UTCTime, Source, LiveTable) -> Maybe LiveResult
+relaySealed now entry@(fetchedAt, source, _)
+  | source == FastF1 = Just (Provenanced origin (Just source) (Just fetchedAt) served)
+  | otherwise        = Nothing
+  where
+    (origin, served) = relayServed now Nothing entry
+
+-- | Con la ventana abierta y el feed sin tabla: la tabla de FastF1 del relevo, con el
+-- sello de 'relaySealed'; cualquier otra cosa, o la caja vacía, 'fromBox' con esa foto.
+fromEmptyFeed :: Env -> FeedLive -> IO LiveResult
+fromEmptyFeed env live = do
+  cached <- readTVarIO (envLiveCache env)
+  now <- getCurrentTime
+  maybe (fromBox env (Just live)) pure (relaySealed now =<< cached)
+
 -- | Lo guardado, venga de la fuente que venga, __sin salir a la red__; solo con la caja
 -- vacía se sale, por el relevo ('warmUp'), con la foto del feed que ya se tiene.
 --
@@ -637,8 +655,8 @@ serveBox (fetchedAt, source, table) = do
   pure (Provenanced origin (Just source) (Just fetchedAt) served)
 
 -- | La caja vacía: la llena el relevo ('relay') con la foto dada o, sin ella, con una
--- nueva, y sirve lo que haya dejado como 'Common.Origin.Fresh'; si no dejó nada, el
--- respaldo ('fromCache').
+-- nueva, y sirve lo que haya dejado: la tabla del feed como 'Common.Origin.Fresh', la de
+-- FastF1 con el sello de 'relaySealed'; si no dejó nada, el respaldo ('fromCache').
 --
 -- __Se entra de uno en uno__ ('App.envLiveGate') y, dentro, se vuelve a mirar la
 -- caja: si otra petición la llenó mientras se esperaba, se sirve sin salir.
@@ -665,7 +683,9 @@ warmUp env photo = withMVar (envLiveGate env) $ \_ -> do
           filled <- readTVarIO (envLiveCache env)
           maybe (fromCache env) servedNow filled
   where
-    servedNow (_, source, table) = pure (Provenanced Fresh (Just source) Nothing table)
+    servedNow entry@(_, source, table) = do
+      now <- getCurrentTime
+      pure (fromMaybe (Provenanced Fresh (Just source) Nothing table) (relaySealed now entry))
 
 -- | El relevo entre sesiones con una foto del feed: qué hacer con la caja lo decide
 -- 'handover'; esto pone los efectos, y solo toca la caja y 'App.envRelaySeen'.

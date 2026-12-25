@@ -283,18 +283,26 @@ data SessionState
                           -- avisos de control de carrera.
   | SessionRedFlag        -- ^ Parada con bandera roja, hasta la verde. También la
                           -- deduce el backend de control de carrera.
+  | SessionRedEnded Text  -- ^ Una parte de la clasificación que acabó en roja sin
+                          -- reanudarse, con su nombre ('partName'), hasta que sale
+                          -- la siguiente. También la deduce el backend.
   | SessionFinalised      -- ^ Terminada, y su resultado ya no cambia.
   | SessionUnknown Text   -- ^ Un valor que el feed emite y aquí no se reconoce.
   deriving stock (Eq, Show, Generic)
 
 -- | El valor tal cual viaja, que para lo desconocido es lo que el feed dijo.
 sessionStateLabel :: SessionState -> Text
-sessionStateLabel SessionInactive    = "Inactive"
-sessionStateLabel SessionStarted     = "Started"
-sessionStateLabel SessionChequered   = "Chequered"
-sessionStateLabel SessionRedFlag     = "Red"
-sessionStateLabel SessionFinalised   = "Finalised"
-sessionStateLabel (SessionUnknown t) = t
+sessionStateLabel SessionInactive     = "Inactive"
+sessionStateLabel SessionStarted      = "Started"
+sessionStateLabel SessionChequered    = "Chequered"
+sessionStateLabel SessionRedFlag      = "Red"
+sessionStateLabel (SessionRedEnded p) = redEndedPrefix <> p
+sessionStateLabel SessionFinalised    = "Finalised"
+sessionStateLabel (SessionUnknown t)  = t
+
+-- | Lo que precede al nombre de la parte en el valor de 'SessionRedEnded'.
+redEndedPrefix :: Text
+redEndedPrefix = "RedEnded:"
 
 -- | El estado a partir del valor del feed. __No falla:__ lo que no reconoce se
 -- conserva, que es el motivo de que 'SessionUnknown' exista.
@@ -311,7 +319,7 @@ sessionStateFrom raw =
     "chequered" -> SessionChequered
     "red"       -> SessionRedFlag
     "finalised" -> SessionFinalised
-    _           -> SessionUnknown raw
+    _           -> maybe (SessionUnknown raw) SessionRedEnded (T.stripPrefix redEndedPrefix raw)
 
 -- __Instancias a mano, y no el derive genérico del resto del módulo.__ Con un
 -- constructor que lleva carga, el genérico emitiría un objeto etiquetado para todos
@@ -367,7 +375,7 @@ sessionIsLive _                = True
 -- parrilla hasta cuarenta minutos antes de empezar, así que anunciada y en marcha
 -- son cosas distintas y solo la segunda está pasando.
 --
--- __'SessionChequered' y 'SessionRedFlag' también apagan__: tras la bandera no rueda
+-- __'SessionChequered', 'SessionRedFlag' y 'SessionRedEnded' también apagan__: no rueda
 -- nadie, aunque la sesión siga viva para el feed.
 --
 -- __Lo desconocido enciende__, compuesto de 'sessionIsLive' en vez de repetido: un
@@ -375,16 +383,25 @@ sessionIsLive _                = True
 sessionInProgress :: Maybe SessionState -> Bool
 sessionInProgress = maybe False inProgress
   where
-    inProgress SessionInactive  = False
-    inProgress SessionChequered = False
-    inProgress SessionRedFlag   = False
-    inProgress s                = sessionIsLive s
+    inProgress SessionInactive     = False
+    inProgress SessionChequered    = False
+    inProgress SessionRedFlag      = False
+    inProgress (SessionRedEnded _) = False
+    inProgress s                   = sessionIsLive s
 
--- | Si la sesión sigue en pista: en marcha ('sessionInProgress'), con bandera roja o a
--- cuadros, hasta «Finalizada». Mientras, la derecha de la banda calla
+-- | Si la sesión sigue en pista: en marcha ('sessionInProgress') o parada
+-- ('sessionHalted'), hasta «Finalizada». Mientras, la derecha de la banda calla
 -- ('NextSilent') y, con otra sesión elegida, la banda avisa del directo.
 sessionRolling :: Maybe SessionState -> Bool
-sessionRolling s = sessionInProgress s || s `elem` [Just SessionChequered, Just SessionRedFlag]
+sessionRolling s = sessionInProgress s || maybe False sessionHalted s
+
+-- | Si la sesión sigue viva con la pista parada: con bandera a cuadros, con la roja o con
+-- una parte terminada en roja.
+sessionHalted :: SessionState -> Bool
+sessionHalted SessionChequered    = True
+sessionHalted SessionRedFlag      = True
+sessionHalted (SessionRedEnded _) = True
+sessionHalted _                   = False
 
 -- | De dónde salió un estado.
 --
@@ -439,15 +456,15 @@ data BandPiece = PieceWord Text | PieceFlag BandFlag
 -- __La pista solo con la sesión por empezar o en marcha__: con la bandera, la roja o
 -- la sesión acabada no rueda nadie, y la foto del feed arrastra hasta el anuncio de
 -- la siguiente la última amarilla de la anterior (medido el 2026-10-05). __La cuenta,
--- solo con la bandera a cuadros o la roja__, así que nunca coinciden.
+-- solo con la sesión parada__ ('sessionHalted'), así que nunca coinciden.
 --
 -- Sin estado, nada: la marca de 'bandMark' sale sola.
 bandPieces :: Maybe SessionState -> Maybe TrackCondition -> Maybe Text -> [BandPiece]
 bandPieces state track count = maybe [] statePiece state <> trackPieces <> countPieces
   where
     countPieces
-      | state `elem` [Just SessionChequered, Just SessionRedFlag] = maybe [] (pure . PieceWord) count
-      | otherwise                                                 = []
+      | maybe False sessionHalted state = maybe [] (pure . PieceWord) count
+      | otherwise                       = []
 
     statePiece SessionChequered = [PieceFlag ChequeredFlag]
     statePiece SessionRedFlag   = [PieceFlag RedFlag]
@@ -525,12 +542,13 @@ isDerived = maybe False ((== Derived) . srBasis)
 -- lo que 'SessionUnknown' lo guarda, y traducirlo sería inventar una palabra para
 -- algo que aún no sabemos qué es.
 sessionStateWord :: SessionState -> Text
-sessionStateWord SessionInactive    = "Por empezar"
-sessionStateWord SessionStarted     = "En marcha"
-sessionStateWord SessionChequered   = "Bandera a cuadros"
-sessionStateWord SessionRedFlag     = "Bandera roja"
-sessionStateWord SessionFinalised   = "Finalizada"
-sessionStateWord (SessionUnknown t) = t
+sessionStateWord SessionInactive     = "Por empezar"
+sessionStateWord SessionStarted      = "En marcha"
+sessionStateWord SessionChequered    = "Bandera a cuadros"
+sessionStateWord SessionRedFlag      = "Bandera roja"
+sessionStateWord (SessionRedEnded p) = p <> " terminada con roja"
+sessionStateWord SessionFinalised    = "Finalizada"
+sessionStateWord (SessionUnknown t)  = t
 
 -- | Por qué vuelta va la sesión y de cuántas.
 --
@@ -660,11 +678,15 @@ sessionTitle s =
 -- | Cómo se nombra una parte: @Q2@, y @SQ2@ en la clasificación Sprint, que es la
 -- única sesión con «Sprint» en el nombre que tiene partes.
 partLabel :: SessionInfo -> Int -> Text
-partLabel s n = prefix <> T.pack (show n)
+partLabel = partName . siName
+
+-- | 'partLabel' con solo el nombre de la sesión.
+partName :: Text -> Int -> Text
+partName session n = prefix <> T.pack (show n)
   where
     prefix
-      | "Sprint" `T.isPrefixOf` siName s = "SQ"
-      | otherwise                        = "Q"
+      | "Sprint" `T.isPrefixOf` session = "SQ"
+      | otherwise                       = "Q"
 
 -- | Qué viene después de la sesión que se está enseñando.
 --

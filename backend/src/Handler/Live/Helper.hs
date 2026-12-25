@@ -131,8 +131,8 @@ import           Common.Types           (Countdown (..), DriverStatus (..),
                                          StateReading (..), TrackCondition (..),
                                          TyreStint (..), UpNext (..),
                                          knockedOutIn, lapSeconds, partLabel,
-                                         sessionIsLive, sessionRolling,
-                                         sessionStateFrom)
+                                         partName, sessionIsLive,
+                                         sessionRolling, sessionStateFrom)
 import           Common.Weather         (Weather (..), WeatherReading (..))
 import           Control.Applicative    ((<|>))
 import           Control.Monad          (join, mfilter)
@@ -656,16 +656,17 @@ countdownTo now label at
   | at > now  = Just (Countdown label (floor (diffUTCTime at now)))
   | otherwise = Nothing
 
--- | Con bandera a cuadros entre partes, cuándo sale la siguiente; con la roja, cuándo
--- se reanuda o, si la parte no se reanuda, cuándo sale la siguiente. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
+-- | Entre partes, con bandera a cuadros o terminada con roja, cuándo sale la siguiente;
+-- con la roja, cuándo se reanuda o, si la parte no se reanuda, cuándo sale la siguiente. Solo cuentan los avisos posteriores al último aviso de pista que cuenta
 -- ('lastTrackFlag') o, sin él, a la hora de inicio, porque la roja del topic llega sin
 -- aviso de pista; y manda el último.
 restartCountdown :: UTCTime -> FeedSession -> SessionInfo -> SessionState -> Maybe Countdown
 restartCountdown now fs info state = do
   wanted <- case state of
-    SessionChequered -> Just isPart
-    SessionRedFlag   -> Just (\w -> w == AnnouncedResume || isPart w)
-    _                -> Nothing
+    SessionChequered  -> Just isPart
+    SessionRedEnded _ -> Just isPart
+    SessionRedFlag    -> Just (\w -> w == AnnouncedResume || isPart w)
+    _                 -> Nothing
   since <- fmap fst (lastTrackFlag fs) <|> sessionStart fs
   (what, at) <- listToMaybe
     [ (what, at) | (_, NoticeAt what _, Just at) <- noticesSince since fs, wanted what ]
@@ -713,13 +714,18 @@ trackCondition track =
 -- Lo que diga el campo sale tal cual y como 'Common.Types.Heard', salvo mientras
 -- diga «en marcha». Entonces, si el topic 'fsTopicStatus' dice @Aborted@,
 -- 'SessionRedFlag', oída, diga lo que diga la pista (la roja de una carrera puede
--- llegar sin aviso de pista); ningún otro valor del topic cuenta. Si no, manda el
+-- llegar sin aviso de pista); con la roja de pista cuentan además @Started@, @Finished@
+-- e @Inactive@, y ningún otro valor. Si no, manda el
 -- último aviso de pista entre la bandera a cuadros, la roja y la verde, __contando
 -- solo los de desde la hora de inicio de la sesión__ (la foto arrastra los de la
 -- anterior):
 --
 -- * la verde, o ninguno: «en marcha»;
--- * la roja: 'SessionRedFlag', oída, hasta la verde;
+-- * la roja: 'SessionRedFlag', oída, hasta la verde, o hasta que el topic diga @Started@;
+-- * __en una clasificación__, la roja de una parte que no se reanuda:
+--   'SessionRedEnded', oída, con el topic en @Finished@, o en @Inactive@ si control de
+--   carrera ya anunció la parte siguiente. La parte es la anterior a la anunciada o,
+--   sin anuncio, la del feed ('fsPart'); sin ninguna de las dos sigue la roja;
 -- * la bandera: 'SessionChequered', oída;
 -- * la bandera con 'chequeredGrace' sin otra salida: 'SessionFinalised', y como
 --   nadie lo dijo, 'Common.Types.Derived';
@@ -737,20 +743,35 @@ feedState now fs =
       | partAnnouncedSince at                -> StateReading SessionChequered Heard
       | diffUTCTime now at >= chequeredGrace -> StateReading SessionFinalised Derived
       | otherwise                           -> StateReading SessionChequered Heard
-    (SessionStarted, Just (_, Red))         -> StateReading SessionRedFlag Heard
+    (SessionStarted, Just (at, Red))
+      | Just part <- endedPart at            -> StateReading (SessionRedEnded part) Heard
+      | not topicStarted                     -> StateReading SessionRedFlag Heard
     _                                       -> StateReading field Heard
   where
     field = sessionStateFrom (fsState fs)
 
-    topicAborted = fmap (T.toLower . T.strip) (fsTopicStatus fs) == Just "aborted"
+    topic        = T.toLower . T.strip <$> fsTopicStatus fs
+    topicAborted = topic == Just "aborted"
+    topicStarted = topic == Just "started"
 
-    partAnnouncedSince at =
-      T.strip (fsType fs) == "Qualifying"
-        && any (\(_, notice, _) -> namesPart notice) (noticesSince at fs)
+    qualifying = T.strip (fsType fs) == "Qualifying"
 
-    namesPart (NoticeDelay part)             = isJust part
-    namesPart (NoticeAt (AnnouncedPart _) _) = True
-    namesPart _                              = False
+    partAnnouncedSince at = qualifying && isJust (announcedPart at)
+
+    -- El feed pasa a la parte siguiente antes de que salga: con anuncio, manda él.
+    endedPart at
+      | not qualifying           = Nothing
+      | topic == Just "finished" = partName (fsName fs) <$> (previous <|> mfilter (>= 1) (fsPart fs))
+      | topic == Just "inactive" = partName (fsName fs) <$> previous
+      | otherwise                = Nothing
+      where previous = mfilter (>= 1) (subtract 1 <$> announcedPart at)
+
+    -- La parte que nombra el último aviso que nombra una.
+    announcedPart at = listToMaybe (mapMaybe (\(_, notice, _) -> namedPart notice) (noticesSince at fs))
+
+    namedPart (NoticeDelay part)             = part
+    namedPart (NoticeAt (AnnouncedPart n) _) = Just n
+    namedPart _                              = Nothing
 
 -- | El último aviso de pista que cuenta para 'feedState', con su instante: de los de
 -- desde la hora de inicio, y nada sin ella.
@@ -1844,7 +1865,8 @@ fastf1Table key info drivers results laps =
 -- truncado al milésimo. Por fila, la mejor de cada parte ('ltPartBests', @"-"@ sin
 -- tiempo), la de la última ('ltPartBestLap'), si cayó antes
 -- ('Common.Types.knockedOutIn' por su posición) y si no tiene vuelta de la primera
--- parte dentro del 107 % ('ltCutoff').
+-- parte dentro del 107 % ('ltCutoff'). Quien cayó lleva el hueco, el intervalo y la
+-- última vuelta en @"-"@.
 --
 -- Sin partes en ningún resultado, o con menos de tres, o con 10 coches o menos, la
 -- sesión y las filas salen como entran.
@@ -1865,9 +1887,14 @@ withParts results s rows
       let times = take parts (maybe [] orParts (find ((== ltCar r) . T.pack . show . orNumber) results)
                               <> repeat Nothing)
           shown = map (maybe "-" formatLap) times
-      in r { ltPartBests   = shown
+          out = isJust (knockedOutIn session (ltPosition r))
+          unlessOut field = if out then "-" else field r
+      in r { ltGap         = unlessOut ltGap
+           , ltInterval    = unlessOut ltInterval
+           , ltLastLap     = unlessOut ltLastLap
+           , ltPartBests   = shown
            , ltPartBestLap = last ("-" : shown)
-           , ltKnockedOut  = isJust (knockedOutIn session (ltPosition r))
+           , ltKnockedOut  = out
            , ltCutoff      = case (firstOf times, cutoff) of
                (Just lap, Just limit) -> lap > limit
                _                      -> True }

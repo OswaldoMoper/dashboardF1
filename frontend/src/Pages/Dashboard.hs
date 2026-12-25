@@ -434,7 +434,7 @@ delaySwitch canDefer initial = mdo
       pure (domEvent Click btn, domEvent Click pen, never)
     delayEditor choice = do
       shown <- sample (current choice)
-      box <- elClass "span" "delay-switch__btn" $ do
+      box <- elClass "span" "delay-switch__btn delay-switch__btn--on" $ do
         text "Diferido "
         inputElement $ def
           & inputElementConfig_initialValue .~ number shown
@@ -488,8 +488,8 @@ focusWhenMounted box = go (50 :: Int)
 -- Enseña la última sesión que vino con nombre, no la de la última respuesta
 -- ('Common.Shown.keepLast', 2026-09-22 (b)); al elegir otra, la olvida.
 --
--- Un solo tic de un segundo mueve los dos relojes de la banda: la cuenta atrás y la
--- edad de lo conservado.
+-- Un solo tic de un segundo mueve todos los relojes de la banda: la hora local, la
+-- cuenta atrás, la de reanudar, el reloj de sesión y la edad de lo conservado.
 --
 -- Una sesión elegida que no existe lo dice a la izquierda, con su clave
 -- ('Widgets.Live.Helper.missingTitle'); el aviso va en un @span@ con @hidden@ mientras

@@ -20,8 +20,8 @@ module Widgets.Radio
 
 import           Common.Origin                 (Sourced (..))
 import           Common.Pilots                 (highlightEdge, highlightFill)
-import           Common.Radio                  (RadioMessage (..))
 import           Common.RaceControl            (clockAt)
+import           Common.Radio                  (RadioMessage (..))
 import           Common.Route                  (radioPathFor)
 import           Common.Session                (SessionKey)
 import           Common.Shown                  (Poll (..), delayWaitLabel)
@@ -39,8 +39,7 @@ import qualified GHCJS.DOM.Types               as DOM (Element (..),
                                                        uncheckedCastTo)
 import           Reflex.Dom
 import           Widgets.Card                  (CardExtras (..), closeButton)
-import           Widgets.Fetched               (browserNow, sessionPoll,
-                                                zoneOf)
+import           Widgets.Fetched               (browserNow, sessionPoll, zoneOf)
 import           Widgets.Fetched.Helper        (Fetched (..), delayCutoff,
                                                 sessionLabel)
 import           Widgets.Groups                (pill)

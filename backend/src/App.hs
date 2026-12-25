@@ -123,7 +123,9 @@ data Env = Env
     -- __Su edad decide el sello__ ('Handler.Live.Helper.servedFromBox'), y ahí es
     -- donde el reposo, un reloj muerto y un rechazo de la fuente se cuentan solos:
     -- los tres dejan la caja vieja, y vieja se sirve con el sello que dice que no se
-    -- ha vuelto a saber.
+    -- ha vuelto a saber. La tabla de FastF1 del relevo es la excepción: entre
+    -- sesiones, con el feed sin tabla y al llenarse sale con el de
+    -- 'Handler.Live.Context.relaySealed'.
     --
     -- El instante es lo que deja a 'Handler.Live' emitir @X-Data-Fetched-At@
     -- cuando sirve desde aquí ('Common.Origin.Cached'). Va en la misma caja y no

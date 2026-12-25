@@ -37,8 +37,8 @@ import           Common.Layout         (canvasSpan, firstHole, freshWidgetId,
                                         snapTo, spanCss, touchesTopRight)
 import           Common.Pair           (CardPair (..), Junction (..),
                                         junctionOf, moveJunction)
-import           Common.Types          (WidgetConfig (..), WidgetId,
-                                        WidgetType, noParams)
+import           Common.Types          (WidgetConfig (..), WidgetId, WidgetType,
+                                        noParams)
 import           Control.Monad         (guard)
 import           Data.List             (elemIndex, find, nub, partition, tails)
 import           Data.Map              (Map)

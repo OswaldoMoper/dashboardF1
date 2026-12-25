@@ -345,7 +345,7 @@ import qualified Data.ByteString.Lazy        as LBS
 import           Data.Either                 (isLeft)
 import           Data.IORef                  (atomicModifyIORef', newIORef,
                                               readIORef)
-import           Data.List                   (find, isPrefixOf, isSubsequenceOf,
+import           Data.List                   (find, isInfixOf, isPrefixOf, isSubsequenceOf,
                                               nub)
 import qualified Data.List.NonEmpty          as NE
 import qualified Data.Map.Strict             as Map
@@ -403,7 +403,7 @@ import           Handler.Live.Helper         (Announced (..),
                                               advanceClock,
                                               addedSamples, announcedAt,
                                               assembleRows,
-                                              calendarEntries, chequeredGrace,
+                                              boxStale, calendarEntries, chequeredGrace,
                                               classificationGaps,
                                               classificationTime, clockVerdict,
                                               closesFeedWindow, endMargin,
@@ -2329,7 +2329,7 @@ main = hspec $ do
       (freezeClock . freezeClock) raceSessionFixture
         `shouldBe` freezeClock raceSessionFixture
 
-  -- La otra punta del 59: entre el «finalizada» del feed y la vuelta de OpenF1 se sirve
+  -- La otra punta del 59: entre el «finalizada» del feed y el relevo de FastF1 se sirve
   -- lo guardado, que era la última tabla del feed con «en marcha».
   describe "finaliseBox" $ do
     it "lo guardado del feed pasa a finalizada de oídas, con su instante y sus filas" $
@@ -2342,9 +2342,9 @@ main = hspec $ do
               { liveSession = Just raceSessionFixture { siState = Just finalisedHeard' } }
           )
 
-    it "lo que salió de OpenF1 no se toca, porque el feed no habla de esa tabla" $
-      finaliseBox finalisedHeard' (raceStartsAt, OpenF1, liveTableFixture)
-        `shouldBe` (raceStartsAt, OpenF1, liveTableFixture)
+    it "lo que salió de FastF1 no se toca, porque el feed no habla de esa tabla" $
+      finaliseBox finalisedHeard' (raceStartsAt, FastF1, liveTableFixture)
+        `shouldBe` (raceStartsAt, FastF1, liveTableFixture)
 
     it "sin sesión no hay a quién ponérselo, y la tabla sigue igual" $
       let bare = liveTableFixture { liveSession = Nothing }
@@ -2460,6 +2460,39 @@ main = hspec $ do
             , Nothing
             ]
             `shouldBe` [Just finalisedHeard', derived, derived]
+
+  -- La tabla de FastF1 del relevo sale con el sello de 'relayServed' por las tres
+  -- puertas: la ventana cerrada, la caja vacía al arrancar y la ventana abierta sin tabla.
+  describe "el sello de la tabla del relevo" $ do
+    let sealOf r = (pvOrigin r, pvSource r, isJust (pvFetchedAt r))
+    it "la primera respuesta tras arrancar, con la caja vacía y el feed vacío" $
+      fastf1Service $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let yesterday = floor (utcTimeToPOSIXSeconds now) - 86400
+            race = SeasonRace 18 "Spanish Grand Prix" [SeasonSession (SessionKey 2026 18 Race) yesterday]
+        atomically $ writeTVar (envSeasonCache env) (Just (now, True, [race]))
+        result <- LiveContext.warmUp env (Just (FeedLive Nothing [] []))
+        sealOf result `shouldBe` (Recent, Just FastF1, True)
+
+    it "con la ventana abierta, sin tabla del feed y lo guardado más viejo que el tope" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let old = addUTCTime (negate (boxStale + 3600)) now
+        atomically $ writeTVar (envLiveCache env) (Just (old, FastF1, liveTableFixture))
+        result <- LiveContext.fromFeed env (FeedLive Nothing [] [])
+        sealOf result `shouldBe` (Recent, Just FastF1, True)
+        pvBody result `shouldBe` liveTableFixture
+
+    it "con el feed dando una sesión finalizada, lo de FastF1 sigue el sello de su edad" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        now <- getCurrentTime
+        let old = addUTCTime (negate (boxStale + 3600)) now
+        atomically $ writeTVar (envLiveCache env) (Just (old, FastF1, liveTableFixture))
+        result <- either (\e -> fail e) (LiveContext.fromFeed env) (tryLive feedLiveFinalised)
+        sealOf result `shouldBe` (Cached, Just FastF1, True)
 
   -- La bandera a cuadros, con los avisos REALES de control de carrera de la
   -- clasificación de Malasia (2026-10-03): la foto de las 07:50 aún traía la bandera
@@ -2677,6 +2710,13 @@ main = hspec $ do
       (sessionStateLabel SessionRedFlag, sessionStateFrom "Red")
         `shouldBe` ("Red", SessionRedFlag)
 
+    it "la parte terminada con roja viaja con su nombre y vuelve igual, y no rueda aunque siga viva" $ do
+      let ended = SessionRedEnded "Q2"
+      (sessionStateLabel ended, sessionStateFrom (sessionStateLabel ended))
+        `shouldBe` ("RedEnded:Q2", ended)
+      (sessionInProgress (Just ended), sessionRolling (Just ended), sessionIsLive ended)
+        `shouldBe` (False, True, True)
+
   -- La roja del topic SessionStatus, con los avisos REALES de dos grabaciones: la
   -- carrera de México (2026-11-01, 14:00 locales, 20:00 UTC), cuya roja llegó como
   -- «RED FLAG - RACE SUSPENDED» sin bandera de pista y se reanudó sin verde (topic
@@ -2743,16 +2783,50 @@ main = hspec $ do
           , (Just (StateReading SessionStarted Heard), Nothing)
           ]
 
-    it "con el topic en Started y la pista en roja, sigue la roja" $
+    it "con el topic en Started y la pista en roja, la sesión está en marcha" $
       siState (servedAt brazil (Just "Started") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionStarted Heard)
+
+    it "con la pista en roja y el topic ausente, sigue la roja" $
+      siState (servedAt brazil Nothing "2026-11-06T15:43:00" (instant 6 15 43 0))
         `shouldBe` Just (StateReading SessionRedFlag Heard)
 
-    it "salvo Aborted, ningún valor del topic cambia lo que dice la pista" $
+    it "con la pista en roja y el topic en Inactive, sigue la roja" $
+      siState (servedAt brazil (Just "Inactive") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionRedFlag Heard)
+
+    it "con la pista en roja y el topic en Aborted, sigue la roja" $
+      siState (servedAt brazil (Just "Aborted") "2026-11-06T15:43:00" (instant 6 15 43 0))
+        `shouldBe` Just (StateReading SessionRedFlag Heard)
+
+    it "Q1 de Brasil: Aborted, Inactive y Started en tres fotos dan roja, roja y en marcha" $
+      let q1 = brazil
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00"
+                 , fsFlags =
+                     [ FeedFlag "2026-11-07T18:02:23" "RED"   "Track"
+                     , FeedFlag "2026-11-07T18:05:00" "CLEAR" "Track"
+                     , FeedFlag "2026-11-07T19:26:00" "GREEN" "Track"
+                     ]
+                 , fsNotices = []
+                 }
+       in map (\(topic, u, now) -> siState (servedAt q1 (Just topic) u now))
+            [ ("Aborted",  "2026-11-07T18:03:00", instant 7 18 3 0)
+            , ("Inactive", "2026-11-07T19:24:00", instant 7 19 24 0)
+            , ("Started",  "2026-11-07T19:25:59", instant 7 19 25 59)
+            ]
+          `shouldBe`
+            [ Just (StateReading SessionRedFlag Heard)
+            , Just (StateReading SessionRedFlag Heard)
+            , Just (StateReading SessionStarted Heard)
+            ]
+
+    it "salvo Aborted y Started, ningún valor del topic cambia lo que dice la pista" $
       let instants = [ ("2026-11-06T15:35:00", instant 6 15 35 0), ("2026-11-06T15:43:00", instant 6 15 43 0)
                      , ("2026-11-06T15:48:00", instant 6 15 48 0), ("2026-11-06T15:50:00", instant 6 15 50 0) ]
           reading topic = [ siState (servedAt brazil topic u now) | (u, now) <- instants ]
-       in map reading [Just "Inactive", Just "Started", Just "Finished", Just "Finalised", Just "Ends", Just ""]
-            `shouldBe` replicate 6 (reading Nothing)
+       in map reading [Just "Inactive", Just "Finished", Just "Finalised", Just "Ends", Just ""]
+            `shouldBe` replicate 5 (reading Nothing)
 
   -- Los avisos con hora, con los REALES de las grabaciones: la carrera de Malasia
   -- (2026-10-04, 15:00 locales, 07:00 UTC, salida retrasada por lluvia), la
@@ -2882,11 +2956,48 @@ main = hspec $ do
           ]
             `shouldBe` [Just (Countdown "Reanuda" 60), Nothing]
 
-    it "Brasil Q2: con la roja y la parte que no se reanuda cuenta hasta Q3; sin el aviso de Q3, nada" $
+    it "Brasil Q2: Aborted y Finished sin Started la da por terminada con roja, hasta que sale la Q3" $
       let q2 = (malaysiaQuali "" "Started")
                  { fsType = "Qualifying", fsName = "Qualifying"
                  , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
-                 , fsTopicStatus = Just "Finished", fsPart = Just 2
+                 , fsFlags = [ FeedFlag "2026-11-07T20:03:18" "RED" "Track"
+                             , FeedFlag "2026-11-07T20:05:29" "CLEAR" "Track"
+                             , FeedFlag "2026-11-07T20:14:00" "GREEN" "Track" ]
+                 , fsNotices =
+                     [ notice "2026-11-07T20:04:28" "Q2 WILL NOT BE RESUMED"
+                     , notice "2026-11-07T20:05:01" "START OF Q3 WILL BE DELAYED"
+                     , notice "2026-11-07T20:10:42" "Q3 WILL START AT 17:14"
+                     ]
+                 }
+          -- Lo que había llegado hasta `utc`, con el topic y la parte de ese instante.
+          shownAt topic part utc h m s =
+            let sh = feedSession (UTCTime (fromGregorian 2026 11 7) (fromIntegral (h * 3600 + m * 60 + s :: Int)))
+                       q2 { fsTopicStatus = Just topic, fsPart = Just part
+                          , fsFlags   = filter ((<= utc) . ffUtc) (fsFlags q2)
+                          , fsNotices = filter ((<= utc) . fnUtc) (fsNotices q2) }
+             in (siState sh, siCountdown sh)
+          ended = Just (StateReading (SessionRedEnded "Q2") Heard)
+       in [ shownAt "Aborted"  2 "2026-11-07T20:04:40" 20 4 40
+          , shownAt "Finished" 2 "2026-11-07T20:05:50" 20 5 50
+          , shownAt "Finished" 2 "2026-11-07T20:11:00" 20 11 0
+          , shownAt "Finished" 3 "2026-11-07T20:13:00" 20 13 0
+          , shownAt "Inactive" 3 "2026-11-07T20:13:30" 20 13 30
+          , shownAt "Started"  3 "2026-11-07T20:14:01" 20 14 1
+          ]
+            `shouldBe`
+              [ (Just (StateReading SessionRedFlag Heard), Nothing)
+              , (ended, Nothing)
+              , (ended, Just (Countdown "Q3" 180))
+              , (ended, Just (Countdown "Q3" 60))
+              , (ended, Just (Countdown "Q3" 30))
+              , (Just (StateReading SessionStarted Heard), Nothing)
+              ]
+
+    it "Brasil Q2: con el topic en Aborted y la roja, el aviso de la Q3 cuenta hasta ella y sigue la roja" $
+      let q2 = (malaysiaQuali "" "Started")
+                 { fsType = "Qualifying", fsName = "Qualifying"
+                 , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+                 , fsTopicStatus = Just "Aborted", fsPart = Just 2
                  , fsFlags = [FeedFlag "2026-11-07T20:03:18" "RED" "Track"]
                  , fsNotices =
                      [ notice "2026-11-07T20:04:28" "Q2 WILL NOT BE RESUMED"
@@ -2894,14 +3005,21 @@ main = hspec $ do
                      , notice "2026-11-07T20:10:42" "Q3 WILL START AT 17:14"
                      ]
                  }
-          early = q2 { fsNotices = take 2 (fsNotices q2) }
-          shownAt fs h m s = let sh = feedSession (UTCTime (fromGregorian 2026 11 7) (fromIntegral (h * 3600 + m * 60 + s :: Int))) fs
-                              in (siState sh, siCountdown sh)
-       in [ shownAt q2 20 11 0, shownAt early 20 6 0 ]
-            `shouldBe`
-              [ (Just (StateReading SessionRedFlag Heard), Just (Countdown "Q3" 180))
-              , (Just (StateReading SessionRedFlag Heard), Nothing)
-              ]
+          sh = feedSession (UTCTime (fromGregorian 2026 11 7) (20 * 3600 + 11 * 60)) q2
+       in (siState sh, siCountdown sh)
+            `shouldBe` (Just (StateReading SessionRedFlag Heard), Just (Countdown "Q3" 180))
+
+    it "terminada con roja: sin aviso es la parte del feed; en la Sprint, SQ; fuera de clasificación, sigue la roja" $
+      let ended kind name = siState (feedSession (UTCTime (fromGregorian 2026 11 7) (20 * 3600 + 6 * 60))
+            (malaysiaQuali "" "Started")
+              { fsType = kind, fsName = name
+              , fsStartDate = Just "2026-11-07T15:00:00", fsGmtOffset = Just "-03:00:00"
+              , fsTopicStatus = Just "Finished", fsPart = Just 3
+              , fsFlags = [FeedFlag "2026-11-07T20:03:18" "RED" "Track"]
+              , fsNotices = [] })
+       in [ended "Qualifying" "Qualifying", ended "Qualifying" "Sprint Qualifying", ended "Practice" "Practice 1"]
+            `shouldBe` map (Just . (`StateReading` Heard))
+              [SessionRedEnded "Q3", SessionRedEnded "SQ3", SessionRedFlag]
 
     it "Brasil Q1: con la roja y «Q1 WILL RESUME AT 16:26» sigue contando hasta la reanudación" $
       let q1 = (malaysiaQuali "" "Started")
@@ -3756,6 +3874,13 @@ main = hspec $ do
           [ [PieceFlag ChequeredFlag], [PieceFlag RedFlag]
           , [PieceWord "En marcha"], [PieceWord "Finalizada"] ]
 
+    it "la parte terminada con roja se dice con palabras, con la cuenta detrás y sin la pista" $
+      map (bandPieces (Just (SessionRedEnded "Q2")) (Just TrackRed))
+          [Just "Q3 en 3:00 · 17:14 (anunciada)", Nothing]
+        `shouldBe`
+          [ [PieceWord "Q2 terminada con roja", PieceWord "Q3 en 3:00 · 17:14 (anunciada)"]
+          , [PieceWord "Q2 terminada con roja"] ]
+
     it "la pista va detrás del estado, dibujada o nombrada" $
       map (\t -> bandPieces (Just SessionStarted) (Just t) Nothing)
           [TrackYellow, TrackRed, TrackSafetyCar, TrackVsc, TrackVscEnding]
@@ -4325,7 +4450,7 @@ main = hspec $ do
       map (comparisonIsLive (Just Feed) . Just . stateOf) [SessionInactive, SessionFinalised] `shouldBe` [False, False]
       comparisonIsLive (Just Feed) (Just (stateless "Singapore Grand Prix")) `shouldBe` True
       comparisonIsLive (Just Feed) Nothing `shouldBe` True
-      comparisonIsLive (Just OpenF1) (Just (stateOf SessionStarted)) `shouldBe` False
+      comparisonIsLive (Just FastF1) (Just (stateOf SessionStarted)) `shouldBe` False
       comparisonIsLive Nothing (Just (stateOf SessionStarted)) `shouldBe` False
 
     it "un sector que no se lee, o que falta, deja la vuelta sin barras" $ do
@@ -4342,7 +4467,7 @@ main = hspec $ do
         step s  = liveCardStep (Just Feed) (Just (stateOf s))
         entry c d t secs = LiveEntry (MkComparisonEntry c d t Nothing secs Nothing []) ""
     it "sin haber visto el directo, nada que no esté en vivo la saca de FastF1" $ do
-      liveCardStep (Just OpenF1) started rowsA Offline `shouldBe` Offline
+      liveCardStep (Just FastF1) started rowsA Offline `shouldBe` Offline
       step SessionFinalised rowsA Offline `shouldBe` Offline
       step SessionInactive rowsA Offline `shouldBe` Offline
 
@@ -4351,7 +4476,7 @@ main = hspec $ do
       liveCardStep (Just Feed) started rowsB (Following started rowsA) `shouldBe` Following started rowsB
 
     it "si deja de venir del feed a media sesión, se congela con lo último" $ do
-      liveCardStep (Just OpenF1) started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
+      liveCardStep (Just FastF1) started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
       liveCardStep Nothing started rowsB (Following started rowsA) `shouldBe` Frozen started rowsA
       liveCardStep (Just Feed) started rowsB (Frozen started rowsA) `shouldBe` Following started rowsB
 
@@ -4359,7 +4484,7 @@ main = hspec $ do
       step SessionFinalised rowsB (Following started rowsA) `shouldBe` Ended started rowsA
       step SessionInactive rowsB (Following started rowsA) `shouldBe` Ended started rowsA
       step SessionFinalised rowsB (Frozen started rowsA) `shouldBe` Ended started rowsA
-      liveCardStep (Just OpenF1) started rowsB (Ended started rowsA) `shouldBe` Ended started rowsA
+      liveCardStep (Just FastF1) started rowsB (Ended started rowsA) `shouldBe` Ended started rowsA
       liveCardStep (Just Feed) started rowsB (Ended started rowsA) `shouldBe` Following started rowsB
 
     it "las filas que se pintan: las de cada estado, ninguna sin directo" $ do
@@ -6642,26 +6767,26 @@ main = hspec $ do
 
   -- El segundo eje del módulo, y va aparte porque es una pregunta distinta: el
   -- peldaño dice qué sirvió el dato y la fuente de dónde salió. Las dos fuentes son
-  -- complementarias —el feed publica mientras la sesión rueda y OpenF1 después—, así
+  -- complementarias —el feed publica mientras la sesión rueda y FastF1 después—, así
   -- que ningún valor de un eje implica uno del otro.
   describe "Common.Origin — la fuente" $ do
     it "cada fuente tiene su valor de cabecera, y son distintos entre sí" $
-      map sourceLabel [minBound .. maxBound] `shouldBe` ["feed", "openf1", "fastf1"]
+      map sourceLabel [minBound .. maxBound] `shouldBe` ["feed", "fastf1"]
 
     it "lee el valor tal cual lo emite el backend" $
-      map sourceFrom ["feed", "openf1", "fastf1"] `shouldBe` [Just Feed, Just OpenF1, Just FastF1]
+      map sourceFrom ["feed", "fastf1"] `shouldBe` [Just Feed, Just FastF1]
 
     it "tolera espacios y mayúsculas, como la procedencia" $
-      map sourceFrom ["  FEED ", "OpenF1"] `shouldBe` [Just Feed, Just OpenF1]
+      map sourceFrom ["  FEED ", "FastF1"] `shouldBe` [Just Feed, Just FastF1]
 
     it "no adivina: lo que no reconoce es Nothing" $
-      map sourceFrom ["", "   ", "open f1", "fast f1", "sample"]
+      map sourceFrom ["", "   ", "openf1", "fast f1", "sample"]
         `shouldBe` [Nothing, Nothing, Nothing, Nothing, Nothing]
 
     -- Uno lo lee una máquina y el otro una persona; si coincidieran, el texto de la
     -- pantalla quedaría atado al valor del protocolo.
     it "el nombre que se lee no es el valor que viaja" $
-      map sourceName [minBound .. maxBound] `shouldBe` ["Feed oficial", "OpenF1", "FastF1"]
+      map sourceName [minBound .. maxBound] `shouldBe` ["Feed oficial", "FastF1"]
 
     -- Los tres nombres los leen los dos extremos, así que clavarlos aquí es lo que
     -- impide renombrar uno de un lado y dejar al otro buscando el viejo.
@@ -6686,19 +6811,19 @@ main = hspec $ do
       headersOf (withProvenance (Provenanced Fresh (Just Feed) Nothing liveTableFixture))
         `shouldBe` (Header "fresh", MissingHeader, Header "feed")
 
-    it "el dato fresco de OpenF1 dice que es de OpenF1, con la misma procedencia" $
+    it "el dato fresco de FastF1 dice que es de FastF1, con la misma procedencia" $
       -- La mitad que hace falta la cabecera: los dos peldaños son `fresh` y sin
       -- ella la página no puede distinguir la sesión en marcha de la terminada.
       headersOf
-        (withProvenance (Provenanced Fresh (Just OpenF1) Nothing namelessTableFixture))
-        `shouldBe` (Header "fresh", MissingHeader, Header "openf1")
+        (withProvenance (Provenanced Fresh (Just FastF1) Nothing namelessTableFixture))
+        `shouldBe` (Header "fresh", MissingHeader, Header "fastf1")
 
     it "el dato guardado lleva la procedencia, el instante y la fuente que tenía" $
       -- La fuente sale de la caja de la cache, no se adivina: lo guardado conserva
       -- de dónde salió, o el tooltip afirmaría una fuente que no es.
       headersOf
-        (withProvenance (Provenanced Cached (Just OpenF1) (Just fetchInstant) liveTableFixture))
-        `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "openf1")
+        (withProvenance (Provenanced Cached (Just FastF1) (Just fetchInstant) liveTableFixture))
+        `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "lo que sale de FastF1 dice que es de FastF1; el ejemplo no lleva fuente" $
       ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing Comparison.dummy))
@@ -6718,8 +6843,8 @@ main = hspec $ do
       -- Lo que el cuarto sello cambia en el cable es solo la primera cabecera: el
       -- instante y la fuente son los de lo guardado, porque es lo guardado.
       headersOf
-        (withProvenance (Provenanced Recent (Just OpenF1) (Just fetchInstant) liveTableFixture))
-        `shouldBe` (Header "recent", Header "2026-09-11T14:03:22Z", Header "openf1")
+        (withProvenance (Provenanced Recent (Just FastF1) (Just fetchInstant) liveTableFixture))
+        `shouldBe` (Header "recent", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "el dato de ejemplo no lleva instante ni fuente, porque no tuvo ninguno" $
       headersOf (withProvenance (Provenanced Sample Nothing Nothing namelessTableFixture))
@@ -6996,16 +7121,16 @@ main = hspec $ do
 
   describe "Common.TyreStrategy.carriesStints" $ do
     it "sin sesión elegida y sin stints, solo la tabla del feed" $
-      map (\s -> carriesStints False s []) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` [True, False, False, False]
+      map (\s -> carriesStints False s []) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` [True, False, False]
 
     it "sin sesión elegida, una tabla que trae stints, venga de donde venga" $
-      map (\s -> carriesStints False s [carStint "16" "HARD" 1 5]) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` replicate 4 True
+      map (\s -> carriesStints False s [carStint "16" "HARD" 1 5]) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` replicate 3 True
 
     it "con una sesión elegida, venga de donde venga" $
-      map (\s -> carriesStints True s []) [Just Feed, Just OpenF1, Just FastF1, Nothing]
-        `shouldBe` replicate 4 True
+      map (\s -> carriesStints True s []) [Just Feed, Just FastF1, Nothing]
+        `shouldBe` replicate 3 True
 
   describe "Common.Session.notRunYet" $ do
     it "con una sesión elegida, sin filas es que aún no se ha corrido" $
@@ -7154,6 +7279,27 @@ main = hspec $ do
                    , (17, ["1:40.479", "-", "-"], "-", False)
                    , (21, ["1:46.000", "-", "-"], "-", True)
                    , (22, ["-", "-", "-"], "-", True) ]
+
+    it "Q de Las Vegas: los eliminados, sin hueco, intervalo ni última vuelta, como el feed" $
+      -- Las partes de la Q de Las Vegas 2026 en el orden de la clasificación (el 9 es GAS, el
+      -- 10 COL, el 11 LEC); cada coche con una vuelta: la de su última parte con tiempo.
+      let vegas = [ [94.684, 95.086, 93.893], [95.264, 94.394, 94.151], [94.664, 94.617, 94.224]
+                  , [95.109, 94.766, 94.244], [95.413, 95.064, 94.592], [95.456, 94.963, 94.668]
+                  , [95.491, 94.763, 94.899], [95.489, 95.048, 95.090], [95.718, 94.559, 95.105]
+                  , [95.930, 94.982, 95.314], [95.040, 95.197], [95.743, 95.253], [95.710, 95.460]
+                  , [95.588, 95.641], [96.149, 95.993], [95.856, 96.125], [96.220], [97.383]
+                  , [97.400], [97.550], [97.601], [108.005] ] :: [[Double]]
+          parts i = take 3 (map Just (vegas !! (i - 1)) <> repeat Nothing)
+          results = either error id (eitherDecodeStrict (partsResultsJson 22 parts)) :: [Of1Result]
+          drivers = [ Of1Driver (100 + i) (T.pack ("C" <> show i)) "Equipo" | i <- [1 .. 22] ]
+          laps = [ Of1Lap (100 + i) 1 (Just (last (vegas !! (i - 1)))) | i <- [1 .. 22] ]
+          (_, rows) = fastf1Table (SessionKey 2026 21 Qualifying) (FastF1Session "Las Vegas Grand Prix" "Qualifying" True)
+                        drivers results laps
+          blank r = (ltGap r, ltInterval r, ltLastLap r) == ("-", "-", "-")
+      in ( [ ltPosition r | r <- rows, blank r ]
+         , [ (ltPosition r, ltGap r, ltInterval r, ltLastLap r) | r <- rows, ltPosition r `elem` [9, 10] ] )
+           `shouldBe` ( [11 .. 22]
+                      , [(9, "+1.212", "+0.015", "1:35.105"), (10, "+1.421", "+0.061", "1:35.314")] )
 
     it "sprint quali de 20: SQ, entradas 20, 15 y 10, y las rayas de SQ1 y SQ2" $
       let sq i = [ Just (100.0 + fromIntegral i / 10)
@@ -7865,8 +8011,8 @@ main = hspec $ do
   describe "Common.Shown (indicador)" $ do
     it "recoge la procedencia, la fuente, el instante y el fallo de lo que se está enseñando" $
       indicatorFrom True True
-        (pollOf False (Just (Sourced (Just Cached) (Just OpenF1) (Just fetchedAtIso) [1 :: Int])) True)
-        `shouldBe` Indicator True (Just Cached) (Just OpenF1) (Just fetchedAtIso) True True True False
+        (pollOf False (Just (Sourced (Just Cached) (Just FastF1) (Just fetchedAtIso) [1 :: Int])) True)
+        `shouldBe` Indicator True (Just Cached) (Just FastF1) (Just fetchedAtIso) True True True False
 
     it "antes de la primera respuesta no hay nada que enseñar ni procedencia" $
       indicatorFrom False False (pollIdle :: Poll (Sourced [Int]))
@@ -7996,9 +8142,9 @@ main = hspec $ do
                    )
 
     it "una sesión elegida ya corrida, fresca o reciente: que no cambia, con su hora" $
-      map (\o -> indicatorTooltip ((offAir (shownFrom OpenF1 (Just o) (Just fetchedAtIso) False)) {indPast = True}))
+      map (\o -> indicatorTooltip ((offAir (shownFrom FastF1 (Just o) (Just fetchedAtIso) False)) {indPast = True}))
           [Fresh, Recent]
-        `shouldBe` replicate 2 "OpenF1 · Sesión terminada: no cambia (14:03 UTC)"
+        `shouldBe` replicate 2 "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
 
     it "una sesión elegida ya corrida que falla, o guardada porque no responde: el aviso de siempre" $ do
       let past i = i {indPast = True}
@@ -8038,11 +8184,11 @@ main = hspec $ do
     it "la tabla de FastF1 del relevo dice que la sesión terminó y no cambia" $
       map indicatorTooltip
           [ offAir (shownFrom FastF1 (Just Recent) (Just fetchedAtIso) False)
-          , offAir (shownFrom OpenF1 (Just Recent) (Just fetchedAtIso) False)
+          , offAir (shownFrom Feed (Just Recent) (Just fetchedAtIso) False)
           ]
         `shouldBe`
           [ "FastF1 · Sesión terminada: no cambia (14:03 UTC)"
-          , "OpenF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
+          , "Feed oficial · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
           ]
 
     it "FastF1 reciente con sesión elegida o en curso conserva el aviso que ya tenía" $
@@ -8055,16 +8201,16 @@ main = hspec $ do
           , "FastF1 · Dato reciente: no se ha vuelto a preguntar (14:03 UTC)"
           ]
 
-    it "finalizada pero de OpenF1, o del feed sin finalizar, sigue con el aviso de siempre" $
+    it "finalizada pero de FastF1, o del feed sin finalizar, sigue con el aviso de siempre" $
       -- Se siembra también el caso que sí cambia, para que la aserción no pase con la
       -- rama nueva sin escribir.
       map indicatorTooltip
-          [ (shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) False) {indFinalised = True}
+          [ (shownFrom FastF1 (Just Cached) (Just fetchedAtIso) False) {indFinalised = True}
           , shownFrom Feed (Just Cached) (Just fetchedAtIso) False
           , finalisedFeed False
           ]
         `shouldBe`
-          [ "OpenF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
+          [ "FastF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
           , "Feed oficial · Dato guardado: la fuente no responde ahora mismo (14:03 UTC)"
           , "Feed oficial · Sesión finalizada: la última tabla del feed (14:03 UTC)"
           ]
@@ -8107,8 +8253,8 @@ main = hspec $ do
     it "la fuente no cambia el punto: el color sigue siendo el del peldaño" $
       map indicatorClass
         [ shownFrom Feed   (Just Fresh)  Nothing             False
-        , shownFrom OpenF1 (Just Fresh)  Nothing             False
-        , shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) False
+        , shownFrom FastF1 (Just Fresh)  Nothing             False
+        , shownFrom FastF1 (Just Cached) (Just fetchedAtIso) False
         ]
         `shouldBe` [ "widget__badge widget__badge--live"
                    , "widget__badge widget__badge--live"
@@ -8116,18 +8262,18 @@ main = hspec $ do
                    ]
 
     it "la fuente va delante y con su nombre legible, no con el valor de la cabecera" $
-      map (\s -> indicatorTooltip (shownFrom s (Just Fresh) Nothing False)) [Feed, OpenF1]
+      map (\s -> indicatorTooltip (shownFrom s (Just Fresh) Nothing False)) [Feed, FastF1]
         `shouldBe` [ "Feed oficial · En vivo: se actualiza cada "
                        <> T.pack (show liveRefreshSeconds) <> " s"
-                   , "OpenF1 · En vivo: se actualiza cada "
+                   , "FastF1 · En vivo: se actualiza cada "
                        <> T.pack (show liveRefreshSeconds) <> " s"
                    ]
 
     -- El caso largo, que es el que la fuente podía empeorar: dos frases compuestas
     -- más la etiqueta. Por eso la fuente va delante y separada por «·».
     it "guardado, fallo y fuente caben los tres, y la fuente no encadena otra frase" $
-      indicatorTooltip (shownFrom OpenF1 (Just Cached) (Just fetchedAtIso) True)
-        `shouldBe` "OpenF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC). \
+      indicatorTooltip (shownFrom FastF1 (Just Cached) (Just fetchedAtIso) True)
+        `shouldBe` "FastF1 · Dato guardado: la fuente no responde ahora mismo (14:03 UTC). \
                    \No se pudo recargar: se muestra la tabla anterior"
 
     it "el dato fresco que no se pudo recargar conserva su fuente" $
@@ -10965,6 +11111,45 @@ silentService act =
       , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 1, cfgPublicApiTimeout = 1
       , cfgWeatherDir = ""
       }
+
+-- | Un microservicio de mentira en un socket Unix abstracto que, para cualquier sesión,
+-- da una carrera de FastF1 entera con un solo coche, y la 'Config' que habla con él.
+fastf1Service :: (Config -> IO a) -> IO a
+fastf1Service act =
+  bracket (Socket.socket Socket.AF_UNIX Socket.Stream Socket.defaultProtocol) Socket.close $ \s -> do
+    let name = "\0dashboardF1-backend-test-fastf1"
+    Socket.bind s (Socket.SockAddrUnix name)
+    Socket.listen s 16
+    let answer = do
+          (c, _) <- Socket.accept s
+          _ <- forkIO $ do
+            request <- readRequest c ""
+            let body = bodyFor (BC.unpack (BC.takeWhile (/= '\r') request))
+            SocketBS.sendAll c $
+              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                <> BC.pack (show (BS.length body)) <> "\r\n\r\n" <> body
+            Socket.close c
+          answer
+    _ <- forkIO (() <$ (try answer :: IO (Either SomeException ())))
+    act Config
+      { cfgPort = 0, cfgStaticDir = "", cfgTelemetryHost = "127.0.0.1", cfgTelemetryPort = 0
+      , cfgTelemetrySocket = Just name, cfgTelemetryTimeout = 5, cfgPublicApiTimeout = 1
+      , cfgWeatherDir = ""
+      }
+  where
+    readRequest c acc
+      | "\r\n\r\n" `BS.isInfixOf` acc = pure acc
+      | otherwise = do
+          chunk <- SocketBS.recv c 4096
+          if BS.null chunk then pure acc else readRequest c (acc <> chunk)
+    bodyFor line
+      | has "/fastf1/session/" = "{\"meeting\":\"Spanish Grand Prix\",\"name\":\"Race\",\"finished\":true}"
+      | has "/fastf1/results/" = "[{\"driver_number\":1,\"duration\":5400.5}]"
+      | has "/fastf1/drivers/" = "[{\"deNumber\":\"1\",\"deCode\":\"VER\",\"deTeam\":\"Red Bull Racing\"}]"
+      | has "/fastf1/laps/"    = "[{\"leNumber\":\"1\",\"leLap\":1,\"leTime\":\"1:30.000\"}]"
+      | has "/fastf1/stints/"  = "{\"complete\":true,\"stints\":[]}"
+      | otherwise              = "null"
+      where has p = p `isInfixOf` line
 
 -- | La hora de arranque prevista de la carrera 11369, tal como OpenF1 la publica.
 raceStartsAt :: UTCTime

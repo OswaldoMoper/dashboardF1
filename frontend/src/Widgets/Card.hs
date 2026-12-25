@@ -9,11 +9,11 @@ module Widgets.Card
   ) where
 
 import           Common.Comparison (GroupPick)
-import           Common.Session (SessionKey)
-import           Data.Map       (Map)
-import           Data.Text      (Text)
-import qualified Data.Text      as T
-import           Reflex.Dom     (DomBuilder, Dynamic, elAttr, text, (=:))
+import           Common.Session    (SessionKey)
+import           Data.Map          (Map)
+import           Data.Text         (Text)
+import qualified Data.Text         as T
+import           Reflex.Dom        (DomBuilder, Dynamic, elAttr, text, (=:))
 
 -- | El @style@ con @--filas@, las filas de la tabla contando la cabecera, que el CSS
 -- necesita para repartir el alto que sobra en la tarjeta (2026-11-24 (n)).

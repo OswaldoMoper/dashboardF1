@@ -15,7 +15,7 @@
 --
 -- __El reloj salta el tic si hay una petición en vuelo__ (2026-09-11 (c)), y por eso
 -- el estado sabe si la hay. Con un reloj que pidiera pasara lo que pasara, una
--- fuente lenta —OpenF1 ha tardado 37–49 s en contestar— acumularía peticiones, y una
+-- fuente lenta acumularía peticiones, y una
 -- respuesta vieja podría llegar después de una nueva y hacer retroceder la tabla.
 --
 -- __El color y el parpadeo dicen cosas distintas, y por eso son dos señales.__
@@ -89,16 +89,15 @@ module Common.Shown
   , delayNote
   ) where
 
-import           Common.Format       (ClockForm (..), formatClock,
-                                      formatCountdown)
-import           Common.Origin       (Origin (..), Source (..), Sourced (..),
-                                      originNotice, sourceName)
-import           Common.Route        (queryParamSet, urlParam)
-import           Data.Char           (isDigit)
-import           Data.List           (find)
-import           Data.Maybe          (fromMaybe, isJust, listToMaybe)
-import           Data.Text           (Text)
-import qualified Data.Text           as T
+import           Common.Format (ClockForm (..), formatClock, formatCountdown)
+import           Common.Origin (Origin (..), Source (..), Sourced (..),
+                                originNotice, sourceName)
+import           Common.Route  (queryParamSet, urlParam)
+import           Data.Char     (isDigit)
+import           Data.List     (find)
+import           Data.Maybe    (fromMaybe, isJust, listToMaybe)
+import           Data.Text     (Text)
+import qualified Data.Text     as T
 
 -- | Estado de un dato que se pide periódicamente.
 data Poll a = Poll
@@ -183,12 +182,8 @@ canRequest = not . pollInFlight
 
 -- | Cada cuántos segundos se refresca Live Timing (2026-09-11 (c)).
 --
--- Cada refresco que llegue a OpenF1 son seis GET, y OpenF1 acepta __30 peticiones
--- por minuto__ — lo dice él mismo en su rechazo, medido el 2026-09-17—. A este
--- periodo saldrían 36, y __quien respeta el techo es el backend y no este número__,
--- que es de la página y no sabe cuántas páginas hay: el backend no vuelve a bajar a
--- OpenF1 si lo que guardó aún vale, y así la consulta cada 20 s. El directo, que
--- sirve el feed y no tiene techo, sigue a este ritmo.
+-- Es el ritmo de la página, no el de las fuentes: entre sesiones el backend sirve lo
+-- guardado sin salir a la red.
 -- Va en segundos enteros y no en @NominalDiffTime@ para que @common@ no dependa de
 -- @time@; el widget lo convierte con 'fromIntegral'.
 liveRefreshSeconds :: Int

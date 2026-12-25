@@ -50,9 +50,9 @@ import           Common.Session      (CircuitRound (..), SeasonRace (..),
                                       readSessionCode, readSessionKey,
                                       renderSessionKey, sessionCodeText,
                                       sessionStarted)
-import           Common.Types        (CardGroup (..), GroupId (..),
-                                      Layout (..), LiveTimingRow (..),
-                                      WidgetConfig (..), WidgetId, lapSeconds)
+import           Common.Types        (CardGroup (..), GroupId (..), Layout (..),
+                                      LiveTimingRow (..), WidgetConfig (..),
+                                      WidgetId, lapSeconds)
 import           Control.Applicative ((<|>))
 import           Control.Monad       (mfilter)
 import           Data.Char           (isDigit)
@@ -105,8 +105,8 @@ readGroupSession t = FixedSession <$> readSessionKey t <|> RelativeSession <$> r
       _      -> Nothing
     pick p = case T.uncons p of
       Just ('-', n) | Just k <- number n, k > 0 -> Just (YearsBack k)
-      _ | Just y <- number p, T.length p == 4         -> Just (InYear y)
-      _                                               -> Nothing
+      _ | Just y <- number p, T.length p == 4   -> Just (InYear y)
+      _                                         -> Nothing
     number d = if not (T.null d) && T.all isDigit d then Just (read (T.unpack d)) else Nothing
 
 -- | Lo que se guarda en 'groupSession'; 'readGroupSession' lo lee de vuelta.

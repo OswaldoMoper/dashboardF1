@@ -574,8 +574,8 @@ verdictWord v = case v of
 
 -- | Las líneas del log de la instancia que dicen «error», por clase.
 data LogCount = LogCount
-  { lcErrors      :: Int  -- ^ Las que cuentan como error.
-  , lcFeedCuts    :: Int  -- ^ Los cortes del feed (@Broken pipe@, @SSLError@, @Socket closed@) y la conexión que no abre (@urlopen error@).
+  { lcErrors   :: Int  -- ^ Las que cuentan como error.
+  , lcFeedCuts :: Int  -- ^ Los cortes del feed (@Broken pipe@, @SSLError@, @Socket closed@) y la conexión que no abre (@urlopen error@).
   }
   deriving (Eq, Show)
 
