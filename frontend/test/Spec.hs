@@ -7,9 +7,11 @@ import           Common.Comparison           (Added (..), Baseline (..),
                                               ChartType (..), Curve (..),
                                               LapChoice (..), Layer (..),
                                               LiveCard (..), LiveEntry (..),
-                                              WithGroups (..), chartTypeTraces,
+                                              Pair (..), WithGroups (..),
+                                              chartTypeTraces,
                                               chartTypesInOrder, defaultAxis,
-                                              deltaFormula)
+                                              deltaFormula, markedRule,
+                                              pairWith)
 import           Common.ComparisonCard       (CardControl (..), defaultControl,
                                               rowHeight)
 import           Common.FixedLayouts         (cfg, qualy, race, raceOverview,
@@ -24,7 +26,9 @@ import           Common.RaceControl          (MessageKind (..),
 import           Common.Radio                (RadioMessage (..))
 import           Common.Saved                (Shown (..), factoryShown,
                                               sameShown)
-import           Common.Session              (SessionCode (..), SessionKey (..),
+import           Common.Session              (SeasonRace (..),
+                                              SeasonSession (..),
+                                              SessionCode (..), SessionKey (..),
                                               readSessionKey)
 import           Common.Shown                (Fetched (..), Indicator (..),
                                               Poll (..), noticesHeldLabel,
@@ -341,6 +345,14 @@ comparisonSpec = describe "Widgets.Comparison.Helper" $ do
       C.step Absent C.Loading `shouldBe` C.NotFound
       C.step Absent C.Failed `shouldBe` C.NotFound
 
+    it "una respuesta sin coches es NoData, salvo con una comparación en pantalla, que se conserva" $ do
+      let empty = (comparisonN 0) {lcEntries = []}
+      map (C.step (Got empty)) [C.Loading, C.Failed, C.NotFound, C.NoData] `shouldBe` replicate 4 C.NoData
+      C.step (Got empty) (C.Loaded (comparisonN 1)) `shouldBe` C.Loaded (comparisonN 1)
+      C.step (Got (comparisonN 2)) C.NoData `shouldBe` C.Loaded (comparisonN 2)
+      C.shownComparison C.NoData `shouldBe` Nothing
+      map C.refreshOf [Got empty, Got (comparisonN 1)] `shouldBe` [C.LastFailed, C.Idle]
+
     it "tras cualquier serie de respuestas se enseña la última buena" $
       property stepsFrom
 
@@ -377,7 +389,7 @@ canvasSpec = do
       C.seriesOf AgainstReference Nothing refNoLap `shouldBe` []
 
   describe "rowSeries" $
-    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, en las trazas la de los dos primeros" $ do
+    it "la Δ del coche al frente, en el tipo 1 y en las trazas; sin pulsar, la del primero que no es la base" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "16" (26, 27, 27), car "4" (26, 27.5, 27), car "1" (25, 27, 27)]}
           front f t = (view t AgainstReference) {C.vFront = f}
@@ -386,8 +398,8 @@ canvasSpec = do
       C.rowSeries (front (Just "1") TelemetryTraces) three `shouldBe` [0, -1, -1, -1]
       C.rowSeries (front Nothing TelemetryTraces) three `shouldBe` [0, 0, 0.5, 0.5]
 
-  describe "frontPair" $
-    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar o con un pulsado ajeno, los dos primeros" $ do
+  describe "frontPair" $ do
+    it "la base y el pulsado, con su rótulo «Δ = RUS − LEC»; sin pulsar, con la base pulsada o con un pulsado ajeno, el primero que no es la base" $ do
       let car n s = MkComparisonEntry n n "1:20.000" Nothing (Just s) Nothing []
           three = (comparisonN 0) {lcEntries = [car "LEC" (26, 27, 27), car "NOR" (26, 27.5, 27), car "RUS" (25, 27, 27)]}
           formula = fmap deltaFormula
@@ -397,15 +409,26 @@ canvasSpec = do
       formula (C.frontPair AgainstReference (Just "LEC") three) `shouldBe` Just "NOR − LEC"
       formula (C.frontPair AgainstReference (Just "XXX") three) `shouldBe` Just "NOR − LEC"
       formula (C.frontPair AgainstReference (Just "RUS") (comparisonN 0)) `shouldBe` Nothing
+    it "sin pulsar, con la base en el 1.º, el 2.º y el 3.º de tres, resta el primero que no es la base" $ do
+      let car n s1 = MkComparisonEntry n n "1:20.000" Nothing (Just (s1, 27, 27)) Nothing []
+          compared cs = (comparisonN 0) {lcEntries = cs}
+          pairOf = fmap (\p -> (deltaFormula p, pairDelta p)) . C.frontPair AgainstFastest Nothing . compared
+      pairOf [car "LEC" 24, car "NOR" 25, car "RUS" 26] `shouldBe` Just ("NOR − LEC", [0, 1, 1, 1])
+      pairOf [car "LEC" 25, car "NOR" 24, car "RUS" 26] `shouldBe` Just ("LEC − NOR", [0, 1, 1, 1])
+      pairOf [car "LEC" 26, car "NOR" 25, car "RUS" 24] `shouldBe` Just ("LEC − RUS", [0, 2, 2, 2])
+    it "con dos coches y sin pulsar, el par de los dos, vaya la base la primera o la segunda" $ do
+      let car n s1 = MkComparisonEntry n n "1:20.000" Nothing (Just (s1, 27, 27)) Nothing []
+          two = [(comparisonN 0) {lcEntries = [car "LEC" a, car "NOR" b]} | (a, b) <- [(24, 25), (25, 24)]]
+      [C.frontPair b Nothing c | b <- [AgainstReference, AgainstFastest], c <- two]
+        `shouldBe` [pairWith b c | b <- [AgainstReference, AgainstFastest], c <- two]
 
   describe "groupLaps" $
-    it "las vueltas de los pilotos pedidos, en su orden; nada del ejemplo ni de un fallo" $ do
+    it "las vueltas de los pilotos pedidos, en su orden; nada de un fallo" $ do
       let p3 = SessionKey 2026 21 Practice3
           e d = MkComparisonEntry d d "1:35.000" Nothing (Just (27, 32, 36)) Nothing []
           got o = Got (Sourced o Nothing Nothing ((comparisonN 0) {lcEntries = [e "LEC", e "NOR"]}))
       C.groupLaps p3 ["LEC"] (got (Just Fresh)) `shouldBe` [(p3, e "LEC")]
       C.groupLaps p3 ["LEC", "NOR"] (got Nothing) `shouldBe` [(p3, e "LEC"), (p3, e "NOR")]
-      C.groupLaps p3 ["LEC"] (got (Just Sample)) `shouldBe` []
       C.groupLaps p3 ["LEC"] NotFetched `shouldBe` []
 
   describe "addedSource" $
@@ -505,7 +528,7 @@ canvasSpec = do
       [ isJust (C.canvasDrawn (view t AgainstFastest) (C.Loaded refNoLap)) | t <- traced ] `shouldSatisfy` and
 
     it "sin comparación, nunca" $
-      [ C.canvasDrawn (view t b) s | t <- chartTypesInOrder, b <- [AgainstReference, AgainstFastest], s <- [C.Loading, C.Failed, C.NotFound] ]
+      [ C.canvasDrawn (view t b) s | t <- chartTypesInOrder, b <- [AgainstReference, AgainstFastest], s <- [C.Loading, C.Failed, C.NotFound, C.NoData] ]
         `shouldSatisfy` all (== Nothing)
 
 -- | La parrilla de los selectores: por posición, en el orden en que llega.
@@ -627,16 +650,83 @@ cardSpec = do
     it "la que coincide con la regla marcada no es excepción" $
       C.setException FastestLap (0, FastestLap) [Just LastLap] `shouldBe` [Nothing]
 
-  describe "markedRule" $ do
-    it "con FastF1, la más rápida, sea cual sea la regla" $
-      map (C.markedRule Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` replicate 3 FastestLap
+  describe "lapsAsked" $ do
+    it "con la misma vuelta en todos, los coches pedidos y una sola; la más rápida no se dice" $ do
+      C.lapsAsked Nothing FastestLap ["16", "1"] [] Nothing (Just "16,1") `shouldBe` (Nothing, Nothing)
+      C.lapsAsked Nothing LastLap ["16", "1"] [Nothing, Nothing] Nothing (Just "16,1") `shouldBe` (Nothing, Just "last")
+      C.lapsAsked Nothing LastLap ["16", "1"] [] (Just "16,1,3") Nothing `shouldBe` (Just "16,1,3", Just "last")
 
-    it "en directo, la regla si se ofrece; una parte que la sesión no tiene, la más rápida" $
-      [ C.markedRule (Just (Just baseSession)) LastLap
-      , C.markedRule (Just (Just baseSession)) (PartLap 2)
-      , C.markedRule (Just (Just baseSession {siPart = Just 2})) (PartLap 2)
-      ]
-        `shouldBe` [LastLap, FastestLap, PartLap 2]
+    it "con una excepción, una por coche: la de cada uno por su número y los de los grupos, la regla" $ do
+      C.lapsAsked Nothing FastestLap ["16", "1"] [Nothing, Just LastLap] (Just "16,1,3") Nothing
+        `shouldBe` (Just "16,1,3", Just "fastest,last,fastest")
+      C.lapsAsked Nothing LastLap ["16", "1"] [Just FastestLap] (Just "1,16") Nothing
+        `shouldBe` (Just "1,16", Just "last,fastest")
+
+    it "sin coches pedidos, la excepción nombra los pintados" $
+      C.lapsAsked Nothing FastestLap ["16", "1"] [Just LastLap] Nothing (Just "16,1")
+        `shouldBe` (Just "16,1", Just "last,fastest")
+
+    it "una parte, solo en una clasificación: en otra, la más rápida, o la regla si es la excepción" $ do
+      C.lapsAsked Nothing (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Nothing)
+      C.lapsAsked Nothing LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "last")
+      let quali = Just (SessionKey 2026 21 Qualifying)
+      C.lapsAsked quali (PartLap 2) ["16", "1"] [] Nothing Nothing `shouldBe` (Nothing, Just "part-2")
+      C.lapsAsked quali LastLap ["16", "1"] [Just (PartLap 2)] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "part-2,last")
+
+  describe "endedKey" $ do
+    it "acabada, la elegida; sin elegir, la última del calendario que empezó, si es del mismo tipo" $ do
+      C.endedKey (Just sprint) (Just 5000) season (Ended quali rows) `shouldBe` Just sprint
+      C.endedKey Nothing (Just 5000) season (Ended quali rows) `shouldBe` Just q22
+      C.endedKey Nothing (Just 9000) season (Ended quali rows) `shouldBe` Nothing
+
+    it "sin calendario no se sabe cuál es; y sin acabar, ninguna" $ do
+      C.endedKey Nothing (Just 5000) [] (Ended quali rows) `shouldBe` Nothing
+      [ C.endedKey c (Just 5000) season card | c <- [Nothing, Just q22], card <- [Offline, Following quali rows, Frozen quali rows] ]
+        `shouldBe` replicate 6 Nothing
+
+    it "la sesión queda fija al acabar: ni la hora de después ni el calendario que llega tarde la cambian" $ do
+      let race21 = Ended (Just baseSession {siName = "Race"}) rows
+          since = foldl (\at (now, card) -> C.endedSince now card at) Nothing
+          later = since [(1500, Following Nothing rows), (2000, race21), (9500, race21)]
+      later `shouldBe` Just 2000
+      C.endedKey Nothing later [] race21 `shouldBe` Nothing
+      C.endedKey Nothing later season race21 `shouldBe` Just (SessionKey 2026 21 Race)
+      since [(2000, race21), (8000, Following Nothing rows), (9500, race21)] `shouldBe` Just 9500
+      since [(2000, race21), (3000, Offline)] `shouldBe` Nothing
+
+    it "solo la tarjeta que enseña lo último del directo: los demás tipos no tienen sesión acabada" $
+      [ t | t <- chartTypesInOrder, isJust (C.endedKey (Just q22) (Just 5000) season (C.liveFor (Ended quali rows) t)) ]
+        `shouldBe` [SectorDelta]
+
+  describe "takeover" $ do
+    let ended = Ended quali rows
+        from s = (comparisonN 0) {lcSession = s}
+        bare part = (from (Just "2026-22-Q")) {lcEntries = [MkComparisonEntry "16" "LEC" "" part Nothing Nothing []]}
+    it "acabada, pasa a FastF1 con la respuesta de esa sesión, con los pilotos del directo por número" $
+      C.takeover (Just q22) ended (from (Just "2026-22-Q"))
+        `shouldBe` Just (q22, C.gridFor (Just (quali, rows)) [])
+
+    it "una respuesta de otra sesión, o que no dice de cuál es, no la mueve" $
+      map (C.takeover (Just q22) ended . from) [Just "2026-21-R", Just "2026-22-R", Nothing]
+        `shouldBe` replicate 3 Nothing
+
+    it "de esa sesión y sin ninguna vuelta todavía, sigue con lo último del directo" $ do
+      C.takeover (Just q22) ended (bare Nothing) `shouldBe` Nothing
+      C.takeover (Just q22) ended (from (Just "2026-22-Q")) {lcEntries = []} `shouldBe` Nothing
+
+    it "si a los elegidos solo les falta la de una parte, FastF1 ya la tiene: pasa" $
+      fmap fst (C.takeover (Just q22) ended (bare (Just "Q3"))) `shouldBe` Just q22
+
+    it "en vivo, congelada o sin directo no pasa; ni sin saber qué sesión acabó" $ do
+      [ C.takeover (Just q22) card (from (Just "2026-22-Q")) | card <- [Offline, Following quali rows, Frozen quali rows] ]
+        `shouldBe` replicate 3 Nothing
+      C.takeover Nothing ended (from (Just "2026-22-Q")) `shouldBe` Nothing
+
+    it "la Q2 marcada en el directo sigue marcada y es la que se pide a FastF1 al pasar" $ do
+      let live = (\s -> s {siPart = Just 3}) <$> quali
+      map (\(k, l) -> markedRule k l (PartLap 2)) [(Nothing, Just live), (Just q22, Nothing)]
+        `shouldBe` [PartLap 2, PartLap 2]
+      C.lapsAsked (Just q22) (PartLap 2) ["16", "1"] [] (Just "16,1") Nothing `shouldBe` (Just "16,1", Just "part-2")
 
   describe "shownState" $ do
     it "con la comparación del directo, esa, sin muestras ni avisos" $
@@ -676,6 +766,13 @@ cardSpec = do
       C.noLapNote Nothing C.Loading "16" `shouldBe` Nothing
   where
     following = Following Nothing (liveRows raceTable)
+    rows = liveRows raceTable
+    quali = Just baseSession {siName = "Qualifying"}
+    q22 = SessionKey 2026 22 Qualifying
+    sprint = SessionKey 2026 22 Sprint
+    season =
+      [ SeasonRace 21 "Las Vegas Grand Prix" [SeasonSession (SessionKey 2026 21 Race) 1000]
+      , SeasonRace 22 "Qatar Grand Prix" [SeasonSession q22 4000, SeasonSession (SessionKey 2026 22 Race) 9000] ]
     fastGrid = [MkDriverEntry "1" "VER" "Red Bull Racing", MkDriverEntry "16" "LEC" "Ferrari"]
     gap = MkTelemetryGap 0.04 "2026-11-07T00:40:05Z"
     states = [C.Loading, C.Failed, C.NotFound, C.Loaded (comparisonN 3)]
@@ -1117,10 +1214,10 @@ liveSpec = describe "Widgets.Live.Helper" $ do
       , liveAside chosen (liveWith baseSession)
       ] `shouldBe` replicate 5 Nothing
 
--- | Comparaciones distintas entre sí, por el número de muestras.
+-- | Comparaciones de un coche distintas entre sí, por el número de muestras.
 comparisonN :: Int -> LapComparison
 comparisonN n =
-  MkLapComparison {lcEntries = [], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+  MkLapComparison {lcEntries = [MkComparisonEntry "16" "LEC" "1:35.000" Nothing (Just (27, 32, 36)) Nothing []], lcSamples = n, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
 
 -- | Lo que 'C.step' tiene que dejar tras la serie: la última buena; 'C.Failed' si hubo
 -- respuestas y ninguna buena; 'C.Loading' si no hubo ninguna.

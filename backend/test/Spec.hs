@@ -44,440 +44,423 @@
 -- precisamente los campos opcionales, que viven en el decode.
 module Main (main) where
 
-import           App                         (EndMemory (..), Env (..),
-                                              ScheduledSession (..),
-                                              WeatherHistory (..),
-                                              emptyEndMemory, emptySectorMemory,
-                                              emptyWeatherHistory, mkEnv)
-import           Auto.Context                (pieceProcess)
-import qualified Auto.Helper                 as Auto
-import           Common.Account              (Foot (..), Notice (..),
-                                              Stamp (..), accountFoot,
-                                              accountNotice, cardNotice,
-                                              cutNotice, cutSentence,
-                                              localStamp, noLapsNotice,
-                                              retryDue)
-import           Common.Blend                (Blend (..), Mark (..), Overlay (..),
-                                              blendFromKey, blendKey, blendOnOpen,
-                                              blendOverlay, blendStoreKey,
-                                              blendsInOrder, dashLength,
-                                              defaultBlend, lineWidth, markPeriod,
-                                              pointsAlong, pointsAttr, toPixels)
-import           Common.Carry                (Board (..), Carry (..), Grip (..),
-                                              Hand (..), Held (..), Scene (..),
-                                              blockRect, boardOf, heldStyle,
-                                              magnetDivisions, scene, stepBoard)
-import           Common.Chart                (SectorPace (..), SectorSpan (..),
-                                              axisPoints, axisPointsAmong,
-                                              axisPolyline, axisRange,
-                                              axisTicks, axisZeroY,
-                                              chartHeight, chartPad, chartWidth,
-                                              deltaPoints, deltaPolyline,
-                                              deltaRange, frontierCells,
-                                              frontierCellsAt, sectorPace,
-                                              sectorSpans, zeroLineY)
-import           Common.Columns              (ConstructorColumn (..),
-                                              DriverColumn (..),
-                                              LiveColumn (..), SectorColour (..),
-                                              canClose, columnsFromSaved,
-                                              liveColumnClass, liveColumnKey,
-                                              liveColumnLabel,
-                                              liveColumnsFromSaved,
-                                              liveColumnsInOrder,
-                                              liveColumnsToSaved, menuColumns,
-                                              moveTo, sectorCell, sectorClass,
-                                              shownColumns, stepDown, stepUp,
-                                              toggleColumn)
-import           Common.Comparison           (Axis (..), Baseline (..),
-                                              Curve (..), Layer (..), curveKey,
-                                              curvesOf, curvesWith, axisValues,
-                                              ChartType (..), LapChoice (..),
-                                              LapGeometry (..), LapPick (..),
-                                              LiveCard (..), LiveEntry (..),
-                                              Pair (..), anchored, axesInOrder,
-                                              axisFromKey, axisKey, axisLabel,
-                                              axisNotice, axisXs, baseIndex,
-                                              baselineFromKey, baselineKey,
-                                              baselineLabel, baselineRole,
-                                              baselinesInOrder,
-                                              chartTypeFromKey, chartTypeKey,
-                                              chartTypeLabel, chartTypeReady,
-                                              chartTypeTraces,
-                                              chartTypesInOrder,
-                                              comparisonIsLive, defaultAxis,
-                                              defaultChartType, deltaFormula,
-                                              deltasAgainst, endedNotice,
-                                              addCar, frontSeries, keepCars,
-                                              lapButtons, maxCars,
-                                              pickReference, removeCar,
-                                              Added (..), GroupPick (..),
-                                              WithGroups (..), addedCars,
-                                              addedLaps, lapAgainst, withGroups,
-                                              lapChoiceFromKey, lapChoiceKey,
-                                              lapChoiceLabel, lapChoiceShort,
-                                              lapChoicesOffered, lapFor,
-                                              lapPicks, lapShown, leadingPair,
-                                              liveCardRows, liveCardStep,
-                                              liveComparison, liveDrivers,
-                                              liveLapLines,
-                                              liveMissingReference,
-                                              liveNoLapFor, missingReference,
-                                              noLapFor, noneHasLap, pairWith)
-import           Common.ComparisonCard       (CardControl (..), CardLayout (..),
-                                              ChartFirst (..), ChartMode (..),
-                                              Side (..), carSelectWidth,
-                                              cardLayout, chartFirstAreas,
-                                              chartFirstFor, chartFirstSideMin,
-                                              columnGap, controlMaxWidth,
-                                              controlWidth, curveInset,
-                                              defaultControl,
-                                              defaultControlSide, defaultMode,
-                                              insideAxisLabels, modeEnabled,
-                                              modeFromKey, modeKey, modeLabel,
-                                              modeOption, modesInOrder,
-                                              otherSide, rowHeight, rowTitle,
-                                              shownMode, showsNames,
-                                              showsValues, singleRowHeight,
-                                              stackedLayout,
-                                              tracesInset, valueHeight,
-                                              valueWidth, valuesFit,
-                                              valuesFitMeasured, valuesRowFits,
-                                              valuesRowHeight, vsBeside)
-import qualified Common.FixedLayouts         as Fixed
-import           Common.Group                (ComparisonPick (..), PickSource (..),
-                                              GroupDraft (..), GroupEdit (..),
-                                              GroupSession (..), SeasonOption (..),
-                                              SeasonPick (..), gpLabel, seasonHint, seasonOptions,
-                                              SessionChoice (..), addedSessions,
-                                              applyGroupEdit, autoName, bestPerSession,
-                                              fromTag,
-                                              cardCountText, cardGroups,
-                                              cardsInGroup, choicesHint,
-                                              chosenName, gpShortName,
-                                              sessionTag,
-                                              comparisonLimit, comparisonPick,
-                                              draftReady, freshGroupId,
-                                              groupDraft, highlightedDrivers,
-                                              readGroupSession,
-                                              isAutoName, otherDrivers,
-                                              renderGroupSession,
-                                              sessionChoices, uniqueName)
-import           Common.Format               (ClockForm (..), formatClock,
-                                              formatCountdown, formatDelta,
-                                              formatFixed, formatTrimmed,
-                                              noData)
-import           Common.Highlight            (shortcutClickable,
-                                              shortcutFromStored, storedShortcut,
-                                              toggleShortcut, withShortcut)
-import           Common.Layout               (canvasSpan, catalog, clampToMin,
-                                              firstHole, fitsAt,
-                                              freshWidgetId, gridDivisions,
-                                              minHeightFor, minWidthFor,
-                                              overlaps, slotStyle, snapTo,
-                                              spanCss, touchesTopRight,
-                                              widgetTypeLabel)
-import           Common.Origin               (Origin (..), Source (..),
-                                              Sourced (..), fetchedAtHeader,
-                                              originFrom, originHeader,
-                                              originLabel, originNotice,
-                                              sourceFrom, sourceHeader,
-                                              sourceLabel, sourceName,
-                                              sourcedFrom, sourcedHeaders)
-import           Common.Pair                 (CardPair (..), Junction (..),
-                                              alignColumns, junctionOf,
-                                              keepPaired, moveJunction)
-import           Common.Pilots               (Inks (..), highlightEdge,
-                                              highlightFill, inksOr, pilotInks,
-                                              pilotTable, pilotTeams)
-import           Common.Push                 (Drag (..), applyDrag)
-import           Common.RaceControl          (MessageKind (..), RaceControl (..),
-                                              circuitClock, clockAt,
-                                              defaultKinds, inSessionWindow,
-                                              kindCounts, kindsFromStored,
-                                              messageDriver, messageKind,
-                                              messageKinds, raceControlLead,
-                                              sessionMessages, shownMessages,
-                                              storedKinds)
-import           Common.OwnLayouts           (OwnLayout (..), Template (..), addCopy,
-                                              addFromTemplate, deleteOwn,
-                                              freshLayoutId, ownLayout,
-                                              readOwnLayouts, renameOwn,
-                                              saveOwnLayouts, startingLayouts,
-                                              templateCards, templates)
-import           Common.Radio                (RadioMessage (..), sessionRadio, shownRadio)
+import           App                        (EndMemory (..), Env (..),
+                                             ScheduledSession (..),
+                                             WeatherHistory (..),
+                                             emptyEndMemory, emptySectorMemory,
+                                             emptyWeatherHistory, mkEnv)
+import           Auto.Context               (pieceProcess)
+import qualified Auto.Helper                as Auto
+import           Common.Account             (Foot (..), Notice (..), Stamp (..),
+                                             accountFoot, accountNotice,
+                                             cardNotice, cutNotice, cutSentence,
+                                             localStamp, noLapsNotice, retryDue)
+import           Common.Blend               (Blend (..), Mark (..),
+                                             Overlay (..), blendFromKey,
+                                             blendKey, blendOnOpen,
+                                             blendOverlay, blendStoreKey,
+                                             blendsInOrder, dashLength,
+                                             defaultBlend, lineWidth,
+                                             markPeriod, pointsAlong,
+                                             pointsAttr, toPixels)
+import           Common.Carry               (Board (..), Carry (..), Grip (..),
+                                             Hand (..), Held (..), Scene (..),
+                                             blockRect, boardOf, heldStyle,
+                                             magnetDivisions, scene, stepBoard)
+import           Common.Chart               (SectorPace (..), SectorSpan (..),
+                                             axisPoints, axisPointsAmong,
+                                             axisPolyline, axisRange, axisTicks,
+                                             axisZeroY, chartHeight, chartPad,
+                                             chartWidth, deltaPoints,
+                                             deltaPolyline, deltaRange,
+                                             frontierCells, frontierCellsAt,
+                                             sectorPace, sectorSpans, zeroLineY)
+import           Common.Columns             (ConstructorColumn (..),
+                                             DriverColumn (..), LiveColumn (..),
+                                             SectorColour (..), canClose,
+                                             columnsFromSaved, liveColumnClass,
+                                             liveColumnKey, liveColumnLabel,
+                                             liveColumnsFromSaved,
+                                             liveColumnsInOrder,
+                                             liveColumnsToSaved, menuColumns,
+                                             moveTo, sectorCell, sectorClass,
+                                             shownColumns, stepDown, stepUp,
+                                             toggleColumn)
+import           Common.Comparison          (Added (..), Axis (..),
+                                             Baseline (..), ChartType (..),
+                                             Curve (..), GroupPick (..),
+                                             LapChoice (..), LapGeometry (..),
+                                             LapPick (..), Layer (..),
+                                             LiveCard (..), LiveEntry (..),
+                                             Pair (..), WithGroups (..), addCar,
+                                             addedCars, addedLaps, anchored,
+                                             axesInOrder, axisFromKey, axisKey,
+                                             axisLabel, axisNotice, axisValues,
+                                             axisXs, baseIndex, baselineFromKey,
+                                             baselineKey, baselineLabel,
+                                             baselineRole, baselinesInOrder,
+                                             chartTypeFromKey, chartTypeKey,
+                                             chartTypeLabel, chartTypeReady,
+                                             chartTypeTraces, chartTypesInOrder,
+                                             comparisonIsLive, curveKey,
+                                             curvesOf, curvesWith, defaultAxis,
+                                             defaultChartType, deltaFormula,
+                                             deltasAgainst, endedNotice,
+                                             frontSeries, keepCars, lapAgainst,
+                                             lapButtons, lapChoiceFromKey,
+                                             lapChoiceKey, lapChoiceLabel,
+                                             lapChoiceShort, lapChoicesOffered,
+                                             lapFor, lapPicks, lapShown,
+                                             leadingPair, liveCardRows,
+                                             liveCardStep, liveComparison,
+                                             liveDrivers, liveLapLines,
+                                             liveMissingReference, liveNoLapFor,
+                                             markedRule, maxCars,
+                                             missingReference, noLapFor,
+                                             noneHasLap, pairWith,
+                                             pickReference, removeCar,
+                                             withGroups)
+import           Common.ComparisonCard      (CardControl (..), CardLayout (..),
+                                             ChartFirst (..), ChartMode (..),
+                                             Side (..), carSelectWidth,
+                                             cardLayout, chartFirstAreas,
+                                             chartFirstFor, chartFirstSideMin,
+                                             columnGap, controlMaxWidth,
+                                             controlWidth, curveInset,
+                                             defaultControl, defaultControlSide,
+                                             defaultMode, insideAxisLabels,
+                                             modeEnabled, modeFromKey, modeKey,
+                                             modeLabel, modeOption,
+                                             modesInOrder, otherSide, rowHeight,
+                                             rowTitle, shownMode, showsNames,
+                                             showsValues, singleRowHeight,
+                                             stackedLayout, tracesInset,
+                                             valueHeight, valueWidth, valuesFit,
+                                             valuesFitMeasured, valuesRowFits,
+                                             valuesRowHeight, vsBeside)
+import qualified Common.FixedLayouts        as Fixed
+import           Common.Format              (ClockForm (..), formatClock,
+                                             formatCountdown, formatDelta,
+                                             formatFixed, formatTrimmed, noData)
+import           Common.Group               (ComparisonPick (..),
+                                             GroupDraft (..), GroupEdit (..),
+                                             GroupSession (..), PickSource (..),
+                                             SeasonOption (..), SeasonPick (..),
+                                             SessionChoice (..), addedSessions,
+                                             applyGroupEdit, autoName,
+                                             bestPerSession, cardCountText,
+                                             cardGroups, cardsInGroup,
+                                             choicesHint, chosenName,
+                                             comparisonLimit, comparisonPick,
+                                             draftReady, freshGroupId, fromTag,
+                                             gpLabel, gpShortName, groupDraft,
+                                             highlightedDrivers, isAutoName,
+                                             otherDrivers, readGroupSession,
+                                             renderGroupSession, seasonHint,
+                                             seasonOptions, sessionChoices,
+                                             sessionTag, uniqueName)
+import           Common.Highlight           (shortcutClickable,
+                                             shortcutFromStored, storedShortcut,
+                                             toggleShortcut, withShortcut)
+import           Common.Layout              (canvasSpan, catalog, clampToMin,
+                                             firstHole, fitsAt, freshWidgetId,
+                                             gridDivisions, minHeightFor,
+                                             minWidthFor, overlaps, slotStyle,
+                                             snapTo, spanCss, touchesTopRight,
+                                             widgetTypeLabel)
+import           Common.Origin              (Origin (..), Source (..),
+                                             Sourced (..), fetchedAtHeader,
+                                             originFrom, originHeader,
+                                             originLabel, originNotice,
+                                             sourceFrom, sourceHeader,
+                                             sourceLabel, sourceName,
+                                             sourcedFrom, sourcedHeaders)
+import           Common.OwnLayouts          (OwnLayout (..), Template (..),
+                                             addCopy, addFromTemplate,
+                                             deleteOwn, freshLayoutId,
+                                             ownLayout, readOwnLayouts,
+                                             renameOwn, saveOwnLayouts,
+                                             startingLayouts, templateCards,
+                                             templates)
+import           Common.Pair                (CardPair (..), Junction (..),
+                                             alignColumns, junctionOf,
+                                             keepPaired, moveJunction)
+import           Common.Pilots              (Inks (..), highlightEdge,
+                                             highlightFill, inksOr, pilotInks,
+                                             pilotTable, pilotTeams)
+import           Common.Push                (Drag (..), applyDrag)
+import           Common.RaceControl         (MessageKind (..), RaceControl (..),
+                                             circuitClock, clockAt,
+                                             defaultKinds, inSessionWindow,
+                                             kindCounts, kindsFromStored,
+                                             messageDriver, messageKind,
+                                             messageKinds, raceControlLead,
+                                             sessionMessages, shownMessages,
+                                             storedKinds)
+import           Common.Radio               (RadioMessage (..), sessionRadio,
+                                             shownRadio)
 import           Common.Route               (comparisonPathFor,
-                                              driverCodesParam, driversListParam,
-                                              driversParam,
-                                              driversPathFor, f1tvPath,
-                                              historicalPathFor, livePathFor,
-                                              seasonPath)
-import           Common.Saved                (Restored (..), Shown (..),
-                                              atFactory, factoryControls,
-                                              factoryShown, resetQuestion, restoreLayout,
-                                              sameShown, saveLayout, savedKey,
-                                              unfitNote)
-import           Common.Session              (CircuitRound (..), SeasonRace (..), sameCircuit,
-                                              SeasonSession (..),
-                                              SessionCode (..), SessionKey (..),
-                                              SessionPick (..), feedName,
-                                              chosenDelay, deferrable,
-                                              fetchedSession,
-                                              latestStartedKey, notRunShown,
-                                              notRunYet, queryWith,
-                                              readSessionCode, readSessionKey,
-                                              renderSessionKey, rollingKey,
-                                              selectorLabel, selectorRaces,
-                                              sessionCodeText, sessionFromUrl,
-                                              sessionQuery, sessionStarted)
-import           Common.Shown                (Arrivals, DelayChoice (..),
-                                              DelayMode (..), Fetched (..),
-                                              Indicator (..), Kept (..),
-                                              choiceDelay, choiceOnOpen,
-                                              modeFromStored, storedMode,
-                                              Poll (..), PollEvent (..),
-                                              canRequest, delayDefaultSeconds,
-                                              delayFromUrl, delayMaxSeconds,
-                                              delayQuery,
-                                              delayNote, delayWait,
-                                              delayWaitLabel, delayedPoll,
-                                              noticesHeldLabel,
-                                              radioHeldLabel,
-                                              readingsHeldLabel,
-                                              delayedShown, fetchedAtLabel,
-                                              fetchedEvent,
-                                              historicalRetrySeconds,
-                                              indicatorClass, indicatorFrom,
-                                              indicatorTooltip, keepLast,
-                                              keptNothing, landed,
-                                              liveRefreshSeconds,
-                                              liveRequestTimeoutSeconds,
-                                              nextRequest, pollIdle, pollStep,
-                                              readDelay, recordArrival,
-                                              shownAge)
-import           Common.Traces               (Channel (..), TraceLayout (..),
-                                              TracePiece (..), TraceRows (..),
-                                              axisEnd, axisEndLabel, boundaryXs,
-                                              channelCaption, channelHeight,
-                                              channelLabel, channelRange,
-                                              channelTop, channelsInOrder,
-                                              channelsSpan, frontierXs,
-                                              pieceFlex, readSamples,
-                                              samplesStart, spanPiece,
-                                              traceChannels, traceLayout,
-                                              toggleChannel, tracePoints,
-                                              traceVertices, traceXs, tracesHeight,
-                                              xPercent)
-import           Common.Types                (ArchiveCut (..), BandFlag (..),
-                                              BandPiece (..), CardGroup (..),
-                                              ComparisonEntry (..),
-                                              Countdown (..), DriverEntry (..),
-                                              GroupId (..),
-                                              DriverStatus (..),
-                                              F1TVAccount (..),
-                                              HistoricalStat (..),
-                                              LapComparison (..),
-                                              LapProgress (..), Layout (..),
-                                              LayoutId (..), LiveTable (..),
-                                              LiveTimingRow (..), RowBreak (..),
-                                              SectorMark (..),
-                                              SessionClock (..),
-                                              SessionInfo (..),
-                                              SessionState (..),
-                                              StartNotice (..), StatEntity (..),
-                                              StateBasis (..),
-                                              StateReading (..),
-                                              TelemetryGap (..),
-                                              TracePoint (..),
-                                              TrackCondition (..),
-                                              TyreStint (..), UpNext (..),
-                                              WidgetConfig (..), WidgetId (..),
-                                              WidgetType (..), bandMark,
-                                              bandNote, bandPieces, bandRight,
-                                              bestLapMarks, catchUp, clockLabel,
-                                              countdownText, cutOffLabel,
-                                              emptyLiveRow, flagName, lapLabel,
-                                              lapSeconds, noParams, overCutOff,
-                                              pieceFlag, pieceSeparator,
-                                              pieceWord, rowBreaks,
-                                              sessionInProgress, sessionIsLive,
-                                              sessionRolling, sessionStateFrom,
-                                              sessionStateLabel,
-                                              sessionStateWord, sessionTitle,
-                                              shownClock, shownNext, showsClock,
-                                              statusLabel, tickClock, tickDown,
-                                              upNextLabel, waitingSession,
-                                              waitingTable)
-import           Common.TyreStrategy         (SetBar (..), SetRow (..),
-                                              barNotches, carriesStints,
-                                              compoundClass, compoundLegend,
-                                              gridLines, lapTicks, leftStyle,
-                                              notOutYet, rowLabel, scaleLabel,
-                                              setRows, setStyle, stintScale,
-                                              stintTitle, tyreSets)
-import           Common.Weather              (Gauge (..), Plot (..),
-                                              Weather (..), WeatherReading (..),
-                                              bandGaugesKey, carouselKey,
-                                              compassPoint, gaugeSeries,
-                                              gaugeText, gauges,
-                                              gaugesFromStored, pickedIndex,
-                                              plotLines, plotRange, plots,
-                                              plottedGauges, plottedGaugesKey,
-                                              shownGaugesKey, shownReadings,
-                                              steadyReadings, stepIndex,
-                                              stepPoints, storedGauges)
-import           Config                      (Config (..), telemetrySocket)
-import           Control.Concurrent          (ThreadId, forkIO, threadDelay)
-import           Control.Concurrent.MVar     (MVar, newEmptyMVar, newMVar,
-                                              putMVar, readMVar, takeMVar)
-import           Control.Exception           (ErrorCall (..), SomeException,
-                                              bracket, evaluate, fromException,
-                                              throwIO, try)
-import           Data.Aeson                  (FromJSON (..), Value (..),
-                                              decodeStrictText, eitherDecode,
-                                              eitherDecodeStrict, encode,
-                                              object, toJSON, (.=))
-import qualified Data.Aeson.KeyMap           as KM
-import           Data.Aeson.Types            (parseEither)
-import           Data.ByteString             (ByteString)
-import qualified Data.ByteString             as BS
-import qualified Data.ByteString.Char8       as BC
-import qualified Data.ByteString.Lazy        as LBS
-import           Data.Either                 (isLeft)
-import           Data.IORef                  (atomicModifyIORef', newIORef,
-                                              readIORef)
-import           Data.List                   (find, isInfixOf, isPrefixOf, isSubsequenceOf,
-                                              nub)
-import qualified Data.List.NonEmpty          as NE
-import qualified Data.Map.Strict             as Map
-import           Data.Maybe                  (fromMaybe, isJust, isNothing,
-                                              listToMaybe, mapMaybe)
-import           Data.Proxy                  (Proxy (..))
-import qualified Data.Set                    as Set
-import qualified Data.Text                   as T
-import qualified Data.Text.Encoding          as TE
-import           Data.Time.Calendar          (Day, fromGregorian)
-import           Data.Time.Clock             (NominalDiffTime, UTCTime (..),
-                                              addUTCTime, getCurrentTime)
-import           Data.Time.Clock.POSIX       (utcTimeToPOSIXSeconds)
-import           E2eDatos                    (feedP3, harJson)
-import           GHC.Conc                    (ThreadStatus (..), atomically,
-                                              readTVarIO, threadStatus, writeTVar)
-import           GHC.TypeLits                (symbolVal)
-import qualified Handler.Comparison.Context  as Comparison
-import           Handler.Comparison.Helper   (RawComparison, assembleComparison,
-                                              comparable)
-import qualified Handler.Comparison.Helper   as Comparison
-import qualified Handler.Drivers             as Drivers
-import qualified Handler.Drivers.Context     as Drivers
-import           Handler.Drivers.Helper      (RawDriver, assembleDrivers)
-import qualified Handler.Drivers.Helper      as Drivers
-import qualified Handler.FastF1.Helper       as FastF1
-import           Handler.Feed.Helper         (FeedFlag (..), FeedLive (..),
-                                              FeedNotice (..),
-                                              FeedRaceControl (..), FeedRadio (..),
-                                              FeedRow (..), FeedSession (..),
-                                              FeedStatus (..), FeedTrack (..),
-                                              FeedWeather (..))
+                                             driverCodesParam, driversListParam,
+                                             driversParam, driversPathFor,
+                                             f1tvPath, historicalPathFor,
+                                             livePathFor, seasonPath)
+import           Common.Saved               (Restored (..), Shown (..),
+                                             atFactory, factoryControls,
+                                             factoryShown, resetQuestion,
+                                             restoreLayout, sameShown,
+                                             saveLayout, savedKey, unfitNote)
+import           Common.Session             (CircuitRound (..), SeasonRace (..),
+                                             SeasonSession (..),
+                                             SessionCode (..), SessionKey (..),
+                                             SessionPick (..), chosenDelay,
+                                             deferrable, feedName,
+                                             fetchedSession, latestStartedKey,
+                                             notRunShown, notRunYet, queryWith,
+                                             readSessionCode, readSessionKey,
+                                             renderSessionKey, rollingKey,
+                                             sameCircuit, selectorLabel,
+                                             selectorRaces, sessionCodeText,
+                                             sessionFromUrl, sessionQuery,
+                                             sessionStarted)
+import           Common.Shown               (Arrivals, DelayChoice (..),
+                                             DelayMode (..), Fetched (..),
+                                             Indicator (..), Kept (..),
+                                             Poll (..), PollEvent (..),
+                                             canRequest, choiceDelay,
+                                             choiceOnOpen, delayDefaultSeconds,
+                                             delayFromUrl, delayMaxSeconds,
+                                             delayNote, delayQuery, delayWait,
+                                             delayWaitLabel, delayedPoll,
+                                             delayedShown, fetchedAtLabel,
+                                             fetchedEvent,
+                                             historicalRetrySeconds,
+                                             indicatorClass, indicatorFrom,
+                                             indicatorTooltip, keepLast,
+                                             keptNothing, landed,
+                                             liveRefreshSeconds,
+                                             liveRequestTimeoutSeconds,
+                                             modeFromStored, nextRequest,
+                                             noticesHeldLabel, pollIdle,
+                                             pollStep, radioHeldLabel,
+                                             readDelay, readingsHeldLabel,
+                                             recordArrival, shownAge,
+                                             storedMode)
+import           Common.Traces              (Channel (..), TraceLayout (..),
+                                             TracePiece (..), TraceRows (..),
+                                             axisEnd, axisEndLabel, boundaryXs,
+                                             channelCaption, channelHeight,
+                                             channelLabel, channelRange,
+                                             channelTop, channelsInOrder,
+                                             channelsSpan, frontierXs,
+                                             pieceFlex, readSamples,
+                                             samplesStart, spanPiece,
+                                             toggleChannel, traceChannels,
+                                             traceLayout, tracePoints,
+                                             traceVertices, traceXs,
+                                             tracesHeight, xPercent)
+import           Common.Types               (ArchiveCut (..), BandFlag (..),
+                                             BandPiece (..), CardGroup (..),
+                                             ComparisonEntry (..),
+                                             Countdown (..), DriverEntry (..),
+                                             DriverStatus (..),
+                                             F1TVAccount (..), GroupId (..),
+                                             HistoricalStat (..),
+                                             LapComparison (..),
+                                             LapProgress (..), Layout (..),
+                                             LayoutId (..), LiveTable (..),
+                                             LiveTimingRow (..), RowBreak (..),
+                                             SectorMark (..), SessionClock (..),
+                                             SessionInfo (..),
+                                             SessionState (..),
+                                             StartNotice (..), StatEntity (..),
+                                             StateBasis (..), StateReading (..),
+                                             TelemetryGap (..), TracePoint (..),
+                                             TrackCondition (..),
+                                             TyreStint (..), UpNext (..),
+                                             WidgetConfig (..), WidgetId (..),
+                                             WidgetType (..), bandMark,
+                                             bandNote, bandPieces, bandRight,
+                                             bestLapMarks, catchUp, clockLabel,
+                                             countdownText, cutOffLabel,
+                                             emptyLiveRow, flagName, lapLabel,
+                                             lapSeconds, noParams, overCutOff,
+                                             pieceFlag, pieceSeparator,
+                                             pieceWord, rowBreaks,
+                                             sessionInProgress, sessionIsLive,
+                                             sessionRolling, sessionStateFrom,
+                                             sessionStateLabel,
+                                             sessionStateWord, sessionTitle,
+                                             shownClock, shownNext, showsClock,
+                                             statusLabel, tickClock, tickDown,
+                                             upNextLabel, waitingSession,
+                                             waitingTable)
+import           Common.TyreStrategy        (SetBar (..), SetRow (..),
+                                             barNotches, carriesStints,
+                                             compoundClass, compoundLegend,
+                                             gridLines, lapTicks, leftStyle,
+                                             notOutYet, rowLabel, scaleLabel,
+                                             setRows, setStyle, stintScale,
+                                             stintTitle, tyreSets)
+import           Common.Weather             (Gauge (..), Plot (..),
+                                             Weather (..), WeatherReading (..),
+                                             bandGaugesKey, carouselKey,
+                                             compassPoint, gaugeSeries,
+                                             gaugeText, gauges,
+                                             gaugesFromStored, pickedIndex,
+                                             plotLines, plotRange, plots,
+                                             plottedGauges, plottedGaugesKey,
+                                             shownGaugesKey, shownReadings,
+                                             steadyReadings, stepIndex,
+                                             stepPoints, storedGauges)
+import           Config                     (Config (..), telemetrySocket)
+import           Control.Concurrent         (ThreadId, forkIO, threadDelay)
+import           Control.Concurrent.MVar    (MVar, newEmptyMVar, newMVar,
+                                             putMVar, readMVar, takeMVar)
+import           Control.Exception          (ErrorCall (..), SomeException,
+                                             bracket, evaluate, fromException,
+                                             throwIO, try)
+import           Data.Aeson                 (FromJSON (..), Value (..),
+                                             decodeStrictText, eitherDecode,
+                                             eitherDecodeStrict, encode, object,
+                                             toJSON, (.=))
+import qualified Data.Aeson.KeyMap          as KM
+import           Data.Aeson.Types           (parseEither)
+import           Data.ByteString            (ByteString)
+import qualified Data.ByteString            as BS
+import qualified Data.ByteString.Char8      as BC
+import qualified Data.ByteString.Lazy       as LBS
+import           Data.Either                (isLeft)
+import           Data.IORef                 (atomicModifyIORef', newIORef,
+                                             readIORef)
+import           Data.List                  (find, isInfixOf, isPrefixOf,
+                                             isSubsequenceOf, nub)
+import qualified Data.List.NonEmpty         as NE
+import qualified Data.Map.Strict            as Map
+import           Data.Maybe                 (fromMaybe, isJust, isNothing,
+                                             listToMaybe, mapMaybe)
+import           Data.Proxy                 (Proxy (..))
+import qualified Data.Set                   as Set
+import qualified Data.Text                  as T
+import qualified Data.Text.Encoding         as TE
+import           Data.Time.Calendar         (Day, fromGregorian)
+import           Data.Time.Clock            (NominalDiffTime, UTCTime (..),
+                                             addUTCTime, getCurrentTime)
+import           Data.Time.Clock.POSIX      (utcTimeToPOSIXSeconds)
+import           E2eDatos                   (feedP3, harJson)
+import           GHC.Conc                   (ThreadStatus (..), atomically,
+                                             readTVarIO, threadStatus,
+                                             writeTVar)
+import           GHC.TypeLits               (symbolVal)
+import qualified Handler.Comparison.Context as Comparison
+import           Handler.Comparison.Helper  (RawComparison, assembleComparison,
+                                             comparable)
+import qualified Handler.Comparison.Helper  as Comparison
+import qualified Handler.Drivers            as Drivers
+import qualified Handler.Drivers.Context    as Drivers
+import           Handler.Drivers.Helper     (RawDriver, assembleDrivers)
+import qualified Handler.Drivers.Helper     as Drivers
+import qualified Handler.FastF1.Helper      as FastF1
+import           Handler.Feed.Helper        (FeedFlag (..), FeedLive (..),
+                                             FeedNotice (..),
+                                             FeedRaceControl (..),
+                                             FeedRadio (..), FeedRow (..),
+                                             FeedSession (..), FeedStatus (..),
+                                             FeedTrack (..), FeedWeather (..))
 import           Handler.Feed.Manager       (feedTimeoutSeconds)
-import           Handler.Historical.Helper   (Root, StandingsAt (..),
-                                              assembleConstructorStats,
-                                              assembleStats, historicalFreshFor,
-                                              keptStandings, keptToday,
-                                              parseNum, resolveStandings,
-                                              servedToday)
-import           Handler.Historical.Manager  (jolpicaRoute, standingsUrl)
-import           Handler.Live.Helper         (Announced (..),
-                                              Of1Driver (..), Of1Stint (..),
-                                              assembleStints,
-                                              CalendarEntry (..),
-                                              ClockVerdict (..), FastF1Lap (..),
-                                              FastF1CalendarSession (..),
-                                              FastF1RaceControl (..),
-                                              FastF1Session (..),
-                                              FastF1Stints (..),
-                                              FastF1Weather (..),
-                                              FeedVerdict (..), Handover (..),
-                                              Notice (..),
-                                              Of1Interval, Of1Lap (..),
-                                              Of1Position (..), Of1Result (..),
-                                              advanceClock,
-                                              addedSamples, announcedAt,
-                                              assembleRows,
-                                              boxStale, calendarEntries, chequeredGrace,
-                                              classificationGaps,
-                                              classificationTime, clockVerdict,
-                                              closesFeedWindow, endMargin,
-                                              fastf1Lap,
-                                              fastf1Session, fastf1Table, feedRaceControl,
-                                              feedRadio, feedRows,
-                                              feedSession, feedStatus,
-                                              feedVerdict, feedWindowLead,
-                                              feedWindowOpen, fetchFailure,
-                                              finaliseBox, formatLap,
-                                              freezeClock, handover,
-                                              handoverPhotoDue,
-                                              handoverPhotoPeriod, relayServed, carryHeard,
-                                              lapProgress, latestByDriver,
-                                              liveClockIdle,
-                                              liveClockPeriod, warmUpMinGap,
-                                              orderedPositions,
-                                              parseFeedInstant, parseGmtOffset,
-                                              parseNotice,
-                                              parseRemaining,
-                                              pastRaceControl, pastStints,
-                                              pastWeather, rawDriverOf1,
-                                              readWeatherLines, rememberSectors, rememberEnd,
-                                              rememberWeather, schedule,
-                                              sectorsAddingUp, servedFromBox,
-                                              sessionBestLap, sessionClock,
-                                              sessionFinalised,
-                                              sessionTypeOf,
-                                              stillRecent, trackCondition,
-                                              upNext, upcomingSchedule, weatherFile, weatherLine,
-                                              newRadio, pastRadio, radioFileOf, radioLine,
-                                              readRadioLines, storedRadio,
-                                              withEndedAgo, withLapSectors)
-import qualified Handler.Live.Context        as LiveContext
-import           Handler.PublicApi.Helper    (Answer (..), answerOf)
-import qualified Handler.PublicApi.Helper    as PublicApi
-import           Handler.PublicApi.Manager   (publicApiConfig)
-import           Handler.Query.Helper        (sessionKeyParam)
-import           Handler.Season.Helper       (FastF1Event (..),
-                                              JolpicaRace (..), readJolpica,
-                                              seasonHasStarted, seasonRaces,
-                                              seasonYear, withFastF1Names)
-import qualified Network.HTTP.Client         as Client
-import           Network.HTTP.Req            (HttpException (..), renderUrl)
-import qualified Network.HTTP.Req            as Req
-import qualified Network.Socket              as Socket
-import qualified Network.Socket.ByteString   as SocketBS
+import           Handler.Historical.Helper  (Root, StandingsAt (..),
+                                             assembleConstructorStats,
+                                             assembleStats, historicalFreshFor,
+                                             keptStandings, keptToday, parseNum,
+                                             resolveStandings, servedToday)
+import           Handler.Historical.Manager (jolpicaRoute, standingsUrl)
+import qualified Handler.Live.Context       as LiveContext
+import           Handler.Live.Helper        (Announced (..), CalendarEntry (..),
+                                             ClockVerdict (..),
+                                             FastF1CalendarSession (..),
+                                             FastF1Lap (..),
+                                             FastF1RaceControl (..),
+                                             FastF1Session (..),
+                                             FastF1Stints (..),
+                                             FastF1Weather (..),
+                                             FeedVerdict (..), Handover (..),
+                                             Notice (..), Of1Driver (..),
+                                             Of1Interval, Of1Lap (..),
+                                             Of1Position (..), Of1Result (..),
+                                             Of1Stint (..), addedSamples,
+                                             advanceClock, announcedAt,
+                                             assembleRows, assembleStints,
+                                             boxStale, calendarEntries,
+                                             carryHeard, chequeredGrace,
+                                             classificationGaps,
+                                             classificationTime, clockVerdict,
+                                             closesFeedWindow, endMargin,
+                                             fastf1Lap, fastf1Session,
+                                             fastf1Table, feedRaceControl,
+                                             feedRadio, feedRows, feedSession,
+                                             feedStatus, feedVerdict,
+                                             feedWindowLead, feedWindowOpen,
+                                             fetchFailure, finaliseBox,
+                                             formatLap, freezeClock, handover,
+                                             handoverPhotoDue,
+                                             handoverPhotoPeriod, lapProgress,
+                                             latestByDriver, liveClockIdle,
+                                             liveClockPeriod, newRadio,
+                                             orderedPositions, parseFeedInstant,
+                                             parseGmtOffset, parseNotice,
+                                             parseRemaining, pastRaceControl,
+                                             pastRadio, pastStints, pastWeather,
+                                             radioFileOf, radioLine,
+                                             rawDriverOf1, readRadioLines,
+                                             readWeatherLines, relayServed,
+                                             rememberEnd, rememberSectors,
+                                             rememberWeather, schedule,
+                                             sectorsAddingUp, servedFromBox,
+                                             sessionBestLap, sessionClock,
+                                             sessionFinalised, sessionTypeOf,
+                                             stillRecent, storedRadio,
+                                             trackCondition, upNext,
+                                             upcomingSchedule, warmUpMinGap,
+                                             weatherFile, weatherLine,
+                                             withEndedAgo, withLapSectors)
+import           Handler.PublicApi.Helper   (Answer (..), answerOf)
+import qualified Handler.PublicApi.Helper   as PublicApi
+import           Handler.PublicApi.Manager  (publicApiConfig)
+import           Handler.Query.Helper       (sessionKeyParam)
+import           Handler.Season.Helper      (FastF1Event (..), JolpicaRace (..),
+                                             readJolpica, seasonHasStarted,
+                                             seasonRaces, seasonYear,
+                                             withFastF1Names)
+import qualified Network.HTTP.Client        as Client
+import           Network.HTTP.Req           (HttpException (..), renderUrl)
+import qualified Network.HTTP.Req           as Req
+import qualified Network.Socket             as Socket
+import qualified Network.Socket.ByteString  as SocketBS
 import           Outcome                    (Outcome (..), Rejection (..),
-                                              rejectionFor)
-import           Provenance                  (FetchedAtHeaderName,
-                                              OriginHeaderName,
-                                              Provenanced (..),
-                                              SourceHeaderName, WithProvenance,
-                                              fetchedAtText, isoInstant,
-                                              withProvenance)
-import           Servant.API                 (ResponseHeader (..), getResponse,
-                                              lookupResponseHeader)
-import           Sync                        (joinFlight, newFlights)
-import           System.Directory            (createDirectory, doesFileExist,
-                                              getTemporaryDirectory,
-                                              removePathForcibly)
-import           System.FilePath             ((</>))
-import           System.IO                   (hGetContents)
-import           System.Process              (CreateProcess (..),
-                                              StdStream (..), createProcess,
-                                              proc, waitForProcess)
-import           System.Timeout              (timeout)
+                                             rejectionFor)
+import           Provenance                 (FetchedAtHeaderName,
+                                             OriginHeaderName, Provenanced (..),
+                                             SourceHeaderName, WithProvenance,
+                                             fetchedAtText, isoInstant,
+                                             withProvenance)
+import           Servant.API                (ResponseHeader (..), getResponse,
+                                             lookupResponseHeader)
+import           Sync                       (joinFlight, newFlights)
+import           System.Directory           (createDirectory, doesFileExist,
+                                             getTemporaryDirectory,
+                                             removePathForcibly)
+import           System.FilePath            ((</>))
+import           System.IO                  (hGetContents)
+import           System.Process             (CreateProcess (..), StdStream (..),
+                                             createProcess, proc,
+                                             waitForProcess)
+import           System.Timeout             (timeout)
 import           Test.Hspec
-import           Test.Hspec.QuickCheck       (prop)
-import           Test.QuickCheck             (Gen, NonNegative (..), Positive (..),
-                                              Property, arbitrary, choose,
-                                              counterexample, elements, forAll,
-                                              listOf, sublistOf, vectorOf,
-                                              (.&&.), (===), (==>))
+import           Test.Hspec.QuickCheck      (prop)
+import           Test.QuickCheck            (Gen, NonNegative (..),
+                                             Positive (..), Property, arbitrary,
+                                             choose, counterexample, elements,
+                                             forAll, listOf, sublistOf,
+                                             vectorOf, (.&&.), (===), (==>))
 
 main :: IO ()
 main = hspec $ do
@@ -591,6 +574,7 @@ main = hspec $ do
             , lcNotice = ""
             , lcTelemetry = Nothing
             , lcCut = Nothing
+            , lcSession = Nothing
             }
 
     it "pasa tal cual lo que falta de la telemetría, si el microservicio lo manda" $
@@ -600,6 +584,9 @@ main = hspec $ do
     it "pasa tal cual dónde acaba el archivo cortado; sin saber cuántas tuvo, sin ellas" $
       map (lcCut . comparisonOf) [comparisonCut, comparisonCutUnknown, comparisonWithGap]
         `shouldBe` [Just (MkArchiveCut 56 (Just 71)), Just (MkArchiveCut 23 Nothing), Nothing]
+
+    it "pasa tal cual de qué sesión es, si el microservicio lo dice" $
+      map (lcSession . comparisonOf) [comparisonCut, comparisonCutUnknown] `shouldBe` [Just "2026-20-R", Nothing]
 
     it "decodifica un coche sin vuelta en vez de tumbar el objeto" $ do
       -- El caso medido en Monza (el 16) y Zandvoort (el 87 y el 3): el servicio
@@ -613,7 +600,7 @@ main = hspec $ do
       comparable (comparisonOf comparisonWithoutLaps) `shouldBe` False
 
   describe "LapComparison en JSON" $ do
-    let bare = MkLapComparison {lcEntries = [], lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+    let bare = MkLapComparison {lcEntries = [], lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
     it "sin lcTelemetry o con null se lee como Nothing, como lo grabado de antes" $ do
       eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0,\"lcNotice\":\"\"}" `shouldBe` Right bare
       eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0,\"lcNotice\":\"\",\"lcTelemetry\":null}"
@@ -628,6 +615,10 @@ main = hspec $ do
     it "dónde acaba el archivo cortado va y vuelve igual, sepa o no cuántas tuvo" $
       [ eitherDecode (encode c) | k <- [Just 71, Nothing], let c = bare {lcCut = Just (MkArchiveCut 56 k)} ]
         `shouldBe` [ Right (bare {lcCut = Just (MkArchiveCut 56 k)}) | k <- [Just 71, Nothing] ]
+
+    it "de qué sesión es va y vuelve igual" $ do
+      let c = bare {lcSession = Just "2026-22-Q"}
+      eitherDecode (encode c) `shouldBe` Right c
 
     it "sin lcNotice no se lee: lo de antes sigue siendo obligatorio" $
       (eitherDecodeStrict "{\"lcEntries\":[],\"lcSamples\":0}" :: Either String LapComparison)
@@ -653,23 +644,25 @@ main = hspec $ do
 
   describe "Comparison.resolveParams" $ do
     it "sin parámetros compara los dos coches del dummy, la referencia primero y sin trazas" $
-      Comparison.resolveParams Nothing Nothing Nothing `shouldBe` Right (("latest", "16,1", 0), "")
+      Comparison.resolveParams Nothing Nothing Nothing Nothing `shouldBe` Right (("latest", "16,1", "fastest", 0), "")
 
     it "respeta el parámetro presente y deja el ausente en su defecto" $ do
-      Comparison.resolveParams (Just "2026-13-Q") Nothing Nothing
-        `shouldBe` Right (("2026-13-Q", "16,1", 0), "")
-      Comparison.resolveParams Nothing (Just "44,63") (Just 100)
-        `shouldBe` Right (("latest", "44,63", 100), "")
+      Comparison.resolveParams (Just "2026-13-Q") Nothing Nothing Nothing
+        `shouldBe` Right (("2026-13-Q", "16,1", "fastest", 0), "")
+      Comparison.resolveParams Nothing (Just "44,63") (Just "last,fastest") (Just 100)
+        `shouldBe` Right (("latest", "44,63", "last,fastest", 100), "")
 
     it "ajusta las muestras en la clave y devuelve el aviso aparte" $
-      Comparison.resolveParams Nothing Nothing (Just 30)
-        `shouldBe` Right (("latest", "16,1", 60), "samples=30 fuera de 60–250 de 5 en 5: se usó 60")
+      Comparison.resolveParams Nothing Nothing Nothing (Just 30)
+        `shouldBe` Right (("latest", "16,1", "fastest", 60), "samples=30 fuera de 60–250 de 5 en 5: se usó 60")
 
     it "rechaza un parámetro escrito pero vacío con su motivo, aunque el otro sea bueno" $ do
-      Comparison.resolveParams (Just "") (Just "44,63") Nothing
+      Comparison.resolveParams (Just "") (Just "44,63") Nothing Nothing
         `shouldBe` Left (BadRequest "session está vacío: omítelo para usar la sesión por defecto")
-      Comparison.resolveParams Nothing (Just "") Nothing
+      Comparison.resolveParams Nothing (Just "") Nothing Nothing
         `shouldBe` Left (BadRequest "drivers está vacío: omítelo para comparar los coches por defecto")
+      Comparison.resolveParams Nothing Nothing (Just "") Nothing
+        `shouldBe` Left (BadRequest "laps está vacío: omítelo para comparar la más rápida de cada coche")
 
   describe "Sync.joinFlight" $ do
     -- La acción cuenta sus ejecuciones y espera a que se la suelte. La segunda llamada se
@@ -1117,7 +1110,7 @@ main = hspec $ do
       FastF1.fastf1Step valid tyreNow "2026-19-Q" Nothing cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) [2]), cache)
 
-    it "nunca sirve lo de otra clave: sin nada en la suya, quien llama pone el ejemplo" $
+    it "nunca sirve lo de otra clave: sin nada en la suya, nada" $
       FastF1.fastf1Step valid tyreNow "2026-18-R" Nothing cache `shouldBe` (Nothing, cache)
 
   -- La escalera de `/api/comparison` (2026-11-24): lo que contesta el servicio sin vuelta de
@@ -1141,7 +1134,7 @@ main = hspec $ do
       Comparison.comparisonStep tyreNow "2026-21-FP1" (Just noCars) cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) good), cache)
 
-    it "un fallo cae a lo guardado, y sin nada guardado, a nada (quien llama pone el ejemplo)" $ do
+    it "un fallo cae a lo guardado, y sin nada guardado, a nada (quien llama responde vacío)" $ do
       Comparison.comparisonStep tyreNow "2026-21-FP1" Nothing cache
         `shouldBe` (Just (Provenanced Cached (Just FastF1) (Just fetchInstant) good), cache)
       Comparison.comparisonStep tyreNow ("2026-21-FP1" :: T.Text) Nothing Map.empty
@@ -1530,7 +1523,7 @@ main = hspec $ do
         result <- LiveContext.getPastTiming env key
         readTVarIO (envSessionEnd env) `shouldReturn` chequered
         case result of
-          Served r -> liveEndedAgo (pvBody r) `shouldBe` Nothing
+          Served r  -> liveEndedAgo (pvBody r) `shouldBe` Nothing
           Refused _ -> expectationFailure "la sesión guardada debe servirse"
 
   describe "rememberSectors y withLapSectors" $ do
@@ -3951,32 +3944,20 @@ main = hspec $ do
       -- el que `formatCountdown` decide no devolver blanco.
       bandNote (Just 0) False `shouldBe` "Sesión de hace 0 s"
 
-  -- La coherencia entre los dos respaldos de FastF1. No es cosmética: los dos
-  -- widgets se miran a la vez, así que un coche que el de comparación pinta y el
-  -- selector no lista sería una contradicción visible con el servicio apagado.
-  describe "los dummies de Drivers y Comparison" $ do
-    it "la parrilla de respaldo contiene los coches que la comparación de respaldo pinta" $ do
-      let numbers = map deNumber Drivers.dummy
-      map ceCar (lcEntries Comparison.dummy) `shouldSatisfy` all (`elem` numbers)
+  describe "la comparación sin elegir y sin datos" $ do
+    it "la parrilla de respaldo contiene los coches que se comparan sin elegir" $
+      T.splitOn "," Comparison.defaultDrivers `shouldSatisfy` all (`elem` map deNumber Drivers.dummy)
 
-    it "y les da el mismo acrónimo que la parrilla, no uno distinto para el mismo coche" $ do
-      -- La mitad que faltaba, y la que se había desincronizado: el dummy de
-      -- comparación decía que el coche 1 era VER desde la Fase 1, y la primera
-      -- parrilla real (2026-08-06) mostró que es NOR. Contener el número no basta
-      -- si las dos áreas lo nombran distinto.
-      [codeOfCar (ceCar e) | e <- lcEntries Comparison.dummy]
-        `shouldBe` [Just (ceDriver e) | e <- lcEntries Comparison.dummy]
+    it "sin datos no lleva ningún coche ni trazas" $
+      (lcEntries Comparison.noComparison, lcSamples Comparison.noComparison) `shouldBe` ([], 0)
 
-    it "los coches de la comparación de respaldo son los del defecto, en su orden" $
-      T.intercalate "," (map ceCar (lcEntries Comparison.dummy)) `shouldBe` Comparison.defaultDrivers
-
-    it "los sectores de la comparación de respaldo suman sus tiempos de vuelta" $
-      -- Lo que el dummy anterior incumplía: NOR más rápido en la cabecera y «por
-      -- detrás» en la curva. Con la Δ calculada desde los sectores, la cabecera y la
-      -- curva solo cuadran si los sectores suman la vuelta.
-      let near a b = abs (a - b) < 1e-9
-       in [fmap (\(a, b, c) -> a + b + c) (ceSectors e) | e <- lcEntries Comparison.dummy]
-            `shouldSatisfy` and . zipWith near [89.512, 89.345] . map (fromMaybe 0)
+    it "con el servicio sin contestar y nada guardado, se sirve vacía, lo dice la procedencia y no se guarda" $
+      silentService $ \cfg -> do
+        env <- mkEnv cfg
+        served <- Comparison.getComparison env Nothing Nothing Nothing Nothing
+        served `shouldBe` Served (Provenanced Empty Nothing Nothing Comparison.noComparison)
+        kept <- readTVarIO (envComparisonCache env)
+        Map.null kept `shouldBe` True
 
   -- Lógica del __widget__, probada aquí porque `frontend` no tiene suite
   -- (2026-08-04). Es lo único que impide que un acrónimo
@@ -4004,7 +3985,7 @@ main = hspec $ do
     -- es decir, la comparación por defecto presentada como la que se pidió. El
     -- widget tiene que quedarse en el `Maybe` de fuera y no disparar nada.
     it "compone con comparisonPathFor, que es su único uso" $
-      fmap (\d -> comparisonPathFor Nothing (Just d) 0) (driversParam "44" "63")
+      fmap (\d -> comparisonPathFor Nothing (Just d) Nothing 0) (driversParam "44" "63")
         `shouldBe` Just "/api/comparison?drivers=44,63"
 
     it "una lista de 1 a 5 números, la referencia primero; otra cantidad o un acrónimo, nada" $ do
@@ -4023,10 +4004,14 @@ main = hspec $ do
        in forAll ((,) <$> raw <*> raw) $ \(a, b) ->
             driversListParam [a, b] === driversParam a b
 
+    it "las vueltas van tras los coches; sin ellas, no van" $
+      comparisonPathFor Nothing (Just "16,1") (Just "fastest,last") 0
+        `shouldBe` "/api/comparison?drivers=16,1&laps=fastest,last"
+
     it "las muestras van en el query solo si son positivas" $ do
-      comparisonPathFor Nothing (Just "16,1") 100 `shouldBe` "/api/comparison?drivers=16,1&samples=100"
-      comparisonPathFor Nothing Nothing 0 `shouldBe` "/api/comparison"
-      comparisonPathFor (Just "2026-13-Q") Nothing (-5) `shouldBe` "/api/comparison?session=2026-13-Q"
+      comparisonPathFor Nothing (Just "16,1") Nothing 100 `shouldBe` "/api/comparison?drivers=16,1&samples=100"
+      comparisonPathFor Nothing Nothing Nothing 0 `shouldBe` "/api/comparison"
+      comparisonPathFor (Just "2026-13-Q") Nothing Nothing (-5) `shouldBe` "/api/comparison?session=2026-13-Q"
 
   -- El escalado del gráfico vive en `common` y no en `Widgets.Comparison`
   -- justamente para llegar hasta aquí: el paquete `frontend` no tiene suite
@@ -4229,20 +4214,20 @@ main = hspec $ do
   describe "Common.Comparison: el par" $ do
     let near a b = abs (a - b) < 1e-9
         nearAll xs ys = length xs == length ys && and (zipWith near xs ys)
-        (lec, nor) = case lcEntries Comparison.dummy of
+        (lec, nor) = case lcEntries lecAgainstNor of
           [a, b] -> (a, b)
-          _      -> error "el dummy de la comparación ya no son dos coches"
-        pair es = Comparison.dummy { lcEntries = es }
+          _      -> error "la comparación de prueba ya no son dos coches"
+        pair es = lecAgainstNor { lcEntries = es }
         noLap e = e { ceLap = "", ceSectors = Nothing }
         roles b c = fmap (\p -> (ceDriver (pairBase p), ceDriver (pairOther p))) (pairWith b c)
         delta b c = maybe [] pairDelta (pairWith b c)
     it "contra la referencia: la base es la referencia y la Δ, la del otro" $ do
-      roles AgainstReference Comparison.dummy `shouldBe` Just ("LEC", "NOR")
-      delta AgainstReference Comparison.dummy `shouldSatisfy` nearAll [0.0, 0.048, -0.081, -0.167]
+      roles AgainstReference lecAgainstNor `shouldBe` Just ("LEC", "NOR")
+      delta AgainstReference lecAgainstNor `shouldSatisfy` nearAll [0.0, 0.048, -0.081, -0.167]
 
     it "contra el más rápido: si es el otro, pasa a ser la base y se pinta la referencia" $ do
-      roles AgainstFastest Comparison.dummy `shouldBe` Just ("NOR", "LEC")
-      delta AgainstFastest Comparison.dummy `shouldSatisfy` nearAll [0.0, -0.048, 0.081, 0.167]
+      roles AgainstFastest lecAgainstNor `shouldBe` Just ("NOR", "LEC")
+      delta AgainstFastest lecAgainstNor `shouldSatisfy` nearAll [0.0, -0.048, 0.081, 0.167]
 
     it "contra el más rápido, si lo es la referencia, igual que contra la referencia" $
       map (\b -> roles b (pair [nor, lec])) baselinesInOrder `shouldBe` replicate 2 (Just ("NOR", "LEC"))
@@ -4268,7 +4253,7 @@ main = hspec $ do
       lay AgainstReference (Just "VER") five `shouldBe` [("NOR", Faint), ("PIA", Faint), ("LEC", Behind), ("VER", Front)]
       lay AgainstReference (Just "LEC") five `shouldBe` [("PIA", Faint), ("VER", Faint), ("LEC", Behind), ("NOR", Front)]
       lay AgainstFastest Nothing five `shouldBe` [("NOR", Faint), ("PIA", Faint), ("VER", Behind), ("LEC", Front)]
-      lay AgainstReference Nothing Comparison.dummy `shouldBe` [("LEC", Behind), ("NOR", Front)]
+      lay AgainstReference Nothing lecAgainstNor `shouldBe` [("LEC", Behind), ("NOR", Front)]
       lay AgainstReference Nothing (pair [lec]) `shouldBe` [("LEC", Behind)]
       curvesOf AgainstReference Nothing (pair []) `shouldBe` []
       map cvDelta (filter ((== Front) . cvLayer) (curvesOf AgainstReference (Just "VER") five))
@@ -4288,29 +4273,29 @@ main = hspec $ do
       sequence_
         [ frontSeries b Nothing c `shouldBe` delta b c
         | b <- baselinesInOrder
-        , c <- [Comparison.dummy, pair [nor, lec], pair [noLap lec, nor], pair [lec, noLap nor]] ]
+        , c <- [lecAgainstNor, pair [nor, lec], pair [noLap lec, nor], pair [lec, noLap nor]] ]
 
     it "las vueltas de otras sesiones: detrás y tenues; al frente si se pulsan, y la de la sesión que se ve pasa a tenue" $ do
       let p3  = SessionKey 2026 21 Practice3
           lap = lec { ceSectors = Just (29.0, 31.0, 29.5) }
-          lay f = map (\cv -> (curveKey cv, cvLayer cv)) (curvesWith AgainstReference f Comparison.dummy [(p3, lap)])
+          lay f = map (\cv -> (curveKey cv, cvLayer cv)) (curvesWith AgainstReference f lecAgainstNor [(p3, lap)])
       lay Nothing `shouldBe` [("LEC · 2026-21-FP3", Faint), ("LEC", Behind), ("NOR", Front)]
       lay (Just "LEC · 2026-21-FP3") `shouldBe` [("NOR", Faint), ("LEC", Behind), ("LEC · 2026-21-FP3", Front)]
-      curvesWith AgainstReference Nothing Comparison.dummy [] `shouldBe` curvesOf AgainstReference Nothing Comparison.dummy
-      map cvDelta (filter ((== Just p3) . cvFrom) (curvesWith AgainstReference Nothing Comparison.dummy [(p3, lap)]))
-        `shouldBe` [lapAgainst AgainstReference Comparison.dummy lap]
+      curvesWith AgainstReference Nothing lecAgainstNor [] `shouldBe` curvesOf AgainstReference Nothing lecAgainstNor
+      map cvDelta (filter ((== Just p3) . cvFrom) (curvesWith AgainstReference Nothing lecAgainstNor [(p3, lap)]))
+        `shouldBe` [lapAgainst AgainstReference lecAgainstNor lap]
 
     it "el eje: con todas, salvo que otra sesión lo multiplique por más de axisBlowUp; sin la que se ve, con todas" $ do
       let p3  = SessionKey 2026 21 Practice3
           far = lec { ceSectors = Just (40.0, 45.0, 40.0) }
-          cvs = curvesWith AgainstReference Nothing Comparison.dummy [(p3, far)]
+          cvs = curvesWith AgainstReference Nothing lecAgainstNor [(p3, far)]
           own = [cv | cv <- cvs, cvFrom cv == Nothing]
       axisValues cvs `shouldBe` concatMap cvDelta own
       axisValues cvs `shouldSatisfy` (\vs -> maximum vs < maximum (concatMap cvDelta cvs))
       axisValues [cv | cv <- cvs, cvFrom cv == Just p3] `shouldBe` concatMap cvDelta [cv | cv <- cvs, cvFrom cv == Just p3]
       axisValues [] `shouldBe` []
       let near  = lec { ceSectors = fmap (\(a, b, c') -> (a + 0.05, b + 0.05, c' + 0.05)) (ceSectors lec) }
-          cvs'  = curvesWith AgainstReference Nothing Comparison.dummy [(p3, near)]
+          cvs'  = curvesWith AgainstReference Nothing lecAgainstNor [(p3, near)]
       axisValues cvs' `shouldBe` concatMap cvDelta cvs'
 
     it "el tiempo, o «sin vuelta» si le faltan los sectores aunque traiga texto" $ do
@@ -4322,7 +4307,7 @@ main = hspec $ do
         `shouldBe` Just "LEC no tiene vuelta en esta sesión: elige otra referencia."
       missingReference AgainstFastest (pair [noLap lec, nor]) `shouldBe` Nothing
       missingReference AgainstReference (pair [lec, noLap nor]) `shouldBe` Nothing
-      missingReference AgainstReference Comparison.dummy `shouldBe` Nothing
+      missingReference AgainstReference lecAgainstNor `shouldBe` Nothing
       missingReference AgainstReference (pair []) `shouldBe` Nothing
       missingReference AgainstFastest (pair []) `shouldBe` Nothing
 
@@ -4342,8 +4327,33 @@ main = hspec $ do
     it "el aviso de un coche por su número, solo si aparece sin vuelta" $ do
       noLapFor "1" (pair [lec, noLap nor]) `shouldBe` Just "NOR no tiene vuelta en esta sesión"
       noLapFor "16" (pair [noLap lec, nor]) `shouldBe` Just "LEC no tiene vuelta en esta sesión"
-      noLapFor "1" Comparison.dummy `shouldBe` Nothing
+      noLapFor "1" lecAgainstNor `shouldBe` Nothing
       noLapFor "44" (pair [lec, noLap nor]) `shouldBe` Nothing
+
+    it "sin vuelta en la parte que se pidió, con FastF1 dice lo mismo que en directo" $ do
+      let noPart n e = (noLap e) { cePart = Just n }
+          row        = emptyLiveRow {ltCar = "16", ltDriver = "LEC", ltPartBests = ["1:35.000", ""], ltPartBestSectors = [[], []]}
+          session    = (stateOf SessionStarted) {siName = "Qualifying", siPart = Just 2}
+          asLive     = liveComparison (Just session) [row] [("16", PartLap 2)]
+      map leEntry asLive `shouldBe` [noPart "Q2" lec]
+      map leShown asLive `shouldBe` [lapShown (noPart "Q2" lec)]
+      lapShown (noPart "Q2" lec) `shouldBe` "sin vuelta en Q2"
+      noLapFor "16" (pair [noPart "Q2" lec, nor]) `shouldBe` liveNoLapFor "16" asLive
+      missingReference AgainstReference (pair [noPart "Q2" lec, nor])
+        `shouldBe` liveMissingReference AgainstReference (Following (Just session) [row]) asLive
+      missingReference AgainstFastest (pair [noPart "Q2" lec, nor]) `shouldBe` Nothing
+
+    it "con la vuelta de la parte sin un sector llega sin parte y se lee «sin vuelta» a secas" $ do
+      lapShown (noLap lec) `shouldBe` "sin vuelta"
+      noLapFor "16" (pair [noLap lec, nor]) `shouldBe` Just "LEC no tiene vuelta en esta sesión"
+
+    it "ninguno con vuelta en la parte: no se dice que no la tengan en la sesión" $ do
+      let noPart e = (noLap e) { cePart = Just "Q3" }
+          both     = pair [noPart lec, noPart nor]
+      noneHasLap both `shouldBe` False
+      missingReference AgainstReference both `shouldBe` Just "LEC: sin vuelta en Q3. Elige otra referencia."
+      missingReference AgainstFastest both
+        `shouldBe` Just "LEC: sin vuelta en Q3 · NOR: sin vuelta en Q3. Elige otro piloto."
 
     it "el desplegable «Δ contra»: sus dos bases, en orden, y sus claves de ida y vuelta" $ do
       map baselineLabel baselinesInOrder `shouldBe` ["Referencia", "Más rápido"]
@@ -4365,8 +4375,8 @@ main = hspec $ do
       axisFromKey "otro" `shouldBe` Nothing
 
     it "qué resta la Δ: el otro menos la base, según la base elegida" $ do
-      fmap deltaFormula (pairWith AgainstReference Comparison.dummy) `shouldBe` Just "NOR − LEC"
-      fmap deltaFormula (pairWith AgainstFastest Comparison.dummy) `shouldBe` Just "LEC − NOR"
+      fmap deltaFormula (pairWith AgainstReference lecAgainstNor) `shouldBe` Just "NOR − LEC"
+      fmap deltaFormula (pairWith AgainstFastest lecAgainstNor) `shouldBe` Just "LEC − NOR"
 
     it "la base por posición: el más rápido de los que tienen vuelta" $ do
       baseIndex AgainstFastest [Nothing, ceSectors nor, ceSectors lec] `shouldBe` Just 1
@@ -4501,12 +4511,67 @@ main = hspec $ do
     it "los avisos en directo dicen el texto de la vuelta" $ do
       let lec = (entry "16" "LEC" "1:33.100" Nothing) {leShown = "1:33.100 · sin sectores"}
           nor = (entry "1" "NOR" "1:32.900" (Just (28.3, 39.2, 25.4))) {leShown = "1:32.900"}
-      liveMissingReference AgainstReference [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores. Elige otra referencia."
-      liveMissingReference AgainstFastest [lec, nor] `shouldBe` Nothing
-      liveMissingReference AgainstReference [nor, lec] `shouldBe` Nothing
+          both = Following Nothing [emptyLiveRow {ltCar = "16", ltBestLap = "1:33.100"}, emptyLiveRow {ltCar = "1", ltBestLap = "1:32.900"}]
+      liveMissingReference AgainstReference both [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores. Elige otra referencia."
+      liveMissingReference AgainstFastest both [lec, nor] `shouldBe` Nothing
+      liveMissingReference AgainstReference both [nor, lec] `shouldBe` Nothing
       liveNoLapFor "16" [lec, nor] `shouldBe` Just "LEC: 1:33.100 · sin sectores"
       liveNoLapFor "1" [lec, nor] `shouldBe` Nothing
       endedNotice `shouldBe` "Sesión acabada: lo último del directo"
+
+    describe "en directo, el aviso de los elegidos sin vuelta en la sesión" $ do
+      let row n d    = emptyLiveRow {ltCar = n, ltDriver = d}
+          full r     = r {ltBestLap = "1:32.500", ltBestSectors = ["28.100", "39.200", "25.200"]}
+          lec        = row "16" "LEC"
+          nor        = row "1" "NOR"
+          ver        = row "3" "VER"
+          quali      = (stateOf SessionStarted) {siName = "Qualifying", siPart = Just 2}
+          on k c rs b = liveMissingReference b (k (Just quali) rs) (liveComparison (Just quali) rs [("16", c), ("1", c)])
+          with        = on Following
+          notice rs   = map (with FastestLap rs) baselinesInOrder
+          nobody     = Just "Aún nadie ha cerrado una vuelta: la gráfica sale con la primera."
+          chosenOnly = Just "Ninguno de los elegidos ha cerrado una vuelta todavía."
+
+      it "nadie la tiene: el de «nadie», con las dos bases" $ do
+        notice [lec, nor, ver] `shouldBe` [nobody, nobody]
+        notice [r {ltBestLap = "-", ltLastLap = "-", ltPartBests = ["-", ""]} | r <- [lec, nor, ver]] `shouldBe` [nobody, nobody]
+
+      it "la tiene otro y los elegidos no: el de «elegidos», con las dos bases" $ do
+        notice [lec, nor, full ver] `shouldBe` [chosenOnly, chosenOnly]
+        notice [full ver] `shouldBe` [chosenOnly, chosenOnly]
+
+      it "la tiene uno de los dos: la regla de la referencia" $ do
+        notice [lec, full nor, ver] `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        notice [full lec, nor, ver] `shouldBe` [Nothing, Nothing]
+
+      it "con tiempo y sin sectores cuenta como vuelta" $
+        notice [lec {ltBestLap = "1:33.100"}, nor, full ver]
+          `shouldBe` [Just "LEC: 1:33.100 · sin sectores. Elige otra referencia.", Nothing]
+
+      it "sin vuelta en la parte y con ella en otra: la regla de la referencia; sin ninguna, el aviso" $ do
+        let inQ1 r = r {ltPartBests = ["1:33.000", ""], ltPartBestSectors = [["28.300", "39.400", "25.300"], []]}
+            part   = \rs -> map (with (PartLap 2) rs) baselinesInOrder
+        part [inQ1 lec, inQ1 nor, full ver] `shouldBe` [Just "LEC: sin vuelta en Q2. Elige otra referencia.", Nothing]
+        part [lec, nor, full ver] `shouldBe` [chosenOnly, chosenOnly]
+
+      it "con la última elegida, cuenta también la mejor, y al revés" $ do
+        map (with LastLap [full lec, nor, full ver]) baselinesInOrder
+          `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        notice [lec {ltLastLap = "1:33.100"}, nor, full ver]
+          `shouldBe` [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+
+      it "con la sesión congelada, sin acabar, el aviso sale igual" $
+        map (on Frozen FastestLap [lec, nor, full ver]) baselinesInOrder `shouldBe` [chosenOnly, chosenOnly]
+
+      it "con la sesión acabada, solo la regla de la referencia, con las dos bases" $ do
+        let ended rs = map (on Ended FastestLap rs) baselinesInOrder
+            oldRule  = [Just "LEC: sin vuelta. Elige otra referencia.", Nothing]
+        ended [lec, nor, ver] `shouldBe` oldRule
+        ended [lec, nor, full ver] `shouldBe` oldRule
+
+      it "sin elegidos, ningún aviso" $
+        [liveMissingReference b (Following Nothing rs) [] | b <- baselinesInOrder, rs <- [[], [lec, nor], [lec, full ver]]]
+          `shouldBe` replicate 6 Nothing
 
     it "los elegidos en una parrilla nueva: el que está se queda; el que no, el primero libre, y si no hay, sale" $ do
       keepCars ["1", "3", "16", "38"] ["16", "1"] `shouldBe` ["16", "1"]
@@ -4580,7 +4645,7 @@ main = hspec $ do
 
     it "la vuelta de otra sesión, contra la base de la que se ve" $ do
       let e d s = MkComparisonEntry d d "" Nothing (Just s) Nothing []
-          c = Comparison.dummy {lcEntries = [e "LEC" (27.203, 32.235, 35.602), e "NOR" (26.783, 31.744, 35.717)]}
+          c = lecAgainstNor {lcEntries = [e "LEC" (27.203, 32.235, 35.602), e "NOR" (26.783, 31.744, 35.717)]}
           p3 = e "LEC" (27.193, 32.492, 35.506)
           near xs ys = length xs == length ys && and (zipWith (\a b -> abs (a - b) < 1e-9) xs ys)
       lapAgainst AgainstReference c p3 `shouldSatisfy` near [0, -0.010, 0.247, 0.151]
@@ -4612,6 +4677,7 @@ main = hspec $ do
     let race   = stateOf SessionStarted
         quali  = race {siName = "Qualifying", siPart = Just 2}
         sprint = quali {siName = "Sprint Qualifying"}
+        archived code = Just (SessionKey 2026 21 code)
     it "cada vuelta se guarda con su clave y se lee de vuelta; lo que no es una vuelta, no" $ do
       map lapChoiceKey [FastestLap, LastLap, PartLap 2] `shouldBe` ["fastest", "last", "part-2"]
       map (lapChoiceFromKey . lapChoiceKey) [FastestLap, LastLap, PartLap 1, PartLap 3]
@@ -4631,23 +4697,38 @@ main = hspec $ do
       lapFor offered LastLap (Just (PartLap 3)) `shouldBe` LastLap
       lapFor (lapChoicesOffered (Just race)) (PartLap 2) Nothing `shouldBe` FastestLap
 
-    it "los botones: con FastF1, «más rápida» y «última» apagada; en directo, los que se ofrecen" $ do
-      lapButtons Nothing `shouldBe` [(FastestLap, "más rápida", True), (LastLap, "última", False)]
-      lapButtons (Just (Just quali))
-        `shouldBe` [(FastestLap, "más rápida", True), (LastLap, "última", True), (PartLap 1, "Q1", True), (PartLap 2, "Q2", True)]
+    it "los botones: con FastF1, «más rápida» y «última», con su tooltip; en directo, los que se ofrecen" $ do
+      lapButtons Nothing Nothing
+        `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Just "la última vuelta lanzada")]
+      lapButtons (archived Race) Nothing `shouldBe` lapButtons Nothing Nothing
+      [l | (_, l, _) <- lapButtons (archived Qualifying) Nothing] `shouldBe` ["más rápida", "última", "Q1", "Q2", "Q3"]
+      [l | (_, l, _) <- lapButtons (archived SprintQualifying) Nothing] `shouldBe` ["más rápida", "última", "SQ1", "SQ2", "SQ3"]
+      lapButtons (archived Race) (Just (Just quali))
+        `shouldBe` [(FastestLap, "más rápida", Nothing), (LastLap, "última", Nothing), (PartLap 1, "Q1", Nothing), (PartLap 2, "Q2", Nothing)]
 
-    it "los cortos: con FastF1, apagados en «rápida»; en directo, la regla y la excepción que difiere" $ do
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks Nothing LastLap [Just LastLap, Nothing])
-        `shouldBe` replicate maxCars (FastestLap, False, False)
-      map (\p -> (lpValue p, lpDiffers p, lpEnabled p)) (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap])
-        `shouldBe` [(LastLap, False, True), (FastestLap, True, True)]
-      map (\p -> (lpValue p, lpDiffers p)) (lapPicks (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
+    it "la regla marcada: la que se recuerda si se ofrece; si no, la más rápida" $ do
+      map (markedRule Nothing Nothing) [FastestLap, LastLap, PartLap 2] `shouldBe` [FastestLap, LastLap, FastestLap]
+      map (markedRule (archived Qualifying) Nothing) [LastLap, PartLap 3, PartLap 4] `shouldBe` [LastLap, PartLap 3, FastestLap]
+      map (markedRule Nothing (Just (Just race))) [LastLap, PartLap 2] `shouldBe` [LastLap, FastestLap]
+      markedRule Nothing (Just (Just quali)) (PartLap 2) `shouldBe` PartLap 2
+
+    it "los cortos: la regla y la excepción que difiere, con FastF1 y en directo; con FastF1, las partes solo en una clasificación" $ do
+      let values = map (\p -> (lpValue p, lpDiffers p))
+      values (lapPicks Nothing Nothing LastLap [Just FastestLap, Nothing]) `shouldBe` [(FastestLap, True), (LastLap, False)]
+      values (lapPicks Nothing Nothing (PartLap 2) [Nothing, Just LastLap]) `shouldBe` [(FastestLap, False), (LastLap, True)]
+      map lpOptions (lapPicks Nothing Nothing FastestLap [Nothing]) `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última")]]
+      values (lapPicks (archived Qualifying) Nothing LastLap [Just (PartLap 2)]) `shouldBe` [(PartLap 2, True)]
+      map (map snd . lpOptions) (lapPicks (archived SprintQualifying) Nothing FastestLap [Nothing])
+        `shouldBe` [["rápida", "última", "SQ1", "SQ2", "SQ3"]]
+      values (lapPicks Nothing (Just (Just race)) LastLap [Nothing, Just FastestLap])
+        `shouldBe` [(LastLap, False), (FastestLap, True)]
+      map (\p -> (lpValue p, lpDiffers p)) (lapPicks Nothing (Just (Just race)) (PartLap 2) [Nothing, Just LastLap])
         `shouldBe` [(FastestLap, False), (LastLap, True)]
-      map lpOptions (take 1 (lapPicks (Just (Just quali)) FastestLap [Nothing, Nothing]))
+      map lpOptions (take 1 (lapPicks Nothing (Just (Just quali)) FastestLap [Nothing, Nothing]))
         `shouldBe` [[(FastestLap, "rápida"), (LastLap, "última"), (PartLap 1, "Q1"), (PartLap 2, "Q2")]]
-      map lpDiffers (lapPicks (Just (Just race)) LastLap [Nothing, Just FastestLap, Nothing])
+      map lpDiffers (lapPicks Nothing (Just (Just race)) LastLap [Nothing, Just FastestLap, Nothing])
         `shouldBe` [False, True, False]
-      lapPicks (Just (Just race)) LastLap [] `shouldBe` []
+      lapPicks Nothing (Just (Just race)) LastLap [] `shouldBe` []
 
   -- Las trazas del tipo 3 sobre dos vueltas de juguete: la referencia, 100 s y 4000 m
   -- con S1 y S2 a los 1200 y 2800 m; el otro, 110 s y 4200 m, a los 1300 y 2900 m.
@@ -5820,7 +5901,7 @@ main = hspec $ do
     -- donde iba un 35.
     it "son los medidos, como (ancho, alto)" $
       map (\t -> (minWidthFor t, minHeightFor t)) allTypes
-        `shouldBe` [ (30, 20), (25, 50), (25, 20)
+        `shouldBe` [ (30, 20), (25, 50), (25, 50), (25, 20)
                    , (20, 20), (20, 20), (25, 25), (20, 60), (20, 20), (25, 20) ]
 
     it "caen todos en celda del imán" $
@@ -6360,6 +6441,24 @@ main = hspec $ do
           shown = seen (raceSides, filter ((/= WidgetId "constructor-stats") . widgetId) raceOverviewCards <> [tyres])
       restoreLayout raceOverviewCards (Just (saveLayout shown)) `shouldBe` FromSaved shown
 
+    it "ida y vuelta con una Telemetría comparativa añadida: su tipo y lo de su tabla de mando, sin el tipo de gráfica" $ do
+      let traces = rectNamed "widget-1" TelemetryComparison (60, 0, 60, 120)
+          cards  = filter ((`elem` map WidgetId ["live-timing", "driver-stats"]) . widgetId) raceOverviewCards
+                     <> [traces]
+          ctl    = Map.singleton (WidgetId "widget-1") defaultControl { ccSide = SideRight, ccCharts = [Brake] }
+          shown  = seen (ctl, cards)
+          text'  = saveLayout shown
+      text' `shouldSatisfy` T.isInfixOf "\"savedType\":\"TelemetryComparison\""
+      text' `shouldSatisfy` (not . T.isInfixOf "\"telemetry\"")
+      restoreLayout raceOverviewCards (Just text') `shouldBe` FromSaved shown
+
+    it "con tipos guardados, una Telemetría comparativa añadida lleva el control de fábrica" $ do
+      let traces = rectNamed "widget-1" TelemetryComparison (60, 0, 60, 120)
+          added  = filter ((`elem` map WidgetId ["live-timing", "driver-stats"]) . widgetId) raceOverviewCards
+                     <> [traces]
+      restoreLayout raceOverviewCards (Just (saveWith Map.empty added))
+        `shouldBe` back added (Map.singleton (WidgetId "widget-1") defaultControl)
+
     -- «Carrera» guardado sin tipos tiene las tres tarjetas de antes de la Radio.
     let withoutRadio = filter ((/= WidgetId "radio") . widgetId) raceCards
         controlAt60 = map (\w -> if widgetId w == WidgetId "race-control" then place w (60, 0, 60, 40) else w)
@@ -6596,16 +6695,16 @@ main = hspec $ do
       map touchesTopRight [rect LiveTiming (0, 0, 60, 90), rect ConstructorStats (60, 90, 60, 30)]
         `shouldBe` [False, False]
 
-    it "el catálogo ofrece los ocho tipos, sin Custom" $ do
-      length catalog `shouldBe` 8
+    it "el catálogo ofrece los nueve tipos, sin Custom, y Telemetría comparativa tras Lap Comparison" $ do
+      length catalog `shouldBe` 9
       Custom `shouldNotSatisfy` (`elem` catalog)
       map widgetTypeLabel catalog
-        `shouldBe` [ "Live Timing", "Lap Comparison", "Pilotos", "Constructores"
+        `shouldBe` [ "Live Timing", "Lap Comparison", "Telemetría comparativa", "Pilotos", "Constructores"
                    , "Tyre Strategy", "Control de carrera", "Tiempo", "Radio" ]
 
     it "los cuatro layouts de fábrica llenan el lienzo: no hay hueco para ningún tipo" $
       [firstHole (widgets Fixed.raceOverview) t | t <- catalog]
-        `shouldBe` replicate 8 Nothing
+        `shouldBe` replicate 9 Nothing
 
     it "firstHole: lienzo vacío, el origen" $
       firstHole [] TyreStrategy `shouldBe` Just (0, 0)
@@ -6622,7 +6721,7 @@ main = hspec $ do
       [ freshWidgetId t (widgets l) `elem` map widgetId (widgets l)
       | l <- [Fixed.raceOverview, Fixed.qualy, Fixed.strategy, Fixed.race]
       , t <- catalog ]
-        `shouldBe` replicate 32 False
+        `shouldBe` replicate 36 False
 
   describe "Common.OwnLayouts" $ do
     let ids = map (\(LayoutId i) -> i)
@@ -6713,11 +6812,11 @@ main = hspec $ do
       -- entre las dos porque un dato que nadie quiso repetir es peor que uno recién
       -- traído y mejor que uno servido porque no hubo otra.
       map originLabel [minBound .. maxBound]
-        `shouldBe` ["fresh", "recent", "cached", "sample"]
+        `shouldBe` ["fresh", "recent", "cached", "sample", "empty"]
 
     it "lee el valor tal cual lo emite el backend" $
-      map originFrom ["fresh", "recent", "cached", "sample"]
-        `shouldBe` [Just Fresh, Just Recent, Just Cached, Just Sample]
+      map originFrom ["fresh", "recent", "cached", "sample", "empty"]
+        `shouldBe` [Just Fresh, Just Recent, Just Cached, Just Sample, Just Empty]
 
     it "tolera espacios y mayúsculas de por medio" $
       map originFrom ["  CACHED ", "Sample", "FrEsH", " ReCeNt"]
@@ -6763,7 +6862,7 @@ main = hspec $ do
                    ]
 
     prop "originFrom es inversa de originLabel para todas" originRoundTrips
-    prop "solo Fresh calla; los otros tres avisan siempre" onlyFreshIsSilent
+    prop "solo Fresh calla; los demás avisan siempre" onlyFreshIsSilent
 
   -- El segundo eje del módulo, y va aparte porque es una pregunta distinta: el
   -- peldaño dice qué sirvió el dato y la fuente de dónde salió. Las dos fuentes son
@@ -6826,8 +6925,8 @@ main = hspec $ do
         `shouldBe` (Header "cached", Header "2026-09-11T14:03:22Z", Header "fastf1")
 
     it "lo que sale de FastF1 dice que es de FastF1; el ejemplo no lleva fuente" $
-      ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing Comparison.dummy))
-      , headersOf (withProvenance (Provenanced Sample Nothing Nothing Comparison.dummy))
+      ( headersOf (withProvenance (Provenanced Fresh (Just FastF1) Nothing lecAgainstNor))
+      , headersOf (withProvenance (Provenanced Sample Nothing Nothing lecAgainstNor))
       )
         `shouldBe` ( (Header "fresh", MissingHeader, Header "fastf1")
                    , (Header "sample", MissingHeader, MissingHeader) )
@@ -9288,13 +9387,13 @@ main = hspec $ do
         expired = F1TVExpired "2026-11-07T23:06:58Z"
         at      = Just "2026-11-07T20:15:00Z"
     it "si la cuenta no vale, su estado y lo que se enseña, con el comando" $
-      [ accountNotice 360 False (Just expired) (Just Sample) Nothing
+      [ accountNotice 360 False (Just expired) (Just Empty) Nothing
       , accountNotice 360 False (Just F1TVMissing) (Just Cached) at
       , accountNotice 360 False (Just F1TVMissing) (Just Cached) Nothing
       , accountNotice 360 False (Just F1TVUnreadable) (Just Fresh) Nothing
       , accountNotice 360 False (Just expired) Nothing Nothing
       ]
-        `shouldBe` [ Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06: las sesiones acabadas salen de ejemplo." True)
+        `shouldBe` [ Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06." True)
                    , Just (Notice "No hay cuenta de F1TV: es lo guardado de las 14:15." True)
                    , Just (Notice "No hay cuenta de F1TV: es lo guardado." True)
                    , Just (Notice "No se entiende el fichero de la cuenta de F1TV." True)
@@ -9372,7 +9471,7 @@ main = hspec $ do
       , cardNotice 360 True (Just valid) (Just Fresh) Nothing (gap 0.0421)
       ]
         `shouldBe` [ Just (Notice "Dato guardado: la fuente no responde ahora mismo (14:15). Telemetría incompleta: cubre el 4 % de las vueltas. Se vuelve a pedir a las 18:40." False)
-                   , Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06: las sesiones acabadas salen de ejemplo." True)
+                   , Just (Notice "La cuenta de F1TV caducó el sáb 7 a las 17:06." True)
                    , Nothing
                    ]
 
@@ -10415,7 +10514,7 @@ rect = rectNamed "w"
 -- Escrita a mano: un tipo nuevo hay que añadirlo aquí, y nada avisa si falta.
 allTypes :: [WidgetType]
 allTypes =
-  [ LiveTiming, LapComparison, HistoricalStats
+  [ LiveTiming, LapComparison, TelemetryComparison, HistoricalStats
   , ConstructorStats, TyreStrategy, RaceControlLog, TrackWeather, TeamRadioLog, Custom ]
 
 -- | Un tipo cualquiera, para los casos que valen sea cual sea el widget.
@@ -10654,14 +10753,15 @@ decodeResults :: ByteString -> [Of1Result]
 decodeResults raw =
   either (error . ("fixture no decodificable: " <>)) id (eitherDecodeStrict raw)
 
--- | El acrónimo que la parrilla de respaldo le da a un número de coche, o
--- 'Nothing' si ese coche no está en ella. Une los dos dummies de FastF1 sin que
--- ninguno de los dos módulos tenga que conocer al otro.
-codeOfCar :: T.Text -> Maybe T.Text
-codeOfCar number =
-  case filter ((== number) . deNumber) Drivers.dummy of
-    (entry : _) -> Just (deCode entry)
-    []          -> Nothing
+-- | LEC contra NOR, con sectores que suman sus tiempos de vuelta y sin trazas.
+lecAgainstNor :: LapComparison
+lecAgainstNor =
+  Comparison.noComparison
+    { lcEntries =
+        [ MkComparisonEntry "16" "LEC" "1:29.512" Nothing (Just (29.0, 31.0, 29.512)) Nothing []
+        , MkComparisonEntry "1" "NOR" "1:29.345" Nothing (Just (29.048, 30.871, 29.426)) Nothing []
+        ]
+    }
 
 decodeDrivers :: ByteString -> [RawDriver]
 decodeDrivers raw =
@@ -10801,7 +10901,7 @@ comparisonWithGap =
 -- | México 2026 (@2026-19-R@), con el archivo de F1 cortado: el microservicio añade
 -- @lcCut@ con la vuelta en que acaba y las de su resultado (medido en la sesión 160).
 comparisonCut :: ByteString
-comparisonCut = "{\"lcSamples\":0,\"lcEntries\":[],\"lcCut\":{\"lastLap\":56,\"laps\":71}}"
+comparisonCut = "{\"lcSession\":\"2026-20-R\",\"lcSamples\":0,\"lcEntries\":[],\"lcCut\":{\"lastLap\":56,\"laps\":71}}"
 
 -- | Cortada sin saber cuántas tuvo: @laps@ nulo.
 comparisonCutUnknown :: ByteString

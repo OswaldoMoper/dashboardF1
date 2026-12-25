@@ -166,6 +166,15 @@ def test_cortada_lleva_donde_acaba_con_trazas_o_sin_ellas(respuesta, samples):
     assert respuesta(samples, False, {"lastLap": 56, "laps": 71})["lcCut"] == {"lastLap": 56, "laps": 71}
 
 
+def test_dice_de_que_sesion_es(respuesta):
+    assert respuesta(0, False)["lcSession"] == "2026-20-R"
+
+
+def test_con_latest_la_sesion_es_la_carrera_cargada(main):
+    sesion = SimpleNamespace(event=fastf1.events.Event({"RoundNumber": 22}, year=2026))
+    assert main._session_name("latest", sesion) == "2026-22-R"
+
+
 def test_entera_no_lleva_corte(respuesta):
     assert "lcCut" not in respuesta(0, False)
 

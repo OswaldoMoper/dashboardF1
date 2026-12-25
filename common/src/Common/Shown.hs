@@ -289,7 +289,7 @@ indicatorFrom running finalised p = Indicator
 -- (2026-08-27, donde lo normal no lleva marca): aquí los estados son todos
 -- igual de dignos de señalar, y el modificador ausente sería uno más sin color.
 --
--- __Los modificadores son siete y las procedencias cuatro__, porque no hay
+-- __Los modificadores son siete y las procedencias cinco__, porque no hay
 -- biyección: 'Common.Origin.Fresh' y 'Common.Origin.Recent' se separan según si el
 -- último refresco volvió, y los dos que no volvieron caen en el mismo — un dato que
 -- no se ha podido recargar se lee igual venga de donde venga.
@@ -314,6 +314,7 @@ indicatorClass i = "widget__badge widget__badge--" <> modifier
         (Just Recent, True)  -> "stalled"
         (Just Cached, _)     -> "saved"
         (Just Sample, _)     -> "sample"
+        (Just Empty, _)      -> "unknown"
         (Nothing,     _)     -> "unknown"
 
     withSession m

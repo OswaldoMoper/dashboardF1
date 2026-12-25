@@ -159,15 +159,14 @@ data Env = Env
     -- ^ Última temporada buena de @/api/season@, cuándo llegó y si sus nombres son los de
     -- FastF1 (si no, los de Jolpica): se sirve sin volver a Jolpica mientras es reciente
     -- ('Handler.Season.Context.seasonFreshFor') y, si Jolpica falla, aunque no lo sea.
-  , envComparisonCache :: TVar (Map (Text, Text, Int) (UTCTime, LapComparison))
+  , envComparisonCache :: TVar (Map (Text, Text, Text, Int) (UTCTime, LapComparison))
     -- ^ Última respuesta buena de @/api/comparison@ __por clave__ @(sesión,
-    -- coches, muestras)@ ya resuelta (respaldo si el microservicio FastF1 no
+    -- coches, vueltas, muestras)@ ya resuelta (respaldo si el microservicio FastF1 no
     -- responde), con la hora en que llegó.
     --
     -- Va con clave y no en una caja única porque el endpoint acepta parámetros: una
     -- caja única serviría la última respuesta buena de unos coches a quien pidió
-    -- otros (2026-08-01). Con clave, una combinación nunca pedida degrada al dummy,
-    -- que es honesto. Es también la única caja
+    -- otros (2026-08-01). Con clave, una combinación nunca pedida sale vacía. Es también la única caja
     -- cuyo valor no es una lista — 'LapComparison' es un objeto, y de ahí que el
     -- criterio de fallo del 'Handler.Comparison.Context' sea «ningún coche con
     -- sectores» y no \"lista vacía\".

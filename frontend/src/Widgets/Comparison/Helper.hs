@@ -17,7 +17,10 @@ module Widgets.Comparison.Helper
   , liveEntriesFor
   , keepExceptions
   , setException
-  , markedRule
+  , lapsAsked
+  , endedSince
+  , endedKey
+  , takeover
   , shownState
   , shownGap
   , dueGap
@@ -54,16 +57,18 @@ import           Common.Comparison     (Added (..), Axis, Baseline,
                                         LapChoice (..), Layer (..),
                                         LiveCard (..), LiveEntry (..),
                                         Pair (..), WithGroups (..), addedCars,
-                                        axisValues, chartTypeTraces, curvesOf,
-                                        frontSeries, lapChoicesOffered, lapFor,
+                                        archiveLapChoices, axisValues,
+                                        chartTypeTraces, curvesOf, frontSeries,
+                                        lapChoiceKey, lapChoicesOffered, lapFor,
                                         liveComparison, liveDrivers,
                                         liveNoLapFor, maxCars, missingReference,
-                                        noLapFor, pairWith)
+                                        noLapFor, noneHasLap)
 import           Common.ComparisonCard (ChartMode, rowHeight)
 import           Common.Group          (fromTag)
-import           Common.Origin         (Origin (..), Source, Sourced (..))
-import           Common.Session        (SessionKey, notRunShown,
-                                        renderSessionKey)
+import           Common.Origin         (Source, Sourced (..))
+import           Common.Session        (SeasonRace, SessionKey,
+                                        latestStartedKey, notRunShown,
+                                        readSessionKey, renderSessionKey)
 import           Common.Shown          (Fetched (..), Poll (..))
 import           Common.Traces         (Channel, TraceRows (..), traceChannels,
                                         tracesHeight)
@@ -71,7 +76,8 @@ import           Common.Types          (ComparisonEntry (..), DriverEntry (..),
                                         LapComparison (..), LiveTable (..),
                                         LiveTimingRow, SessionInfo,
                                         TelemetryGap (..))
-import           Control.Monad         (guard)
+import           Control.Applicative   ((<|>))
+import           Control.Monad         (guard, join)
 import           Data.List             (find)
 import           Data.Map              (Map)
 import qualified Data.Map              as Map
@@ -86,6 +92,8 @@ data CState
   | Failed
   | NotFound
     -- ^ La sesión pedida no existe: un @404@ y nada que conservar.
+  | NoData
+    -- ^ Hay respuesta, sin ningún coche, y nada que conservar.
   | Loaded LapComparison
   deriving (Eq, Show)
 
@@ -98,13 +106,17 @@ data CState
 -- estaba mirando justo cuando se pide el siguiente. Aquí el estado __solo
 -- avanza__: una recarga fallida conserva lo mostrado, y 'Failed' queda para el
 -- único caso en que no hay nada que conservar — que no llegara nunca nada. Un @404@
--- es un fallo más, salvo sin nada que conservar: entonces es 'NotFound'.
+-- es un fallo más, salvo sin nada que conservar: entonces es 'NotFound'. Una respuesta sin
+-- ningún coche, igual: entonces es 'NoData'.
 --
 -- 'CState' no gana un constructor de \"recargando\": el estado de la
 -- __petición__ vive aparte, en 'Refresh', justamente para que no se mezcle con
 -- el de los __datos__. Meterlos en el mismo tipo obligaría a que cada
 -- combinación fuera un constructor.
 step :: Fetched LapComparison -> CState -> CState
+step (Got c)    prev | null (lcEntries c) = case prev of
+  Loaded _ -> prev
+  _        -> NoData
 step (Got c)    _          = Loaded c
 step _          (Loaded c) = Loaded c
 step Absent     _          = NotFound
@@ -131,10 +143,11 @@ data Refresh
   | LastFailed  -- ^ La recarga falló; se conserva lo anterior.
   deriving (Eq, Show)
 
--- | La respuesta traducida a estado de petición: un @404@ es un fallo más.
+-- | La respuesta traducida a estado de petición: un @404@ es un fallo más, y una sin
+-- ningún coche también.
 refreshOf :: Fetched LapComparison -> Refresh
-refreshOf (Got _) = Idle
-refreshOf _       = LastFailed
+refreshOf (Got c) | not (null (lcEntries c)) = Idle
+refreshOf _                                  = LastFailed
 
 -- | La fuente, la sesión y las filas del directo que se enseña, para 'liveCardStep';
 -- 'Nothing' mientras se espera el retraso o antes de la primera respuesta buena.
@@ -188,17 +201,53 @@ setException :: LapChoice -> (Int, LapChoice) -> [Maybe LapChoice] -> [Maybe Lap
 setException rule (i, c) excs =
   take i (excs ++ repeat Nothing) ++ [if c == rule then Nothing else Just c] ++ drop (i + 1) excs
 
--- | La regla marcada en la cabecera: con FastF1, la más rápida; en directo, la regla si
--- se ofrece ('Common.Comparison.lapFor').
-markedRule :: Maybe (Maybe SessionInfo) -> LapChoice -> LapChoice
-markedRule Nothing _     = FastestLap
-markedRule (Just s) rule = lapFor (lapChoicesOffered s) rule Nothing
+-- | Los @drivers@ y los @laps@ que se piden a FastF1, con la sesión elegida, la regla, los
+-- coches elegidos y la excepción de cada uno, lo último pedido y lo pintado. Los coches que suman los grupos
+-- llevan la regla. Con la misma vuelta en todos, los @drivers@ son los pedidos y va una sola,
+-- o ninguna si es la más rápida; si no, una por coche, de los pedidos o de los pintados.
+lapsAsked :: Maybe SessionKey -> LapChoice -> [Text] -> [Maybe LapChoice] -> Maybe Text -> Maybe Text -> (Maybe Text, Maybe Text)
+lapsAsked session rule cars excs asked shown
+  | any (/= ruled) picks = (drivers, Just (T.intercalate "," (map lapChoiceKey picks)))
+  | ruled == FastestLap  = (asked, Nothing)
+  | otherwise            = (asked, Just (lapChoiceKey ruled))
+  where
+    drivers   = asked <|> shown
+    lapOf     = lapFor (archiveLapChoices session) rule
+    ruled     = lapOf Nothing
+    picks     = maybe [] (map pickOf . T.splitOn ",") drivers
+    pickOf c  = lapOf (join (lookup c (zip cars excs)))
+
+-- | Cuándo acabó la tarjeta, en segundos desde 1970, con la hora de ahora, la tarjeta y lo
+-- que daba antes: la primera hora a la que se la vio acabada ('Ended'), que ya no cambia
+-- mientras siga así. 'Nothing' si no ha acabado.
+endedSince :: Int -> LiveCard -> Maybe Int -> Maybe Int
+endedSince now (Ended _ _) since = since <|> Just now
+endedSince _ _ _                 = Nothing
+
+-- | La sesión que acabó en el directo de la tarjeta ('Ended'): la elegida o, sin elegir, la
+-- de la temporada a la hora en que acabó ('endedSince', 'Common.Session.latestStartedKey').
+-- 'Nothing' si no ha acabado o no se sabe cuál es.
+endedKey :: Maybe SessionKey -> Maybe Int -> [SeasonRace] -> LiveCard -> Maybe SessionKey
+endedKey chosen since races (Ended s _) = chosen <|> ((\at -> latestStartedKey at races s) =<< since)
+endedKey _ _ _ _                        = Nothing
+
+-- | La sesión de FastF1 a la que pasa la tarjeta con una respuesta suya, y los pilotos con
+-- los que pasa: la que acabó ('endedKey'), si la respuesta es de ella y trae la vuelta de
+-- algún coche, o dice que le falta en una parte. 'Nothing' es seguir como está: con lo
+-- último del directo si acabó, y siempre si sigue, se congeló o nunca lo vio.
+takeover :: Maybe SessionKey -> LiveCard -> LapComparison -> Maybe (SessionKey, [DriverEntry])
+takeover ended (Ended _ rows) c = do
+  k <- ended
+  guard ((readSessionKey =<< lcSession c) == Just k)
+  guard (not (null (lcEntries c)) && not (noneHasLap c))
+  pure (k, liveDrivers rows)
+takeover _ _ _ = Nothing
 
 -- | Lo que se pinta: la comparación del directo si la hay, o lo último de FastF1.
 shownState :: Maybe [LiveEntry] -> CState -> CState
 shownState (Just es) _ =
   Loaded MkLapComparison
-    {lcEntries = map leEntry es, lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing}
+    {lcEntries = map leEntry es, lcSamples = 0, lcNotice = "", lcTelemetry = Nothing, lcCut = Nothing, lcSession = Nothing}
 shownState Nothing s   = s
 
 -- | Lo que falta de la telemetría de lo que se enseña de FastF1, solo en los modos con
@@ -264,9 +313,8 @@ positionOf indexed car =
 -- los dos casos en que mover el selector sería mentir: todavía no hay
 -- comparación, o el coche del que habla __no está en la parrilla__.
 --
--- El segundo caso no es hipotético: con el microservicio apagado la comparación
--- es el dummy (@16@ y @1@) y la parrilla puede ser la real de otra sesión
--- cacheada. Que el selector se quede donde estaba y el @#n@ de 'lapLabel'
+-- El segundo caso no es hipotético: la comparación y la parrilla llegan por separado, y
+-- una puede ser la guardada y la otra no. Que el selector se quede donde estaba y el @#n@ de 'lapLabel'
 -- discrepe es justo la señal de que lo pintado no es lo pedido.
 positionFor
   :: (LapComparison -> Maybe Text)
@@ -339,23 +387,21 @@ canvasDrawn _ _ = Nothing
 seriesOf :: Baseline -> Maybe Text -> LapComparison -> [Double]
 seriesOf b front = maybe [] pairDelta . frontPair b front
 
--- | El par que resta la Δ de las trazas: la base y el coche de siglas @front@ si es uno de
--- los comparados y no es la base; si no, el de los dos primeros ('Common.Comparison.pairWith').
--- 'Nothing' sin dos coches.
+-- | El par que resta la Δ de las trazas: la base y el coche al frente
+-- ('Common.Comparison.curvesOf'), que es el de siglas @front@ si es uno de los comparados y no
+-- es la base; si no, el primero que no es la base. 'Nothing' sin dos coches.
 frontPair :: Baseline -> Maybe Text -> LapComparison -> Maybe Pair
-frontPair b front c =
-  case (find ((== Behind) . cvLayer) cvs, [cv | Just k <- [front], cv <- cvs, cvLayer cv == Front, ceDriver (cvEntry cv) == k]) of
-    (Just base, cv : _) -> Just (Pair (cvEntry base) (cvEntry cv) (cvDelta cv))
-    _                   -> pairWith b c
+frontPair b front c = do
+  base <- at Behind
+  cv   <- at Front
+  pure (Pair (cvEntry base) (cvEntry cv) (cvDelta cv))
   where
-    cvs = curvesOf b front c
+    at layer = find ((== layer) . cvLayer) (curvesOf b front c)
 
 -- | Lo que se pinta de la petición de la vuelta de unos pilotos, por siglas, en la sesión de
--- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla o si lo que
--- llega es el ejemplo, que no es de esa sesión.
+-- un grupo: las entradas de esos pilotos, en su orden. Nada si la petición falla.
 groupLaps :: SessionKey -> [Text] -> Fetched (Sourced LapComparison) -> [(SessionKey, ComparisonEntry)]
-groupLaps k codes (Got s)
-  | srcOrigin s /= Just Sample = [(k, e) | e <- lcEntries (srcValue s), ceDriver e `elem` codes]
+groupLaps k codes (Got s) = [(k, e) | e <- lcEntries (srcValue s), ceDriver e `elem` codes]
 groupLaps _ _ _ = []
 
 -- | Una fila de la comparación tal como se enseña: la clave con la que se lleva al frente

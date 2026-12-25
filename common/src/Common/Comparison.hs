@@ -35,9 +35,11 @@ module Common.Comparison
   , missingReference
   , noneHasLap
   , noLapFor
+  , noDataNotice
     -- * La vuelta del directo
   , LapChoice (..)
   , lapChoicesOffered
+  , archiveLapChoices
   , LiveEntry (..)
   , liveComparison
   , liveDrivers
@@ -70,6 +72,7 @@ module Common.Comparison
   , lapChoiceShort
   , lapFor
   , lapButtons
+  , markedRule
   , LapPick (..)
   , lapPicks
     -- * El tipo de gráfica
@@ -88,7 +91,8 @@ module Common.Comparison
 
 import           Common.Chart   (axisRange)
 import           Common.Origin  (Source (..))
-import           Common.Session (SessionKey, renderSessionKey)
+import           Common.Session (SessionCode (..), SessionKey (..),
+                                 renderSessionKey)
 import           Common.Types   (ComparisonEntry (..), DriverEntry (..),
                                  LapComparison (..), LiveTimingRow (..),
                                  SessionInfo (..), SessionState (..),
@@ -351,35 +355,52 @@ axisBlowUp = 3
 frontSeries :: Baseline -> Maybe Text -> LapComparison -> [Double]
 frontSeries baseline front = maybe [] cvDelta . find ((== Front) . cvLayer) . curvesOf baseline front
 
--- | El tiempo de vuelta de un coche como se pinta: @«sin vuelta»@ si no tiene sus
--- tres sectores.
+-- | El tiempo de vuelta de un coche como se pinta. Sin sus tres sectores, @«sin vuelta»@,
+-- o @«sin vuelta en Q2»@ si no tiene ninguna en la parte que se pidió ('cePart').
 lapShown :: ComparisonEntry -> Text
 lapShown e
-  | isNothing (ceSectors e) = "sin vuelta"
-  | otherwise               = ceLap e
+  | isJust (ceSectors e) = ceLap e
+  | otherwise            = maybe "sin vuelta" ("sin vuelta en " <>) (cePart e)
 
 -- | El aviso que sustituye a la gráfica: con cualquier base, si hay coches y ninguno
 -- tiene vuelta; contra la referencia, también si es ella la que no la tiene. 'Nothing'
 -- en cualquier otro caso: contra el más rápido, la base es el más rápido de los que
--- tienen vuelta.
+-- tienen vuelta. La que falta en una parte de la clasificación se dice como en directo
+-- ('liveMissingReference').
 missingReference :: Baseline -> LapComparison -> Maybe Text
 missingReference _ c
   | noneHasLap c = Just "Ninguno de los elegidos tiene vuelta en esta sesión: elige otro piloto."
-missingReference AgainstFastest _ = Nothing
+missingReference AgainstFastest c =
+  case lcEntries c of
+    es@(_ : _) | all (isNothing . ceSectors) es -> Just (T.intercalate " · " (map noLapNote es) <> ". Elige otro piloto.")
+    _ -> Nothing
 missingReference AgainstReference c =
   case lcEntries c of
-    (ref : _) | isNothing (ceSectors ref) -> Just (noLapNote ref <> ": elige otra referencia.")
+    (ref : _) | isNothing (ceSectors ref) ->
+      Just (noLapNote ref <> if noLapAtAll ref then ": elige otra referencia." else ". Elige otra referencia.")
     _ -> Nothing
 
--- | Si hay coches y ninguno tiene vuelta (sus tres sectores). Sin coches, 'False'.
+-- | Si hay coches y ninguno tiene vuelta en la sesión. 'False' sin coches, o si a alguno
+-- solo le falta la de una parte de la clasificación.
 noneHasLap :: LapComparison -> Bool
 noneHasLap c = case lcEntries c of
-  es@(_ : _) -> all (isNothing . ceSectors) es
+  es@(_ : _) -> all noLapAtAll es
   []         -> False
 
--- | @«LEC no tiene vuelta en esta sesión»@: el aviso de un coche sin vuelta.
+-- | Sin sectores y sin nombrar la parte en que faltan.
+noLapAtAll :: ComparisonEntry -> Bool
+noLapAtAll e = isNothing (ceSectors e) && isNothing (cePart e)
+
+-- | El aviso de un coche sin vuelta: @«LEC no tiene vuelta en esta sesión»@, o @«LEC: sin
+-- vuelta en Q2»@ si se pidió la de una parte.
 noLapNote :: ComparisonEntry -> Text
-noLapNote e = ceDriver e <> " no tiene vuelta en esta sesión"
+noLapNote e
+  | noLapAtAll e = ceDriver e <> " no tiene vuelta en esta sesión"
+  | otherwise    = ceDriver e <> ": " <> lapShown e
+
+-- | Lo que enseña la tarjeta cuando no hay comparación de la sesión que se ve.
+noDataNotice :: Text
+noDataNotice = "Sin datos de esta sesión todavía"
 
 -- | El aviso de un coche, por su número, si en la comparación aparece sin vuelta;
 -- 'Nothing' si la tiene o no aparece.
@@ -397,6 +418,13 @@ data LapChoice = FastestLap | LastLap | PartLap Int
 lapChoicesOffered :: Maybe SessionInfo -> [LapChoice]
 lapChoicesOffered session =
   FastestLap : LastLap : maybe [] (\n -> map PartLap [1 .. n]) (siPart =<< session)
+
+-- | Las vueltas que se ofrecen con FastF1 en la sesión elegida: la más rápida, la última
+-- lanzada y, en una clasificación, las de sus tres partes. Sin sesión elegida, sin partes.
+archiveLapChoices :: Maybe SessionKey -> [LapChoice]
+archiveLapChoices session
+  | (skCode <$> session) `elem` [Just Qualifying, Just SprintQualifying] = FastestLap : LastLap : map PartLap [1 .. 3]
+  | otherwise = [FastestLap, LastLap]
 
 -- | Un coche de la comparación en directo y su tiempo como se pinta, que solo en directo
 -- dice por qué no hay barras: @«1:33.100 · sin sectores»@ o @«sin vuelta en Q2»@.
@@ -502,14 +530,31 @@ liveLapLines (LiveEntry e shown)
   | not (T.null (ceLap e)) && isNothing (ceSectors e) = (ceLap e, Just "sin sectores")
   | otherwise                                         = (shown, Nothing)
 
--- | 'missingReference' en directo: @«LEC: 1:33.100 · sin sectores. Elige otra
--- referencia.»@.
-liveMissingReference :: Baseline -> [LiveEntry] -> Maybe Text
-liveMissingReference AgainstFastest _ = Nothing
-liveMissingReference AgainstReference es =
-  case es of
-    (ref : _) | isNothing (ceSectors (leEntry ref)) -> Just (liveNote ref <> ". Elige otra referencia.")
-    _ -> Nothing
+-- | 'missingReference' en directo, con la tarjeta y los coches elegidos. Con la sesión sin
+-- acabar y cualquier base, si hay elegidos y ninguno ha cerrado una vuelta en la sesión
+-- ('closedLap'), lo dice, y dice si tampoco la ha cerrado nadie. Si no, contra la referencia
+-- y sin sus sectores, @«LEC: 1:33.100 · sin sectores. Elige otra referencia.»@.
+liveMissingReference :: Baseline -> LiveCard -> [LiveEntry] -> Maybe Text
+liveMissingReference _ card es@(_ : _)
+  | Just rows <- running, not (any closedLap rows) =
+      Just "Aún nadie ha cerrado una vuelta: la gráfica sale con la primera."
+  | Just rows <- running, not (any closedLap (chosen rows)) =
+      Just "Ninguno de los elegidos ha cerrado una vuelta todavía."
+  where
+    running = case card of
+      Following _ rows -> Just rows
+      Frozen _ rows    -> Just rows
+      Ended _ _        -> Nothing
+      Offline          -> Nothing
+    chosen rows = [r | r <- rows, ltCar r `elem` map (ceCar . leEntry) es]
+liveMissingReference AgainstReference _ (ref : _)
+  | isNothing (ceSectors (leEntry ref)) = Just (liveNote ref <> ". Elige otra referencia.")
+liveMissingReference _ _ _ = Nothing
+
+-- | Si el coche ha cerrado una vuelta en la sesión: la mejor, la última o la de cualquier
+-- parte de la clasificación tiene un tiempo que se lee, aunque le falten los sectores.
+closedLap :: LiveTimingRow -> Bool
+closedLap r = any (isJust . lapSeconds) (ltBestLap r : ltLastLap r : ltPartBests r)
 
 -- | 'noLapFor' en directo: @«LEC: 1:33.100 · sin sectores»@.
 liveNoLapFor :: Text -> [LiveEntry] -> Maybe Text
@@ -679,34 +724,49 @@ lapFor offered rule exception =
     c : _ -> c
     []    -> FastestLap
 
--- | Los botones de la regla, con su nombre y si se pueden pulsar: en directo
--- ('Just' con su sesión), los que se ofrecen; con FastF1 ('Nothing'), «más rápida» y
--- «última» apagada.
-lapButtons :: Maybe (Maybe SessionInfo) -> [(LapChoice, Text, Bool)]
-lapButtons Nothing  = [(FastestLap, lapChoiceLabel Nothing FastestLap, True), (LastLap, lapChoiceLabel Nothing LastLap, False)]
-lapButtons (Just s) = [(c, lapChoiceLabel s c, True) | c <- lapChoicesOffered s]
+-- | Los botones de la regla, con su nombre y su tooltip si lo llevan: en directo
+-- ('Just' con su sesión), los que se ofrecen; con FastF1 ('Nothing'),
+-- 'archiveLapChoices' de la sesión elegida, y «última» dice que es la última lanzada.
+lapButtons :: Maybe SessionKey -> Maybe (Maybe SessionInfo) -> [(LapChoice, Text, Maybe Text)]
+lapButtons chosen live = [(c, namedWith lapChoiceLabel chosen live c, tooltip c) | c <- offeredWith chosen live]
+  where
+    tooltip LastLap | isNothing live = Just "la última vuelta lanzada"
+    tooltip _       = Nothing
 
--- | El desplegable corto de un piloto: sus opciones con su nombre, la vuelta que lleva,
--- si difiere de la regla y si se puede tocar (con FastF1, no).
+-- | Las vueltas que se ofrecen en directo ('Just' con su sesión) o con FastF1 ('Nothing'),
+-- en la sesión elegida.
+offeredWith :: Maybe SessionKey -> Maybe (Maybe SessionInfo) -> [LapChoice]
+offeredWith chosen = maybe (archiveLapChoices chosen) lapChoicesOffered
+
+-- | El nombre de una vuelta en directo o con FastF1 ('Nothing'), donde las partes de la
+-- clasificación Sprint también son @«SQ2»@.
+namedWith :: (Maybe SessionInfo -> LapChoice -> Text) -> Maybe SessionKey -> Maybe (Maybe SessionInfo) -> LapChoice -> Text
+namedWith _ chosen Nothing (PartLap n)
+  | (skCode <$> chosen) == Just SprintQualifying = "SQ" <> T.pack (show n)
+namedWith name _ live c = name (join live) c
+
+-- | La regla marcada en la cabecera, en directo o con FastF1 ('Nothing'): la que se
+-- recuerda si se ofrece; si no, la más rápida ('lapFor').
+markedRule :: Maybe SessionKey -> Maybe (Maybe SessionInfo) -> LapChoice -> LapChoice
+markedRule chosen live rule = lapFor (offeredWith chosen live) rule Nothing
+
+-- | El desplegable corto de un piloto: sus opciones con su nombre, la vuelta que lleva y
+-- si difiere de la regla.
 data LapPick = LapPick
   { lpOptions :: [(LapChoice, Text)]
   , lpValue   :: LapChoice
   , lpDiffers :: Bool
-  , lpEnabled :: Bool
   }
   deriving stock (Eq, Show)
 
 -- | Los desplegables cortos de los pilotos, con la regla y la excepción de cada uno
--- ('lapFor'): en directo, uno por excepción dada, en su orden; con FastF1 ('Nothing'),
--- 'maxCars', todos en «rápida» y apagados.
-lapPicks :: Maybe (Maybe SessionInfo) -> LapChoice -> [Maybe LapChoice] -> [LapPick]
-lapPicks Nothing _ _ = replicate maxCars (LapPick [(c, lapChoiceShort Nothing c) | c <- [FastestLap, LastLap]] FastestLap False False)
-lapPicks (Just s) rule excs = map pick excs
+-- ('lapFor'), en directo o con FastF1 ('Nothing'): uno por excepción dada, en su orden.
+lapPicks :: Maybe SessionKey -> Maybe (Maybe SessionInfo) -> LapChoice -> [Maybe LapChoice] -> [LapPick]
+lapPicks chosen live rule excs = map pick excs
   where
-    offered  = lapChoicesOffered s
-    options  = [(c, lapChoiceShort s c) | c <- offered]
-    shown    = lapFor offered rule Nothing
-    pick exc = let v = lapFor offered rule exc in LapPick options v (v /= shown) True
+    offered  = offeredWith chosen live
+    options  = [(c, namedWith lapChoiceShort chosen live c) | c <- offered]
+    pick exc = let v = lapFor offered rule exc in LapPick options v (v /= markedRule chosen live rule)
 
 -- | El tipo de gráfica de Lap Comparison, elegido en el título.
 data ChartType = SectorDelta | TelemetryTraces | LapDeltaBars

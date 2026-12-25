@@ -33,7 +33,7 @@ El backend tendrá un módulo:
 
 Responsabilidades:
 
-- Convertir datos de OpenF1/FastF1 a estructuras matemáticas.
+- Convertir datos de FastF1 a estructuras matemáticas.
 - Aplicar funciones de análisis.
 - Exponer KPIs vía Servant.
 
@@ -65,6 +65,5 @@ Widgets que usarán analítica:
 
 Este módulo depende de:
 
-- OpenF1 (datos base)
-- FastF1 (telemetría avanzada)
+- FastF1 (vueltas, sectores y telemetría)
 - Las funciones matemáticas de `/analysis`

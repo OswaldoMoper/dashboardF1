@@ -2570,10 +2570,6 @@ body {
   border-color: var(--c-ok);
 }
 
-.comparison__pick:disabled {
-  opacity: 0.45;
-}
-
 /* Solo la caja del lienzo. `stroke`/`fill` de la serie y de la línea del cero
    los pone `Widgets.Comparison` como atributos de presentación, y una regla CSS
    aquí los sobrescribiría en silencio (el CSS gana a los atributos). */

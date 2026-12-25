@@ -30,7 +30,7 @@ import           Provenance            (Provenanced (..), isoInstant)
 -- clave: lo traído ('Nothing' si el fetch falló) que pasa @valid@ se sirve fresco y se
 -- guarda con la hora de ahora; si no, lo guardado de __esa misma clave__, con su hora, y
 -- la cache no cambia. 'Nothing' en el primer componente es que no hay nada que servir, y
--- quien llama pone el ejemplo.
+-- quien llama decide qué responde.
 fastf1Step
   :: Ord k
   => (a -> Bool)

@@ -80,11 +80,8 @@ fetchDriverGrid cfg sessionKey =
 
 -- | Parrilla dummy (respaldo cuando el microservicio nunca dio datos).
 --
--- __Corta a propósito y con los coches que las otras áreas nombran.__ Incluye el
--- @1@ y el @16@ del dummy de 'Handler.Comparison.Context' porque las dos áreas se
--- consumen juntas: sin eso, con el servicio apagado el widget de comparación
--- pintaría dos coches que no aparecen en la lista de los que se pueden elegir —
--- una contradicción visible entre dos respaldos.
+-- __Corta a propósito y con los coches que las otras áreas nombran.__ Incluye los
+-- dos de 'Handler.Comparison.Helper.defaultDrivers', los que se comparan sin elegir.
 --
 -- No pretende ser la parrilla completa. Seis coches bastan para ejercitar un
 -- selector y dejan claro que es un respaldo y no el dato; veintidós entradas

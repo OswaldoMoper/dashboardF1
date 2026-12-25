@@ -73,6 +73,8 @@ data Origin
     Cached
   | -- | El respaldo estático. Nunca fue cierto, y es el que obliga a avisar.
     Sample
+  | -- | No hay nada que servir: el cuerpo va vacío.
+    Empty
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 -- | Cabecera que transporta la procedencia.
@@ -100,6 +102,7 @@ originLabel Fresh  = "fresh"
 originLabel Recent = "recent"
 originLabel Cached = "cached"
 originLabel Sample = "sample"
+originLabel Empty  = "empty"
 
 -- | La procedencia a partir del valor de la cabecera.
 --
@@ -120,6 +123,7 @@ originFrom raw =
     "recent" -> Just Recent
     "cached" -> Just Cached
     "sample" -> Just Sample
+    "empty"  -> Just Empty
     _        -> Nothing
 
 -- | El aviso que corresponde a una procedencia, o 'Nothing' si no hay nada que
@@ -145,6 +149,8 @@ originNotice Cached at =
   Just (withInstant at "Dato guardado: la fuente no responde ahora mismo")
 originNotice Sample _ =
   Just "Datos de ejemplo: la fuente nunca ha respondido"
+originNotice Empty _ =
+  Just "Sin datos: la fuente nunca ha respondido"
 
 -- | El aviso con la hora entre paréntesis si la hay.
 --

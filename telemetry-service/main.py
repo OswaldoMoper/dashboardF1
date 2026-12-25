@@ -180,7 +180,7 @@ def _warm(attempt: str) -> bool:
     except Exception as exc:
         _say(f"la última carrera no se pudo cargar ({attempt}): {_why(exc)}")
         return False
-    key = f"{session.event.year}-{int(session.event['RoundNumber'])}-R"
+    key = _session_name("latest", session)
     if _is_empty(session):
         _say(
             f"última carrera vacía ({key}): sin datos del archivo; se vuelve a pedir "
@@ -189,6 +189,14 @@ def _warm(attempt: str) -> bool:
     else:
         _say(f"última carrera en memoria ({key}, {time.monotonic() - started:.1f} s)")
     return True
+
+
+def _session_name(session_key: str, session: Any) -> str:
+    """La clave ``AÑO-RONDA-SESIÓN`` de la sesión que se pidió como ``session_key``:
+    la misma, o con ``latest`` la de la carrera cargada."""
+    if session_key != "latest":
+        return session_key
+    return f"{session.event.year}-{int(session.event['RoundNumber'])}-R"
 
 
 def _why(exc: Exception) -> str:
@@ -555,6 +563,7 @@ def _load_session(session_key: str, renew: bool = False) -> Any:
         )
         with fresh:
             session.load(laps=True, telemetry=True, weather=False, messages=False)
+            _mark_deleted(session)
     except HTTPException:
         raise
     except Exception as exc:
@@ -564,6 +573,30 @@ def _load_session(session_key: str, renew: bool = False) -> Any:
         )
 
     return session
+
+
+# Las columnas de las vueltas que FastF1 reescribe al aplicar los avisos.
+_DELETION_COLUMNS = ("Deleted", "IsPersonalBest", "DeletedReason")
+
+
+def _mark_deleted(session: Any) -> None:
+    """Baja los avisos de dirección de carrera y apunta en la columna ``Annulled`` de
+    ``session.laps`` las vueltas anuladas; las demás columnas y la clasificación quedan
+    igual. Sin vueltas no pide nada; sin avisos no apunta ninguna. No lanza."""
+    try:
+        if _is_empty(session):
+            return
+        session._load_race_control_messages()
+        laps = session.laps
+        kept = {column: laps[column].copy() for column in _DELETION_COLUMNS}
+        try:
+            session._set_laps_deleted_from_rcm()
+            laps["Annulled"] = laps["Deleted"]
+        finally:
+            for column, values in kept.items():
+                laps[column] = values
+    except Exception as exc:
+        _say(f"sin las vueltas anuladas: {_why(exc)}")
 
 
 def _resolve_drivers(session: Any, spec: str) -> List[str]:
@@ -701,6 +734,142 @@ def _fastest_lap(session: Any, number: str) -> Any:
     return lap
 
 
+# Hasta cuánto de la mejor vuelta del coche cuenta una vuelta como lanzada.
+_FLYING_LIMIT = 1.07
+
+
+def last_flying(laps: List[Tuple[Optional[float], bool, bool, bool]]) -> Optional[int]:
+    """La posición de la última vuelta lanzada entre las de un coche, en su orden, o
+    ``None`` si no hay ninguna.
+
+    Cada vuelta es ``(segundos, si tiene los tres sectores, si empieza o acaba en
+    boxes, si está anulada)``. Lanzada es la que tiene tiempo y tres sectores, no pasa por
+    boxes, no está anulada y queda dentro del 107 % de la mejor de las no anuladas del
+    coche, las que no son lanzadas incluidas.
+    """
+    times = [time for time, _, _, deleted in laps if time is not None and not deleted]
+    if not times:
+        return None
+    limit = min(times) * _FLYING_LIMIT
+    for i in range(len(laps) - 1, -1, -1):
+        time, sectors, pits, deleted = laps[i]
+        if time is not None and sectors and not (pits or deleted) and time <= limit:
+            return i
+    return None
+
+
+def _last_lap_flying(session: Any, number: str) -> Any:
+    """La última vuelta lanzada de un coche (``last_flying``), o ``None`` si no tiene."""
+    try:
+        laps = session.laps.pick_drivers([number]).sort_values("LapNumber")
+        found = last_flying(
+            [
+                (
+                    _seconds(row["LapTime"]),
+                    _lap_sectors(row) is not None,
+                    _seconds(row["PitInTime"]) is not None
+                    or _seconds(row["PitOutTime"]) is not None,
+                    _flag(row.get("Annulled")),
+                )
+                for _, row in laps.iterrows()
+            ]
+        )
+    except Exception:
+        return None
+    return None if found is None else laps.iloc[found]
+
+
+def best_of_part(laps: List[Tuple[Optional[float], bool, bool, bool]]) -> Optional[int]:
+    """La posición de la vuelta más rápida que vale en una parte de la clasificación,
+    entre las de un coche en toda la sesión y en su orden, o ``None``.
+
+    Cada vuelta es ``(segundos, si es mejor personal, si está anulada, si es de la
+    parte)``. La elegida es la más rápida entre las mejores personales y las que repiten
+    el tiempo de una mejor personal anterior, que FastF1 deja sin marcar. Si está anulada,
+    vale en su lugar la más rápida de las no anuladas de la parte que no la mejoran; las
+    que no son de esas dos clases, solo dentro de su 107 %.
+    """
+    marked: Set[float] = set()
+    timed: List[Tuple[float, int, bool, bool]] = []
+    best: Optional[Tuple[float, int, bool, bool]] = None
+    for i, (time, personal, deleted, in_part) in enumerate(laps):
+        if time is None:
+            continue
+        if personal:
+            marked.add(time)
+        if not in_part:
+            continue
+        lap = (time, i, deleted, time in marked)
+        timed.append(lap)
+        if lap[3] and (best is None or time < best[0]):
+            best = lap
+    if best is None or not best[2]:
+        return None if best is None else best[1]
+    valid = [
+        (time, i)
+        for time, i, deleted, known in timed
+        if not deleted
+        and time >= best[0]
+        and (known or time <= best[0] * _FLYING_LIMIT)
+    ]
+    return min(valid)[1] if valid else None
+
+
+def _flag(value: Any) -> bool:
+    """Una marca de FastF1 como booleano; sin dato, ``False``."""
+    return value is not None and value == value and bool(value)
+
+
+def _part_lap(session: Any, parts: List[Any], number: str, n: int) -> Any:
+    """La vuelta más rápida de un coche en la parte ``n`` (de 1 en adelante) de la
+    clasificación (``best_of_part``), o ``None`` si no tiene ninguna que valga."""
+    part = parts[n - 1] if n <= len(parts) else None
+    if part is None or getattr(part, "empty", True):
+        return None
+    try:
+        in_part = set(part.pick_drivers([number])["LapNumber"])
+        laps = session.laps.pick_drivers([number]).sort_values("LapNumber")
+        found = best_of_part(
+            [
+                (
+                    _seconds(row["LapTime"]),
+                    _flag(row["IsPersonalBest"]),
+                    _flag(row.get("Annulled")),
+                    row["LapNumber"] in in_part,
+                )
+                for _, row in laps.iterrows()
+            ]
+        )
+    except Exception:
+        return None
+    return None if found is None else laps.iloc[found]
+
+
+# Las vueltas que se piden con ``laps``: de toda la sesión, y cómo se busca cada una, o
+# de una parte de la clasificación, y cuál.
+_LAP_PICKS = {"fastest": _fastest_lap, "last": _last_lap_flying}
+_PART_PICKS = {"part-1": 1, "part-2": 2, "part-3": 3}
+
+
+def _resolve_laps(spec: str, cars: int) -> List[str]:
+    """La vuelta de cada coche: una para todos o una por coche, en su orden. Un nombre
+    que no está en ``_LAP_PICKS`` ni en ``_PART_PICKS`` u otra cantidad es un **400**."""
+    picks = spec.split(",")
+    if len(picks) == 1:
+        picks = picks * cars
+    if len(picks) != cars or any(
+        p not in _LAP_PICKS and p not in _PART_PICKS for p in picks
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "laps debe ser 'fastest', 'last' o 'part-1' a 'part-3', "
+                "una para todos o una por coche"
+            ),
+        )
+    return picks
+
+
 def _lap_sectors(lap: Any) -> Optional[Tuple[str, List[float]]]:
     """``(tiempo de vuelta, [s1, s2, s3])`` de una vuelta.
 
@@ -798,6 +967,11 @@ def _qualifying_parts(session: Any) -> List[Any]:
         return []
 
 
+def _part_name(session: Any, part: str) -> str:
+    """``Q2``, o ``SQ2`` en la clasificación Sprint."""
+    return f"S{part}" if "Sprint" in str(getattr(session, "name", "")) else part
+
+
 def _part_of(parts: List[Any], lap: Any) -> Optional[str]:
     """En qué parte de la clasificación cae una vuelta, o ``None``. Medido en Bakú
     (2026-10-01): la mejor vuelta de cada piloto cae en exactamente una."""
@@ -813,11 +987,14 @@ def _part_of(parts: List[Any], lap: Any) -> Optional[str]:
 
 
 def _comparison_entry(
-    session: Any, number: str, samples: int, parts: List[Any]
+    session: Any, number: str, samples: int, parts: List[Any], pick: str
 ) -> Dict[str, Any]:
-    """Un coche de la comparación. Sin vuelta comparable sale con ``ceSectors`` a
-    ``null``, ``ceLap`` vacío y sin fronteras ni traza: decidir qué hacer con eso es
-    del backend y de la página."""
+    """Un coche de la comparación, con su vuelta ``pick`` (``_LAP_PICKS`` o
+    ``_PART_PICKS``). Sin vuelta comparable sale con ``ceSectors`` a ``null``, ``ceLap``
+    vacío y sin fronteras ni traza: decidir qué hacer con eso es del backend y de la
+    página. Si se pidió la de una parte, la clasificación se pudo partir y el coche no
+    tiene en ella ninguna vuelta que valga, ``cePart`` la nombra; si la tiene y le falta
+    un sector, va a ``null``."""
     entry: Dict[str, Any] = {
         "ceCar": number,
         "ceDriver": _driver_label(session, number),
@@ -827,7 +1004,13 @@ def _comparison_entry(
         "ceFrontiers": None,
         "ceTrace": [],
     }
-    lap = _fastest_lap(session, number)
+    asked = _PART_PICKS.get(pick)
+    if asked is None:
+        lap = _LAP_PICKS[pick](session, number)
+    else:
+        lap = _part_lap(session, parts, number, asked)
+        if lap is None and any(laps is not None for laps in parts):
+            entry["cePart"] = _part_name(session, _QUALIFYING_PARTS[asked - 1])
     if lap is None:
         return entry
     timed = _lap_sectors(lap)
@@ -836,19 +1019,25 @@ def _comparison_entry(
     lap_time, sectors = timed
     entry["ceLap"] = lap_time
     entry["ceSectors"] = sectors
-    entry["cePart"] = _part_of(parts, lap)
+    part = _part_of(parts, lap)
+    entry["cePart"] = None if part is None else _part_name(session, part)
     if samples > 0:
         entry["ceFrontiers"], entry["ceTrace"] = _lap_trace(lap, sectors, samples)
     return entry
 
 
 @app.get("/fastf1/comparison/{session_key}")
-def comparison(session_key: str, drivers: str, samples: int = 0) -> Dict[str, Any]:
-    """La vuelta rápida de **1 a 5** coches, en el orden pedido: el primero es la
-    referencia.
+def comparison(
+    session_key: str, drivers: str, samples: int = 0, laps: str = "fastest"
+) -> Dict[str, Any]:
+    """Una vuelta de **1 a 5** coches, en el orden pedido: el primero es la referencia.
 
-    Devuelve **un objeto**: ``lcSamples`` y ``lcEntries``, un coche por número
-    pedido. La Δ no viaja: la calcula ``common`` desde ``ceSectors``
+    ``laps`` dice cuál: ``fastest``, la más rápida; ``last``, la última lanzada
+    (``last_flying``), o ``part-1`` a ``part-3``, la más rápida de esa parte de la
+    clasificación; una para todos o una por coche, en el orden de ``drivers``.
+
+    Devuelve **un objeto**: ``lcSession``, la clave de la sesión (``_session_name``);
+    ``lcSamples``, y ``lcEntries``, un coche por número pedido. La Δ no viaja: la calcula ``common`` desde ``ceSectors``
     (``Common.Comparison.deltasAgainst``), contra la referencia o contra el más
     rápido. Con ``samples`` > 0, cada coche lleva además dónde cruzó S1 y S2
     (``ceFrontiers``) y su traza (``ceTrace``); con 0 no se toca la telemetría. Si
@@ -880,10 +1069,15 @@ def comparison(session_key: str, drivers: str, samples: int = 0) -> Dict[str, An
             status_code=400,
             detail="samples debe ser 0 o de 60 a 250 de 5 en 5",
         )
+    picks = _resolve_laps(laps, len(numbers))
     parts = _qualifying_parts(session)
     reply: Dict[str, Any] = {
+        "lcSession": _session_name(session_key, session),
         "lcSamples": samples,
-        "lcEntries": [_comparison_entry(session, n, samples, parts) for n in numbers],
+        "lcEntries": [
+            _comparison_entry(session, n, samples, parts, pick)
+            for n, pick in zip(numbers, picks)
+        ],
     }
     gap = _incomplete.get(id(session))
     if samples and gap is not None:

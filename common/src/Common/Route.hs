@@ -73,9 +73,9 @@ livePathFor session = pathWith livePath [("session", session)]
 comparisonPath :: Text
 comparisonPath = apiPath ComparisonApi
 
--- | Path de comparación con sesión, coches y muestras en el query string, omitiendo
+-- | Path de comparación con sesión, coches, vueltas y muestras en el query string, omitiendo
 -- los ausentes y unas muestras que no sean positivas: sin nada devuelve
--- 'comparisonPath' tal cual. Espejo de los tres @QueryParam@ de @Server.Api@,
+-- 'comparisonPath' tal cual. Espejo de los cuatro @QueryParam@ de @Server.Api@,
 -- opcionales en los dos extremos.
 --
 -- Tres supuestos que conviene dejar escritos, porque son supuestos y no descuidos:
@@ -89,11 +89,15 @@ comparisonPath = apiPath ComparisonApi
 --
 -- * __@drivers@ son de 1 a 5__, separados por coma y con la referencia primero
 --   (@\"16,1\"@). El microservicio responde 400 a cualquier otra cantidad.
-comparisonPathFor :: Maybe Text -> Maybe Text -> Int -> Text
-comparisonPathFor session drivers samples =
+--
+-- @laps@ es @fastest@ o @last@: una para todos los coches, o una por coche separadas por
+-- coma y en el orden de @drivers@. Ausente, la más rápida de cada uno.
+comparisonPathFor :: Maybe Text -> Maybe Text -> Maybe Text -> Int -> Text
+comparisonPathFor session drivers laps samples =
   pathWith comparisonPath
     [ ("session", session)
     , ("drivers", drivers)
+    , ("laps", laps)
     , ("samples", if samples > 0 then Just (T.pack (show samples)) else Nothing)
     ]
 

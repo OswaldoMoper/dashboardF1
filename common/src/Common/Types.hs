@@ -938,12 +938,15 @@ data LapComparison = MkLapComparison
   , lcCut       :: Maybe ArchiveCut
     -- ^ Si el archivo de F1 de la sesión está cortado, dónde acaba; 'Nothing' si llegó
     -- entera.
+  , lcSession   :: Maybe Text
+    -- ^ La clave de la sesión de la que es ('Common.Session.renderSessionKey'); 'Nothing'
+    -- si no se sabe.
   }
   deriving stock (Eq, Show, Generic)
 
 instance ToJSON LapComparison
 
--- | Sin @lcTelemetry@ o @lcCut@, o con @null@, es 'Nothing': lo grabado antes de que
+-- | Sin @lcTelemetry@, @lcCut@ o @lcSession@, o con @null@, es 'Nothing': lo grabado antes de que
 -- existieran se sigue leyendo.
 instance FromJSON LapComparison where
   parseJSON = withObject "LapComparison" $ \o ->
@@ -953,6 +956,7 @@ instance FromJSON LapComparison where
       <*> o .:  "lcNotice"
       <*> o .:? "lcTelemetry"
       <*> o .:? "lcCut"
+      <*> o .:? "lcSession"
 
 -- | Dónde acaba el archivo de F1 de una sesión que no llegó entera: su última vuelta y,
 -- si su resultado trae más, cuántas tuvo ('Nothing' si no se sabe, como en una Q). En
@@ -998,7 +1002,7 @@ data ComparisonEntry = MkComparisonEntry
   { ceCar       :: Text                           -- ^ Número de coche (p. ej. @"16"@).
   , ceDriver    :: Text                           -- ^ Acrónimo (p. ej. @"LEC"@).
   , ceLap       :: Text                           -- ^ Tiempo de vuelta ya formateado, o vacío.
-  , cePart      :: Maybe Text                     -- ^ @"Q1"@, @"Q2"@ o @"Q3"@ en una clasificación.
+  , cePart      :: Maybe Text                     -- ^ @"Q1"@, @"Q2"@ o @"Q3"@ en una clasificación (@"SQ1"@… en la Sprint); sin vuelta en la parte que se pidió, esa parte.
   , ceSectors   :: Maybe (Double, Double, Double) -- ^ Los tres sectores publicados, en segundos.
   , ceFrontiers :: Maybe (Double, Double)         -- ^ Dónde cruzó S1 y S2, en metros; solo con trazas.
   , ceTrace     :: [TracePoint]                   -- ^ 'lcSamples' muestras repartidas por posición.
@@ -1161,6 +1165,7 @@ instance FromJSON HistoricalStat
 data WidgetType
   = LiveTiming
   | LapComparison
+  | TelemetryComparison  -- ^ Lap Comparison con el tipo «Telemetría comparativa» fijo.
   | TyreStrategy
   | HistoricalStats   -- ^ Clasificación de __pilotos__ (puntos y victorias).
   | ConstructorStats  -- ^ Clasificación de __constructores__ (puntos y victorias).
