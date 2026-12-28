@@ -92,7 +92,7 @@
         });
 
         # ── Microservicio FastF1 ──
-        python = (import inputs.nixpkgs-reflex { inherit system; }).python3;
+        python = pkgs.python3;
 
         pypiWheel = { pname, version, hash, deps, extra ? { } }:
           python.pkgs.buildPythonPackage ({
@@ -109,30 +109,6 @@
             doCheck = false;
             pythonImportsCheck = [ pname ];
           } // extra);
-
-        timple = pypiWheel {
-          pname = "timple";
-          version = "0.1.8";
-          hash = "sha256-GVpJ52+KQ14LwHk0C2xXJyzDr/kEH2H4hYeQ1gek5J0=";
-          deps = with python.pkgs; [ numpy matplotlib ];
-        };
-
-        signalrcore = pypiWheel {
-          pname = "signalrcore";
-          version = "1.0.2";
-          hash = "sha256-SG47GBMRkfX1KEGE9D8tUUJHn40itCv/mC1S73+BAlw=";
-          deps = with python.pkgs; [ msgpack requests websocket-client ];
-
-          extra.pythonRelaxDeps = [ "msgpack" ];
-        };
-
-        # fastf1 3.9.0 asks for requests-cache >= 1.3.0; nixpkgs-reflex ships 1.2.1.
-        requestsCache = pypiWheel {
-          pname = "requests_cache";
-          version = "1.3.2";
-          hash = "sha256-xSZmx2sI2qlNBamTJ90kr8RvQFq8BE6MIme1QPkGc9A=";
-          deps = with python.pkgs; [ attrs cattrs platformdirs requests url-normalize urllib3 ];
-        };
 
         fastf1 = pypiWheel {
           pname = "fastf1";
@@ -152,7 +128,7 @@
             requests
             scipy
             websockets
-          ]) ++ [ requestsCache signalrcore timple ];
+          ]) ++ (with python.pkgs; [ requests-cache signalrcore timple ]);
         };
 
         pythonDeps = ps: [
@@ -619,7 +595,7 @@
             elif ! run hspec dashboardF1-hspec "$@"; then
               result="ROJO en hspec"
               echo "dashboardF1-hspec falló; mientras lo revisas puedes correr dashboardF1-e2e" >&2
-            elif ! run e2e dashboardF1-e2e; then
+            elif ! run e2e dashboardF1-e2e --workers="''${E2E_WORKERS:-3}"; then
               result="ROJO en e2e"
             fi
 
@@ -775,7 +751,8 @@
             echo "  todo    : dashboardF1-dev         # microservicio + backend, STATIC_DIR desde el store"
             echo "  python  : dashboardF1-pytest      # pytest del microservicio (telemetry-service/tests)"
             echo "  pruebas : dashboardF1-hspec       # cabal build all + cabal test all"
-            echo "  todas   : dashboardF1-test        # pytest, hspec y, si pasan, e2e"
+            echo "  todas   : dashboardF1-test        # pytest, hspec y, si pasan, e2e (3 workers)"
+            echo "  un worker: E2E_WORKERS=1 dashboardF1-test"
             echo "  e2e     : dashboardF1-e2e         # tsc + Playwright, con /api/* de e2e/recordings"
             echo "  e2e dat : dashboardF1-e2e-datos   # reescribe e2e/recordings con los datos inventados del guion"
             echo "  servir  : dashboardF1-serve       # el binario de cabal, :8097, STATIC_DIR=result"
